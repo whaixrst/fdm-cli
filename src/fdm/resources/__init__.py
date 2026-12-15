@@ -1,0 +1,1 @@
+"""Packaged scaffold resources."""

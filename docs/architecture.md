@@ -48,3 +48,19 @@ flowchart TD
 - 外部软件均为测试替身。未验证真实 Pixal3D、bpy 或 P3C 切片。
 - v0.2 已知的退化 3MF、仅注释 G-code 验证缺陷仍存在；此版本专注架构，不把旧结构检查当成真实制造验证。
 - 后续再推进 workflow registry、语义分色、打印工程转换、智能修复、拆件、状态 JSON 协议；不要在 engine.py 中增加业务逻辑。
+
+## 脚手架模板与升级边界（v0.3.1）
+
+模板源统一放在 [src/fdm/resources/templates](../src/fdm/resources/templates)，随 Wheel 安装，不再把规则、Skill、Pipeline 作为 Python 字符串维护。
+
+| 模板源 | 生成命令 | 目标文件 |
+|---|---|---|
+| workspace/AGENTS.md | fdm init | 工作空间根目录/AGENTS.md |
+| project/AGENTS.md | fdm new | projects/SERIES/SLUG/AGENTS.md |
+| workspace/skills/fdm/SKILL.md | fdm init | skills/fdm/SKILL.md |
+| workspace/workflows/pipelines/*.v2.json | fdm init | workflows/pipelines/ |
+| project/design.json | fdm new | 项目 design.json（填充 ID、标题、route） |
+
+仓库根目录 AGENTS.md 仅规范 FDM CLI 源码开发。init 只创建缺失文件；已有规则、Skill、配置与运行快照不会自动覆盖或升级。模板版本记录、差异检测及安全合并仍待开发；Agent 专属 Skill 安装/发现配置也需另行适配。
+
+本次在 Linux Python 3.13 构建并安装 Wheel，从源码目录之外运行 12 项单元测试全部通过，确认 15 份模板打包在 Wheel 中。跨平台 CI 结果以 PR 为准。未运行真实三维重建及切片。

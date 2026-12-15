@@ -1,0 +1,6 @@
+{
+  "schema": "fdm.workspace.v1",
+  "name": null,
+  "gpu_slots": 1,
+  "default_profile": "local-16gb"
+}

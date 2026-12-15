@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 [project]
 name = "fdm-workbench"
-version = "0.3.0"
+version = "0.3.1"
 description = "Local AI FDM production workbench"
 requires-python = ">=3.10"
 [project.scripts]
@@ -12,3 +12,4 @@ fdm = "fdm.cli:main"
 where = ["src"]
 [tool.setuptools.package-data]
 fdm = ["blender_worker.py"]
+"fdm.resources" = ["templates/**/*", "templates/workspace/.gitignore"]

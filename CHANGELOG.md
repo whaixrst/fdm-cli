@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+- Package workspace and project AGENTS.md, Skill, configuration, profile and route templates under fdm.resources; remove duplicate embedded strings.
+- Load resources through importlib.resources; preserve existing files during init and keep v0.2/v0.3 schemas unchanged.
+- Build/install wheel and verify 12 tests outside source directory. Template upgrades and Agent-specific discovery remain separate tasks.
+
 ## 0.3.0
 
 - Split CLI, project/workspace management, pipeline, runtime, artifact, release and validators into responsibility-specific modules.

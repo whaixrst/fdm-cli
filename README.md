@@ -2,7 +2,7 @@
 
 **面向多色 FDM 3D 打印的本地 AI 工作台**。通过统一的命令行接口管理模型项目、编排 ComfyUI / Blender / Bambu Studio、保存生成历史、执行质量检查并发布可审核的打印工程。
 
-> 当前版本：v0.3.0（架构重构开发版）。保持 v0.2 CLI 和工作空间格式兼容，拆分核心、Adapter 和质量门禁。详见 [架构文档](docs/architecture.md) 与 [变更记录](CHANGELOG.md)。它是生产流程编排底座，不是已完成的全自动高精度图生 3D 系统。
+> 当前版本：v0.3.1（脚手架资源化）。保持 v0.2 CLI 和工作空间格式兼容，拆分核心、Adapter 和质量门禁。详见 [架构文档](docs/architecture.md) 与 [变更记录](CHANGELOG.md)。它是生产流程编排底座，不是已完成的全自动高精度图生 3D 系统。
 
 ## 1. 设计目标
 
@@ -501,7 +501,7 @@ Agent 标准流程：读规则和 design.json → doctor/plan → 新建 run →
 
 ## 11. 开发与测试
 
-源码布局（v0.3.0）：
+源码布局（v0.3.1；模板见文末）：
 
 ```text
 fdm-cli/
@@ -539,7 +539,7 @@ v0.3.0 在 Linux Python 3.13 沙盒成功安装并通过 9 项单元测试，以
 
 ## 12. 已知限制与 Roadmap
 
-| 模块 | v0.3.0 状态 / 后续目标 |
+| 模块 | v0.3.1 状态 / 后续目标 |
 |---|---|
 | CLI / Project / Run | 已实现，原始包基础测试通过 |
 | ComfyUI Adapter | 已实现协议调用，待真实 Workflow 联调 |
@@ -563,3 +563,19 @@ v0.3.0 在 Linux Python 3.13 沙盒成功安装并通过 9 项单元测试，以
 - [Bambu Studio Command Line Usage](https://github.com/bambulab/BambuStudio/wiki/Command-Line-Usage)
 
 FDM CLI 是独立编排工具，不是以上软件的官方发行版或插件。第三方软件、模型、耗材及角色素材遵循各自的许可与使用条件。本项目源码采用 [MIT License](LICENSE)；第三方模型、软件和素材的许可不因本项目的许可证而改变。
+
+## 脚手架模板与升级边界（v0.3.1）
+
+模板源统一放在 [src/fdm/resources/templates](src/fdm/resources/templates)，随 Wheel 安装，不再把规则、Skill、Pipeline 作为 Python 字符串维护。
+
+| 模板源 | 生成命令 | 目标文件 |
+|---|---|---|
+| workspace/AGENTS.md | fdm init | 工作空间根目录/AGENTS.md |
+| project/AGENTS.md | fdm new | projects/SERIES/SLUG/AGENTS.md |
+| workspace/skills/fdm/SKILL.md | fdm init | skills/fdm/SKILL.md |
+| workspace/workflows/pipelines/*.v2.json | fdm init | workflows/pipelines/ |
+| project/design.json | fdm new | 项目 design.json（填充 ID、标题、route） |
+
+仓库根目录 AGENTS.md 仅规范 FDM CLI 源码开发。init 只创建缺失文件；已有规则、Skill、配置与运行快照不会自动覆盖或升级。模板版本记录、差异检测及安全合并仍待开发；Agent 专属 Skill 安装/发现配置也需另行适配。
+
+本次在 Linux Python 3.13 构建并安装 Wheel，从源码目录之外运行 12 项单元测试全部通过，确认 15 份模板打包在 Wheel 中。跨平台 CI 结果以 PR 为准。未运行真实三维重建及切片。

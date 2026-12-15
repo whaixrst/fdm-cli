@@ -1,0 +1,7 @@
+{
+  "printer": "P3C",
+  "nozzle_mm": 0.4,
+  "physical_tool_count": null,
+  "profile_verified": false,
+  "note": "Fill from your actual Bambu Studio profile; do not assume available color channels."
+}

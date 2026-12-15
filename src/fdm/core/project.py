@@ -2,14 +2,10 @@
 import hashlib, shutil
 from datetime import datetime, timezone
 from uuid import uuid4
-from .common import STAGES, slug, workspace, project, dump, load, create
+from .common import STAGES, slug, workspace, project, dump, load
+from .templates import template_text, template_json, install_file
 
-PROJECT_AGENT = '''# Project rules
-Read design.json and references before work. Project-specific appearance and manufacturing constraints belong here.
-Do not change the requested pose, dimensions, color boundaries or part structure without recording the change.
-Use a new run for experiments and revisions; keep source references unchanged.
-Record approved artifacts explicitly; no generated file is automatically approved.
-'''
+PROJECT_AGENT = template_text('project', 'AGENTS.md')
 
 def new(a):
     w=workspace(); series=slug(a.series); name=slug(a.name); p=w/'projects'/series/name
@@ -17,8 +13,10 @@ def new(a):
     p.mkdir(parents=True)
     for d in ('references/original','references/views','assets/approved','runs','releases','notes'):
         (p/d).mkdir(parents=True)
-    dump(p/'design.json',{'schema':'fdm.design.v1','id':f'{series}/{name}','title':a.title or name,'route':a.route,'revision':1,'target_height_mm':None,'nozzle_mm':0.4,'palette':[],'max_material_channels':None,'acceptance':{'likeness':'human review','geometry':'closed printable solids','palette':'human review + slicer preview','slice':'human review'},'constraints':[]})
-    create(p/'AGENTS.md',PROJECT_AGENT)
+    data = template_json('project', 'design.json')
+    data.update(id=f'{series}/{name}', title=a.title or name, route=a.route)
+    dump(p/'design.json', data)
+    install_file('project', 'AGENTS.md', p/'AGENTS.md')
     print(f'Created {series}/{name}: {p}')
 
 def new_run(a):

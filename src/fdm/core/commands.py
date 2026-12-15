@@ -1,0 +1,24 @@
+"""CLI command registration and plan output."""
+import json
+from . import common as C
+from .pipeline import pipeline, ALIASES
+from .execution import execute, import_artifacts, approve
+from .release import compare, release
+from ..validators.gate import validate
+S=C.STAGES
+
+def plan(a):
+    w=C.workspace(); p=C.project(w,a.project); d=C.load(p/'design.json'); pipe=pipeline(w,p,d['route'])
+    print(json.dumps({'project':a.project,'design':d,'pipeline':pipe},ensure_ascii=False,indent=2))
+def register(sp):
+    p=sp.add_parser('plan',help='Show design and resolved route plan'); p.add_argument('project'); p.set_defaults(fn=plan)
+    def cmd(name,fn,help):
+        p=sp.add_parser(name,help=help); p.add_argument('project'); p.add_argument('--run',required=True); p.set_defaults(fn=fn); return p
+    for name in ('run','resume'):
+        p=cmd(name,execute,'Execute pending stages; stop at manual gates'); p.add_argument('--until',choices=list(ALIASES)+list(S)); p.add_argument('--retry',action='store_true',help='Retry failed external command after verifying it stopped; archives partial outputs')
+    cmd('slice',lambda a:execute(a,only=S[6]),'Run through slicing; respects preceding gates')
+    p=cmd('import',import_artifacts,'Import manual outputs'); p.add_argument('stage'); p.add_argument('files',nargs='+')
+    p=cmd('approve',approve,'Record actual human review'); p.add_argument('stage'); p.add_argument('--by',required=True); p.add_argument('--note',required=True)
+    cmd('validate',validate,'Check hashes and artifact structure')
+    p=cmd('compare',compare,'Compare two runs'); p.add_argument('--other',required=True)
+    p=cmd('release',release,'Publish immutable reviewed run'); p.add_argument('--version',required=True)

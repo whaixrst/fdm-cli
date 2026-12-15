@@ -2,7 +2,7 @@
 
 **面向多色 FDM 3D 打印的本地 AI 工作台**。通过统一的命令行接口管理模型项目、编排 ComfyUI / Blender / Bambu Studio、保存生成历史、执行质量检查并发布可审核的打印工程。
 
-> 当前版本：v0.2.0（开发阶段）。原始 v0.2.0 源码和测试已完整迁移到 main，已核对文件长度和 CRC32 校验值。以下说明对应当前源码。它是生产流程的编排底座，不是已经完成的全自动高精度图生 3D 系统。
+> 当前版本：v0.3.0（架构重构开发版）。保持 v0.2 CLI 和工作空间格式兼容，拆分核心、Adapter 和质量门禁。详见 [架构文档](docs/architecture.md) 与 [变更记录](CHANGELOG.md)。它是生产流程编排底座，不是已完成的全自动高精度图生 3D 系统。
 
 ## 1. 设计目标
 
@@ -501,19 +501,26 @@ Agent 标准流程：读规则和 design.json → doctor/plan → 新建 run →
 
 ## 11. 开发与测试
 
-源码布局（完整 v0.2.0）：
+源码布局（v0.3.0）：
 
 ```text
 fdm-cli/
+├── AGENTS.md
 ├── README.md
+├── CHANGELOG.md
 ├── pyproject.toml
+├── docs/architecture.md
 ├── src/fdm/
-│   ├── __init__.py
 │   ├── cli.py
-│   ├── engine.py
-│   └── blender_worker.py
-└── tests/
-    └── test_engine.py
+│   ├── engine.py          # v0.2 兼容导出层
+│   ├── blender_worker.py  # 兼容入口
+│   ├── core/              # workspace, project, pipeline, runtime, execution, artifact, release
+│   ├── adapters/          # base, registry, command, comfyui, blender, bambu
+│   └── validators/        # structure, gate
+├── tests/
+│   ├── test_engine.py
+│   └── test_architecture.py
+└── .github/workflows/ci.yml
 ```
 
 建议在独立虚拟环境中开发：
@@ -528,11 +535,11 @@ fdm --help
 
 Windows PowerShell 使用 py -3.12 -m venv .venv 及 .\.venv\Scripts\Activate.ps1；也可直接调用虚拟环境中的 python.exe。
 
-原始 v0.2.0 源码包在 Linux 沙盒通过 7 项单元测试，并有 14 个 CLI 命令、33 次命令执行检查的独立集成审计。ComfyUI 采用模拟 HTTP 服务，Blender/Bambu Studio 采用测试替身；真实 GLB 网格通过独立几何库检查。远端仓库尚未完成 CI 验证，Windows/macOS 软件集成、真实 Pixal3D 推理和 P3C 切片仍未完成实机验收。
+v0.3.0 在 Linux Python 3.13 沙盒成功安装并通过 9 项单元测试，以及 14 个 CLI 命令、33 次命令执行检查的独立集成审计。用 v0.2 创建的 Run 在 v0.3 成功恢复，无需迁移。ComfyUI 使用模拟 HTTP 服务，Blender/Bambu Studio 使用测试替身；真实 GLB 网格经独立几何库检查。GitHub Actions 已配置，运行结果以仓库 Actions 页面为准。真实 Pixal3D 推理和 P3C 切片仍未实机验收。
 
 ## 12. 已知限制与 Roadmap
 
-| 模块 | v0.2.0 状态 / 后续目标 |
+| 模块 | v0.3.0 状态 / 后续目标 |
 |---|---|
 | CLI / Project / Run | 已实现，原始包基础测试通过 |
 | ComfyUI Adapter | 已实现协议调用，待真实 Workflow 联调 |
@@ -544,7 +551,7 @@ Windows PowerShell 使用 py -3.12 -m venv .venv 及 .\.venv\Scripts\Activate.ps
 | 机器可读状态协议 | P1：区分完成、阻塞、失败 |
 | Workflow Registry / Engine Manager | 待开发 |
 | 自动拆件、装配与云 GPU 调度 | 待开发 |
-| GitHub Actions / Wheel | 待建立及验证 |
+| GitHub Actions / Wheel | 已配置跨平台回归工作流；本地 wheel 构建通过，远端结果待验证 |
 
 优先完善真实 ComfyUI → Blender → 多色 3MF → Studio 的端到端验收，而不是增加 CLI 命令数量。现阶段不得将结构检查通过当作已证实可打印，也不得将模拟切片当成真实切片。
 
@@ -555,4 +562,4 @@ Windows PowerShell 使用 py -3.12 -m venv .venv 及 .\.venv\Scripts\Activate.ps
 - [Blender Command Line Arguments](https://docs.blender.org/manual/en/latest/advanced/command_line/arguments.html)
 - [Bambu Studio Command Line Usage](https://github.com/bambulab/BambuStudio/wiki/Command-Line-Usage)
 
-FDM CLI 是独立编排工具，不是以上软件的官方发行版或插件。第三方软件、模型、耗材及角色素材遵循各自的许可与使用条件。仓库公开不代表已授予开源许可证；许可证待仓库所有者确定。
+FDM CLI 是独立编排工具，不是以上软件的官方发行版或插件。第三方软件、模型、耗材及角色素材遵循各自的许可与使用条件。本项目源码采用 [MIT License](LICENSE)；第三方模型、软件和素材的许可不因本项目的许可证而改变。

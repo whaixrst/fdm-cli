@@ -1,0 +1,24 @@
+"""Adapter dispatch; manual and skip are pipeline control states, not external engines."""
+from .base import AdapterContext
+from .comfyui.adapter import ComfyUIAdapter
+from .blender.adapter import BlenderAdapter
+from .bambu.adapter import BambuAdapter
+from .command import CommandAdapter
+from ..core.runtime import config, ctx, expand
+
+ADAPTERS = {'comfy':ComfyUIAdapter(), 'blender':BlenderAdapter(), 'bambu':BambuAdapter(), 'command':CommandAdapter()}
+
+def get_adapter(kind):
+    try:
+        return ADAPTERS[kind]
+    except KeyError:
+        raise ValueError('Not executable: '+kind) from None
+
+def run_adapter(w,p,r,m,s,c):
+    options=expand(c,ctx(w,p,r,s))
+    adapter=get_adapter(options['kind'])
+    context=AdapterContext(w,p,r,s,options,config(w),m)
+    if adapter.reusable_submission and m['stages'][s].get('prompt_id'):
+        adapter.resume(context)
+    else:
+        adapter.execute(context)

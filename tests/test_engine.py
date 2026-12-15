@@ -2,6 +2,9 @@ import unittest, tempfile, os, json, struct, zipfile, sys, io, contextlib
 from unittest.mock import patch
 from pathlib import Path
 from fdm import cli,engine
+from fdm.adapters.blender import adapter as blender_adapter
+from fdm.adapters.bambu import adapter as bambu_adapter
+from fdm.adapters.comfyui import adapter as comfy_adapter
 
 class Lifecycle(unittest.TestCase):
     def setUp(self):
@@ -36,7 +39,7 @@ class Lifecycle(unittest.TestCase):
         self.cmd('resume',*a,fail=True); self.cmd('resume',*a,'--retry'); self.assertEqual(cli.load(r/'manifest.json')['stages']['02_geometry']['status'],'done'); self.assertTrue(list((r/'attempts/02_geometry').glob('*/partial.txt')))
     def test_adapter_argv_mock(self):
         p,r=self.make(); m=cli.load(r/'manifest.json'); cli.dump(self.root/'config.local.json',{'blender_exe':'C:/Blender/blender.exe','bambu_studio_exe':'C:/Bambu/bambu.exe','comfyui_url':'http://localhost:8188'}); src=r/'06_package/model.3mf'; self.three(src)
-        with patch.object(engine,'log_command') as log:
+        with patch.object(bambu_adapter,'log_command') as log, patch.object(blender_adapter,'log_command',log):
             engine.run_adapter(self.root,p,r,m,'07_slice',{'kind':'bambu','input':str(src),'output':'sliced.3mf'}); argv=log.call_args.args[0]; self.assertIn('--slice',argv); self.assertIn('--export-3mf',argv)
             engine.run_adapter(self.root,p,r,m,'03_mesh',{'kind':'blender','input':'{run}/02_geometry/cube.obj'}); argv=log.call_args.args[0]; self.assertIn('--background',argv); self.assertIn('--python-exit-code',argv)
     def test_lock_and_slug(self):
@@ -47,9 +50,9 @@ class Lifecycle(unittest.TestCase):
     def test_comfy_resume_mock(self):
         p,r=self.make(); s='02_geometry'; m=cli.load(r/'manifest.json'); base='http://localhost:8188'; wf=self.root/'api.json'; cli.dump(wf,{'1':{'class_type':'Mock','inputs':{'seed':1}}}); cfg={'comfyui_url':base}; c={'workflow':str(wf),'patches':{'1.inputs.seed':7},'output_nodes':['1'],'timeout':5}; payload=b'{"meshes":[{}]}'; payload+=b' '*((-len(payload))%4); blob=struct.pack('<4sII',b'glTF',2,20+len(payload))+struct.pack('<I4s',len(payload),b'JSON')+payload
         hist={'abc':{'status':{'completed':True,'status_str':'success'},'outputs':{'1':{'files':[{'filename':'result.glb','type':'output','subfolder':''}]}}}}
-        with patch.object(engine,'jreq',side_effect=[{'prompt_id':'abc'},hist]) as request,patch.object(engine,'req',return_value=blob):
+        with patch.object(comfy_adapter,'jreq',side_effect=[{'prompt_id':'abc'},hist]) as request,patch.object(comfy_adapter,'req',return_value=blob):
             engine.comfy(self.root,r,s,c,cfg,m); self.assertEqual(request.call_count,2)
-        with patch.object(engine,'jreq',return_value=hist) as request,patch.object(engine,'req',return_value=blob):
+        with patch.object(comfy_adapter,'jreq',return_value=hist) as request,patch.object(comfy_adapter,'req',return_value=blob):
             engine.comfy(self.root,r,s,c,cfg,m); self.assertEqual(request.call_count,1)
         self.assertTrue(engine.check_file(r/s/'1-result.glb')['ok'])
     def test_invalid_file(self):

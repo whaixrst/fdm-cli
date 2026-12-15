@@ -1,0 +1,10 @@
+# FDM CLI 开发规则
+
+- 先阅读 README.md 与 docs/architecture.md，区分工具源码和用户工作空间。
+- 在 core、adapters、validators 的职责模块内实现功能；engine.py 只维护旧接口导出，不堆积新逻辑。
+- 新 Adapter 实现 EngineAdapter，注册到 registry，维护 kind 兼容性，并提供测试。
+- 默认保持 CLI 参数和 workspace / design / run / pipeline schema 兼容；破坏性变更必须明确迁移策略。
+- 保留真实模型、来源和用户审核；禁止用测试替身伪称真实 AI 重建/切片，禁止代用户审批或自动下发打印。
+- 不提交个人参考图、模型资产、运行产物、本机配置或凭据。
+- 每次修改运行 python -m unittest discover -s tests -v，并检查安装后的 fdm --help / --version。
+- 不降低质量标准掩盖算法不足；记录已知缺陷和实机验证边界。

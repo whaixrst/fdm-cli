@@ -1,0 +1,50 @@
+# v0.3.0 架构重构
+
+本版本为兼容性重构，不改变 CLI 命令、默认流水线、工作空间布局和已有 v0.2 Run 的 JSON schema。新版在原始 v0.2 的基础上抽离职责：
+
+- core/common.py: 文件读写、常量、工作空间/项目定位。
+- core/workspace.py / project.py: 初始化、环境诊断、项目与运行管理。
+- core/pipeline.py: 路线模板、解析、快照。
+- core/runtime.py / artifact.py: 锁、运行校验、哈希和产物契约。
+- core/execution.py: 阶段状态机、自动执行、人工导入和审核。
+- core/process.py: 无 shell 子进程与日志。
+- core/release.py: 版本比较和发布。
+- adapters/base.py: EngineAdapter / AdapterContext；registry.py 负责注册及调度。
+- adapters/comfyui: client（HTTP）、workflow（节点字段绑定）、adapter（提交、恢复、产物）。
+- adapters/blender: 后台调用和 Blender worker；adapters/bambu: 切片调用；command.py: 扩展脚本。
+- validators/structure.py / gate.py: 结构检查和最终审核门禁。
+
+manual/skip 是状态机控制分支，不伪装成外部软件 Adapter。只有 ComfyUI 支持复用已提交的 prompt_id，外部进程仍要求显式 --retry。新增适配器需同时更新 ADAPTER_KINDS 和注册表，编写实际测试，并保持已有 Pipeline 的 kind 向后兼容。engine.py 是旧调用者的兼容导出层；新增代码直接从职责模块导入，测试 mock 应在实际调用模块上设置。
+
+## 依赖方向
+
+```mermaid
+flowchart TD
+    CLI --> Commands
+    Commands --> Execution
+    Commands --> Project
+    Commands --> Pipeline
+    Execution --> Registry
+    Execution --> Runtime
+    Execution --> Artifact
+    Registry --> ComfyUIAdapter
+    Registry --> BlenderAdapter
+    Registry --> BambuAdapter
+    Registry --> CommandAdapter
+    ComfyUIAdapter --> Client
+    ComfyUIAdapter --> Workflow
+    Execution --> Validators
+    BambuAdapter --> Validators
+    Commands --> Release
+    Release --> Gate
+    Gate --> Validators
+```
+
+## 验证与边界
+
+- Linux Python 3.13：安装 wheel、9/9 单元测试（原有 7 项 + 架构/doctor 回归 2 项）。
+- 独立集成审计：33 次命令检查；4 次图片上传、1 次推理提交、2 次历史查询、1 次模型下载。HTTP 503 后恢复未重复提交。GLB 立方体独立网格校验通过。
+- 用原版 v0.2 创建工作空间/Run，再用 v0.3 resume：保留 schema、跳过状态与人工等待状态。
+- 外部软件均为测试替身。未验证真实 Pixal3D、bpy 或 P3C 切片。
+- v0.2 已知的退化 3MF、仅注释 G-code 验证缺陷仍存在；此版本专注架构，不把旧结构检查当成真实制造验证。
+- 后续再推进 workflow registry、语义分色、打印工程转换、智能修复、拆件、状态 JSON 协议；不要在 engine.py 中增加业务逻辑。

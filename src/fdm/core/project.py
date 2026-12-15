@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from .common import STAGES, slug, workspace, project, dump, load
 from .templates import template_text, template_json, install_file
+from .diagnostics import bind_run, event
 
 PROJECT_AGENT = template_text('project', 'AGENTS.md')
 
@@ -17,6 +18,7 @@ def new(a):
     data.update(id=f'{series}/{name}', title=a.title or name, route=a.route)
     dump(p/'design.json', data)
     install_file('project', 'AGENTS.md', p/'AGENTS.md')
+    event('project.created',project_id=f'{series}/{name}',route=a.route)
     print(f'Created {series}/{name}: {p}')
 
 def new_run(a):
@@ -31,6 +33,8 @@ def new_run(a):
     except Exception:
         shutil.rmtree(r)
         raise
+    bind_run(r)
+    event('run.created',route=a.route or design['route'])
     print(f'Run created: {r}')
     return r
 

@@ -16,7 +16,8 @@ def register(sp):
         p=sp.add_parser(name,help=help); p.add_argument('project'); p.add_argument('--run',required=True); p.set_defaults(fn=fn); return p
     for name in ('run','resume'):
         p=cmd(name,execute,'Execute pending stages; stop at manual gates'); p.add_argument('--until',choices=list(ALIASES)+list(S)); p.add_argument('--retry',action='store_true',help='Retry failed external command after verifying it stopped; archives partial outputs')
-    cmd('slice',lambda a:execute(a,only=S[6]),'Run through slicing; respects preceding gates')
+    p=cmd('slice',lambda a:execute(a,only=S[6]),'Run through slicing; respects preceding gates')
+    p.add_argument('--retry',action='store_true',help='Retry failed external command after verifying it stopped')
     p=cmd('import',import_artifacts,'Import manual outputs'); p.add_argument('stage'); p.add_argument('files',nargs='+')
     p=cmd('approve',approve,'Record actual human review'); p.add_argument('stage'); p.add_argument('--by',required=True); p.add_argument('--note',required=True)
     cmd('validate',validate,'Check hashes and artifact structure')

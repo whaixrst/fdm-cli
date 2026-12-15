@@ -2,7 +2,7 @@
 
 **面向多色 FDM 3D 打印的本地 AI 工作台**。通过统一的命令行接口管理模型项目、编排 ComfyUI / Blender / Bambu Studio、保存生成历史、执行质量检查并发布可审核的打印工程。
 
-> 当前版本：v0.3.1（脚手架资源化）。保持 v0.2 CLI 和工作空间格式兼容，拆分核心、Adapter 和质量门禁。详见 [架构文档](docs/architecture.md) 与 [变更记录](CHANGELOG.md)。它是生产流程编排底座，不是已完成的全自动高精度图生 3D 系统。
+> 当前版本：v0.3.2（执行日志与正确性加固）。保持 v0.2 CLI 和工作空间格式兼容，拆分核心、Adapter 和质量门禁。详见 [架构文档](docs/architecture.md) 与 [变更记录](CHANGELOG.md)。它是生产流程编排底座，不是已完成的全自动高精度图生 3D 系统。
 
 ## 1. 设计目标
 
@@ -352,9 +352,9 @@ sequenceDiagram
 }
 ```
 
-12、99 是示例 ID，不是已验证的 Pixal3D 节点。实际工作流使用四个独立 LoadImage 节点时绑定四个输入；拼图输入则绑定已审核的拼图。patches 支持实际节点字段，如 seed、checkpoint、filename_prefix。通过 history 的输出信息和 /view 获取产物，命名为 节点ID-原文件名。
+12、99 是示例 ID，不是已验证的 Pixal3D 节点。实际工作流使用四个独立 LoadImage 节点时绑定四个输入；拼图输入则绑定已审核的拼图。patches 支持实际节点字段，如 seed、checkpoint、filename_prefix。通过 history 的输出信息和 /view 获取产物，命名为 节点ID-原文件名；存在同名冲突时追加稳定摘要。
 
-自定义导出节点若无法通过 /view 下载模型，配置 local_outputs 指向本机共享的精确文件路径，要求包含 {run_id}；同时令保存节点产生相同文件名。若只使用本地输出，可设置 output_nodes 为 []。禁止用最新文件猜测输出。
+自定义导出节点若无法通过 /view 下载模型，配置 local_outputs 指向本机共享的精确文件路径，要求路径中有独立的 {run_id} 目录组件，或文件名 stem 与 {run_id} 完全一致；同时令保存节点产生相同文件名。若只使用本地输出，可设置 output_nodes 为 []。禁止用最新文件猜测输出。
 
 任务提交后记录 prompt_id。已知 ID 的恢复会查询原任务，避免重复提交。若提交结果未知或历史丢失，应先检查队列，再创建新 run。服务应位于本机或可信私网；目前不提供额外 HTTP 认证、AutoDL 实例控制或远端文件同步。
 
@@ -425,11 +425,11 @@ Pipeline 属于受信任的执行配置，不运行未知来源脚本或工作�
 | fdm status [PROJECT] | 列出项目与最近 Run 状态 |
 | fdm plan PROJECT | 输出设计规格和解析后的 Pipeline |
 | fdm new-run PROJECT | 创建 Run，可选 --route |
-| fdm run PROJECT --run ID | 执行尚未完成的阶段 |
+| fdm run PROJECT --run ID | 执行尚未完成的阶段，可选 --until、--retry、--verbose |
 | fdm resume PROJECT --run ID | 恢复，可选 --retry、--until |
 | fdm import PROJECT --run ID STAGE FILE... | 导入人工或外部产物 |
-| fdm approve PROJECT --run ID STAGE --by NAME --note TEXT | 记录真实人工审核 |
-| fdm slice PROJECT --run ID | 执行至切片阶段 |
+| fdm approve PROJECT --run ID STAGE --by NAME --note TEXT | 仅审核已经显式导入且哈希不变的 awaiting_review 阶段 |
+| fdm slice PROJECT --run ID | 执行至切片阶段，可选 --retry、--verbose |
 | fdm validate PROJECT --run ID | 校验阶段、结构、哈希及审核 |
 | fdm compare PROJECT --run ID --other OTHER_ID | 比较两个运行 |
 | fdm release PROJECT --run ID --version v1.0 | 发布固定版本 |
@@ -501,7 +501,7 @@ Agent 标准流程：读规则和 design.json → doctor/plan → 新建 run →
 
 ## 11. 开发与测试
 
-源码布局（v0.3.1；模板见文末）：
+源码布局（v0.3.2；模板及日志见文末）：
 
 ```text
 fdm-cli/
@@ -539,7 +539,7 @@ v0.3.0 在 Linux Python 3.13 沙盒成功安装并通过 9 项单元测试，以
 
 ## 12. 已知限制与 Roadmap
 
-| 模块 | v0.3.1 状态 / 后续目标 |
+| 模块 | v0.3.2 状态 / 后续目标 |
 |---|---|
 | CLI / Project / Run | 已实现，原始包基础测试通过 |
 | ComfyUI Adapter | 已实现协议调用，待真实 Workflow 联调 |
@@ -547,7 +547,7 @@ v0.3.0 在 Linux Python 3.13 沙盒成功安装并通过 9 项单元测试，以
 | Bambu Adapter | CLI 调用，待实际版本与 P3C 验证 |
 | 多视图生成与一致性验证 | 待开发 / 可接入外部算法 |
 | 语义分色、多色 3MF 转换 | P0 待开发 |
-| 3MF / G-code Validator | P0：退化三角形和仅注释 G-code 可能错误通过 |
+| 3MF / STL / G-code Validator | 已拒绝退化三角形、空面及无 E 运动指令的 G-code；完整制造验证待完善 |
 | 机器可读状态协议 | P1：区分完成、阻塞、失败 |
 | Workflow Registry / Engine Manager | 待开发 |
 | 自动拆件、装配与云 GPU 调度 | 待开发 |
@@ -579,3 +579,86 @@ FDM CLI 是独立编排工具，不是以上软件的官方发行版或插件。
 仓库根目录 AGENTS.md 仅规范 FDM CLI 源码开发。init 只创建缺失文件；已有规则、Skill、配置与运行快照不会自动覆盖或升级。模板版本记录、差异检测及安全合并仍待开发；Agent 专属 Skill 安装/发现配置也需另行适配。
 
 本次在 Linux Python 3.13 构建并安装 Wheel，从源码目录之外运行 12 项单元测试全部通过，确认 15 份模板打包在 Wheel 中。跨平台 CI 结果以 PR 为准。未运行真实三维重建及切片。
+
+## 执行日志与故障诊断（v0.3.2）
+
+FDM 默认对每次实际 CLI 命令调用记录结构化 JSON Lines 日志，每行一个事件。不要求打开 verbose。日志与标准输出分离，方便 Agent 和脚本消费。
+
+### 日志位置
+
+```text
+<workspace>/
+├── runtime/logs/
+│   └── cli-<invocation-id>.jsonl   # 每次 CLI 调用独立记录
+└── projects/SERIES/SLUG/runs/<run-id>/
+    ├── manifest.json
+    ├── prompt.02_geometry.json     # 实际提交的 API workflow（若使用 ComfyUI）
+    ├── history.02_geometry.json    # ComfyUI history（若已获取）
+    ├── validation.json
+    └── logs/
+        ├── cli-<invocation-id>.jsonl  # 已绑定到 Run 的调用日志副本
+        ├── 02_geometry.log           # 外部 command 进程原始 stdout/stderr
+        ├── 03_mesh.log               # Blender 原始输出（调用时才创建）
+        └── 07_slice.log              # Bambu Studio 原始输出（调用时才创建）
+```
+
+没有可用 Workspace 时，尝试写入系统临时目录中独立的 fdm-logs-* 目录。失败时 CLI 会在 stderr 显示错误及日志路径。参数解析错误和 --help/--version 不进入调用日志生命周期。
+
+### 实时排查
+
+```powershell
+fdm doctor --verbose
+fdm run panda/huahua-portrait --run <RUN_ID> --verbose
+fdm resume panda/huahua-portrait --run <RUN_ID> --retry --verbose
+fdm slice panda/huahua-portrait --run <RUN_ID> --retry --verbose
+```
+
+将 <RUN_ID> 替换为实际 ID。也可以将 --verbose 放在子命令之前，如 fdm --verbose doctor。该参数在 stderr 显示带时间戳的事件；stdout 保留原有 CLI 输出。外部引擎原始输出持续写入阶段 .log 文件，verbose 不会将其复制到终端。
+
+在另一 PowerShell 窗口查看最新诊断日志（在 Workspace 根目录执行）：
+
+```powershell
+$log = Get-ChildItem .\runtime\logs\cli-*.jsonl | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+Get-Content $log.FullName -Wait
+```
+
+macOS / Linux：
+
+```bash
+tail -f "$(ls -t runtime/logs/cli-*.jsonl | head -1)"
+```
+
+### 事件契约
+
+每个事件包含 UTC timestamp、level、invocation_id、command、project、run_id、event、elapsed_ms；绑定 Run 前 run_id 可以为空。阶段及外部软件事件增加 stage、adapter、duration_ms、prompt_id、HTTP status、returncode、产物数量/大小等上下文。
+
+| 事件 | 定位的问题 |
+|---|---|
+| cli.start / cli.finished / cli.failed / cli.interrupted | CLI 生命周期、错误类型、退出码、堆栈位置 |
+| lock.acquired / lock.released / run.loaded | 工作空间锁和 Run 快照 |
+| stage.inspect / stage.started / stage.reused / stage.skipped | 阶段选择、跳过、历史复用 |
+| stage.blocked / stage.imported / stage.approved | 人工等待、导入、审批 |
+| stage.archived / stage.failed / stage.completed | 重试归档、失败原因、耗时、产物统计 |
+| adapter.dispatch | Adapter 选择与 timeout |
+| comfy.http.request / comfy.http.response / comfy.http.failed | HTTP 路由、方法、状态、耗时、响应字节 |
+| comfy.workflow.loaded / comfy.submit.started / comfy.submit.accepted | Workflow 哈希、节点数量、任务提交与 prompt ID |
+| comfy.submit.not_sent / comfy.submit.uncertain / comfy.resume | 请求确定未发送、提交结果不确定、恢复旧任务 |
+| comfy.poll / comfy.execution.completed / comfy.output.saved | 推理进度、产物保存 |
+| process.started / process.failed / process.completed | 外部程序、退出码、超时、原始输出文件 |
+| validation.finished / release.validation / release.completed | 校验、发布结果 |
+| doctor.path / doctor.comfyui / doctor.gpu | 软件路径存在性、ComfyUI 服务、GPU 诊断 |
+
+例如一个外部脚本返回退出码 3 时，先找 process.failed，再查看同一 invocation_id 的 stage.failed 和 cli.failed 以及对应阶段原始 .log。HTTP 提交超时与连接被拒处理不同：连接被拒或 DNS 失败时允许安全重试；提交后状态不确定时禁止重复提交，先检查 ComfyUI 队列。
+
+### 日志安全及限制
+
+结构化日志不主动写入完整 argv、请求体、API workflow、配置或图像字节。异常消息进行有限脱敏，堆栈仅记录文件、行号、函数，不记录局部变量。外部软件的原始 stdout/stderr、manifest 中的历史错误、prompt/history 文件可能仍含本地路径、模型信息、参数或凭据；不要直接上传到公开仓库或无权限的服务。runtime 和 runs 默认被工作空间 .gitignore 排除。日志不进入 Release；目前没有自动轮转或定期删除功能。
+
+### v0.3.2 安全与正确性变化
+
+- approve 仅接受 awaiting_review 且已有显式 import 的阶段，检查导入清单哈希，拒绝空白审核人、空白备注和直接复制文件绕过审核。失败阶段必须显式导入所选产物，半成品归档到 attempts。旧 Run 中没有导入来源证明的审批可能被 validate/release 拒绝，应重新创建并审核 Run，不修改历史 manifest 伪造来源。
+- 3MF 检查每个三角形的索引范围、有限坐标与非零面积；STL 检查完整 facet/vertex 及三角面；切片 3MF 的每份 G-code 至少存在一条带有效 E 参数的 G0/G1 指令。仍然只是最低结构门禁，不证明有效挤出量、完整刀路、闭合网格或真实可打印。
+- Release 拒绝产物中的符号链接与 Windows 重解析点，只复制 manifest 声明的文件，并重新核对目标哈希；compare 获取工作空间锁。
+- ComfyUI 在明确连接拒绝/DNS 失败时清除 submission_uncertain；响应超时、HTTP 错误等不确定情况保留保护。同名产物加稳定摘要避免覆盖。local_outputs 必须使用精确 Run ID 目录组件或文件名 stem，不再接受任意子串匹配。
+- config 与 Pipeline 基本类型和 timeout 校验；slice 增加 --retry；run/resume 均支持 --until 和 --retry。
+- Linux 本地源码与独立 Wheel 安装后均通过 26 项测试（12 项既有 + 12 项异常回归 + 2 项日志回归）。真实 Pixal3D、Blender 和 P3C 尚未完成实机测试；跨平台 CI 结果以 Actions 为准。

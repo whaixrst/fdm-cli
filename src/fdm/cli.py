@@ -1,12 +1,20 @@
 """Command-line entry point; business logic is delegated to core modules."""
-import argparse, subprocess
+import argparse
+from .core.diagnostics import invocation, event, error_fields
 from .core.common import STAGES, ROUTES, dump, load, create, slug, workspace, project
 from .core.workspace import ROOT_AGENT, init, doctor
 from .core.project import PROJECT_AGENT, new, new_run, status
+
+__all__ = [
+    "STAGES", "ROUTES", "dump", "load", "create", "slug", "workspace", "project",
+    "ROOT_AGENT", "init", "doctor", "PROJECT_AGENT", "new", "new_run", "status", "main",
+]
+
 def main(argv=None):
     ap=argparse.ArgumentParser(prog='fdm',description='AI FDM production workbench')
     from . import __version__
     ap.add_argument('--version',action='version',version='fdm '+__version__)
+    ap.add_argument('--verbose', action='store_true', help='Echo diagnostic events to stderr; JSONL logs are always saved')
     sp=ap.add_subparsers(dest='cmd',required=True)
     p=sp.add_parser('init',help='Initialize workspace without overwriting existing files'); p.add_argument('path',nargs='?',default='.'); p.set_defaults(fn=init)
     p=sp.add_parser('new',help='Create a model project'); p.add_argument('name'); p.add_argument('--series',default='misc'); p.add_argument('--title'); p.add_argument('--route',choices=ROUTES,default='reconstruction'); p.set_defaults(fn=new)
@@ -15,9 +23,21 @@ def main(argv=None):
     p=sp.add_parser('doctor',help='Check configured tools and local GPU'); p.set_defaults(fn=doctor)
     from .core.commands import register
     register(sp)
+    for parser in sp.choices.values():
+        parser.add_argument('--verbose', action='store_true', default=argparse.SUPPRESS, help='Echo diagnostic events to stderr')
     args=ap.parse_args(argv)
-    try: args.fn(args)
-    except (ValueError,OSError,KeyError,subprocess.SubprocessError,RuntimeError) as e: ap.exit(1,f'Error: {e}\n')
-    return 0
+    with invocation(args) as log:
+        event('cli.start', version=__version__, log_path=str(log.path), retry=getattr(args,'retry',False), until=getattr(args,'until',None))
+        try:
+            args.fn(args)
+        except KeyboardInterrupt:
+            event('cli.interrupted',level='WARNING',exit_code=130)
+            ap.exit(130,f'Interrupted. Diagnostic log: {log.path}\n')
+        except Exception as exc:
+            fields=error_fields(exc)
+            event('cli.failed',level='ERROR',exit_code=1,**fields)
+            ap.exit(1,f'Error: {fields["message"]}\nDiagnostic log: {log.path}\n')
+        event('cli.finished',exit_code=0)
+        return 0
 
 if __name__=='__main__': raise SystemExit(main())

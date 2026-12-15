@@ -1,4 +1,4 @@
-import unittest, tempfile, os, json, struct, zipfile, sys, io, contextlib
+import unittest, tempfile, os, struct, zipfile, sys, io, contextlib
 from unittest.mock import patch
 from pathlib import Path
 from fdm import cli,engine
@@ -22,8 +22,8 @@ class Lifecycle(unittest.TestCase):
         self.cmd('new-run','test/cube'); r=next((p/'runs').iterdir()); return p,r
     def three(self,path,sliced=False):
         with zipfile.ZipFile(path,'w') as z:
-            z.writestr('[Content_Types].xml','<Types/>'); z.writestr('3D/3dmodel.model','<model><resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/></vertices><triangles><triangle v1="0" v2="0" v3="0"/></triangles></mesh></object></resources><build><item objectid="1"/></build></model>'); z.writestr('Metadata/project_settings.config','{}'); z.writestr('Metadata/model_settings.config','<config/>')
-            if sliced: z.writestr('Metadata/plate_1.gcode','G28\n')
+            z.writestr('[Content_Types].xml','<Types/>'); z.writestr('3D/3dmodel.model','<model><resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources><build><item objectid="1"/></build></model>'); z.writestr('Metadata/project_settings.config','{}'); z.writestr('Metadata/model_settings.config','<config/>')
+            if sliced: z.writestr('Metadata/plate_1.gcode','G28\nG1 X1 Y1 E0.5\n')
     def test_lifecycle(self):
         p,r=self.make(); a=('test/cube','--run',r.name); self.cmd('plan','test/cube'); self.cmd('run',*a); self.assertEqual(cli.load(r/'manifest.json')['stages']['02_geometry']['status'],'done')
         self.cmd('release',*a,'--version','v1.0',fail=True); self.cmd('validate',*a,fail=True)

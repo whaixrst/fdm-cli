@@ -4,18 +4,23 @@ from datetime import datetime, timezone
 from pathlib import Path
 from . import common as C
 from .artifact import safe, sha
+from .diagnostics import bind_run, event
+from urllib.parse import urlsplit
 
 def now(): return datetime.now(timezone.utc).isoformat()
 def get(a):
     w=C.workspace(); p=C.project(w,a.project)
     if not a.run: raise ValueError('Specify --run ID (see fdm status)')
-    r=safe(p/'runs',a.run)
+    safe(w,p.relative_to(w))
+    r=safe(p,'runs/'+a.run)
     if r.parent != (p/'runs').resolve() or not (r/'manifest.json').exists(): raise ValueError('Run not found')
-    m=C.load(r/'manifest.json')
+    m=C.load(safe(r,'manifest.json'))
     if not (r/'pipeline.snapshot.json').exists(): raise ValueError('Legacy run: create a fresh run with fdm new-run; prior data is preserved')
-    if sha(r/'pipeline.snapshot.json')!=m['pipeline_sha256'] or sha(r/'design.snapshot.json')!=m['design_sha256']: raise ValueError('Run snapshots modified; create a new run')
+    if sha(safe(r,'pipeline.snapshot.json'))!=m['pipeline_sha256'] or sha(safe(r,'design.snapshot.json'))!=m['design_sha256']: raise ValueError('Run snapshots modified; create a new run')
     for v in m.get('inputs',[]):
         if sha(safe(r,v['path']))!=v['sha256']: raise ValueError('Run input changed: '+v['path'])
+    bind_run(r)
+    event('run.loaded',status=m['status'],route=m['route'])
     return w,p,r,m,C.load(r/'pipeline.snapshot.json')
 @contextlib.contextmanager
 def lock(w):
@@ -24,10 +29,21 @@ def lock(w):
     except FileExistsError: raise ValueError(f'Workspace locked: {p}. Remove only after verifying no runner/engine job is active.')
     try:
         with os.fdopen(fd,'w') as f: f.write(str(os.getpid()))
+        event('lock.acquired',level='DEBUG')
         yield
-    finally: p.unlink(missing_ok=True)
+    finally:
+        p.unlink(missing_ok=True)
+        event('lock.released',level='DEBUG')
 def config(w):
-    p=w/'config.local.json'; return C.load(p) if p.exists() else C.load(w/'config.local.example.json')
+    p=w/'config.local.json'
+    data=C.load(p) if p.exists() else C.load(w/'config.local.example.json')
+    if not isinstance(data,dict): raise ValueError('config.local.json must be a JSON object')
+    for key in ('comfyui_url','comfyui_dir','blender_exe','bambu_studio_exe'):
+        if key in data and not isinstance(data[key],str): raise ValueError('config.local.json '+key+' must be a string')
+    if 'comfyui_url' in data:
+        url=urlsplit(data['comfyui_url'])
+        if url.scheme not in ('http','https') or not url.hostname: raise ValueError('config.local.json comfyui_url must be an HTTP(S) URL')
+    return data
 def ctx(w,p,r,s):
     return {'workspace':str(w),'project':str(p),'run':str(r),'stage':str(r/s),'inputs':str(r/'inputs'),'run_id':r.name}
 def expand(v,c):

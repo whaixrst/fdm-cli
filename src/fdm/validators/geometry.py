@@ -64,7 +64,9 @@ def stl_triangles(p,size):
             elif state=='facet' and words[0]=='endsolid':
                 state='solid'
             elif state=='facet' and words[:2]==['facet','normal'] and len(words)==5:
-                point(words[2:]); vertices=[]; state='loop'
+                point(words[2:])
+                vertices=[]
+                state='loop'
             elif state=='loop' and words==['outer','loop']:
                 state='vertex'
             elif state=='vertex' and words[0]=='vertex' and len(words)==4 and len(vertices)<3:
@@ -72,7 +74,9 @@ def stl_triangles(p,size):
             elif state=='vertex' and words==['endloop'] and len(vertices)==3:
                 state='endfacet'
             elif state=='endfacet' and words==['endfacet']:
-                triangle(*vertices); count+=1; state='facet'
+                triangle(*vertices)
+                count+=1
+                state='facet'
             else:
                 raise ValueError('Invalid ASCII STL facet/vertex syntax')
     if state!='solid' or not count:

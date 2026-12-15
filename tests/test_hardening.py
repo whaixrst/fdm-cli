@@ -241,28 +241,36 @@ class Hardening(unittest.TestCase):
         rec=m['stages'][s]
         for err in (URLError(ConnectionRefusedError(111,'refused')),URLError(socket.gaierror(-2,'dns'))):
             with patch.object(comfy_adapter,'jreq',side_effect=err):
-                with self.assertRaises(URLError): engine.comfy(self.root,self.run,s,c,cfg,m)
+                with self.assertRaises(URLError):
+                    engine.comfy(self.root,self.run,s,c,cfg,m)
             self.assertFalse(rec['submission_uncertain'])
             self.assertFalse(self.record(s)['submission_uncertain'])
         with patch.object(comfy_adapter,'jreq',side_effect=TimeoutError('response timed out')):
-            with self.assertRaises(TimeoutError): engine.comfy(self.root,self.run,s,c,cfg,m)
+            with self.assertRaises(TimeoutError):
+                engine.comfy(self.root,self.run,s,c,cfg,m)
         self.assertTrue(rec['submission_uncertain'])
         with patch.object(comfy_adapter,'jreq') as request:
-            with self.assertRaises(ValueError): engine.comfy(self.root,self.run,s,c,cfg,m)
+            with self.assertRaises(ValueError):
+                engine.comfy(self.root,self.run,s,c,cfg,m)
             request.assert_not_called()
         rec['submission_uncertain']=False
         with patch.object(comfy_adapter,'jreq',side_effect=HTTPError('http://localhost',503,'unavailable',{},None)):
-            with self.assertRaises(HTTPError): engine.comfy(self.root,self.run,s,c,cfg,m)
+            with self.assertRaises(HTTPError):
+                engine.comfy(self.root,self.run,s,c,cfg,m)
         self.assertTrue(rec['submission_uncertain'])
 
     def test_real_connection_refusal_clears_lock(self):
         s,m,cfg,c=self.comfy_setup()
-        # Bound but not listening: a real, local connection refusal before POST.
+        # Close the reserved port before connecting: a bound-but-not-listening
+        # socket can drop SYNs rather than refuse them on macOS.
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0))
-            cfg['comfyui_url']=f'http://127.0.0.1:{sock.getsockname()[1]}'
-            with patch.dict(os.environ,{'NO_PROXY':'127.0.0.1','no_proxy':'127.0.0.1'}):
-                with self.assertRaises(URLError): engine.comfy(self.root,self.run,s,c,cfg,m)
+            port=sock.getsockname()[1]
+        cfg['comfyui_url']=f'http://127.0.0.1:{port}'
+        with patch.dict(os.environ,{'NO_PROXY':'127.0.0.1','no_proxy':'127.0.0.1'}):
+            with self.assertRaises(URLError) as err:
+                engine.comfy(self.root,self.run,s,c,cfg,m)
+        self.assertIsInstance(err.exception.reason, ConnectionRefusedError)
         self.assertFalse(self.record(s)['submission_uncertain'])
 
     def test_slice_retry_reexecutes_failed_command(self):
@@ -300,17 +308,21 @@ class Hardening(unittest.TestCase):
             engine.comfy(self.root,self.run,s,c,cfg,m)
         self.assertEqual(sorted((self.run/s).glob('*.glb')),outputs)
         stale=self.root/('prefix-'+self.run.name+'-suffix')/'old.glb'
-        stale.parent.mkdir(); stale.write_bytes(b'stale')
+        stale.parent.mkdir()
+        stale.write_bytes(b'stale')
         c['local_outputs']=[str(stale)]
         with patch.object(comfy_adapter,'jreq',return_value=hist),patch.object(comfy_adapter,'req') as req:
-            with self.assertRaises(ValueError): engine.comfy(self.root,self.run,s,c,cfg,m)
+            with self.assertRaises(ValueError):
+                engine.comfy(self.root,self.run,s,c,cfg,m)
             req.assert_not_called()
         exact=self.root/self.run.name/'local.glb'
-        exact.parent.mkdir(); exact.write_bytes(b'local')
+        exact.parent.mkdir()
+        exact.write_bytes(b'local')
         c['local_outputs']=[str(exact)]
         with patch.object(comfy_adapter,'jreq',return_value=hist),patch.object(comfy_adapter,'req',side_effect=download):
             engine.comfy(self.root,self.run,s,c,cfg,m)
         self.assertEqual((self.run/s/'local.glb').read_bytes(),b'local')
 
 
-if __name__=='__main__': unittest.main()
+if __name__=='__main__':
+    unittest.main()

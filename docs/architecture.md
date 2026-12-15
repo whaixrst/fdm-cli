@@ -70,3 +70,7 @@ flowchart TD
 core/diagnostics.py 负责一次 CLI invocation 的结构化事件、Run 关联和错误堆栈；CLI、runtime、execution、process、adapter、validator、release 只调用 event()。使用 contextvars 关联调用和阶段，默认持久化 JSONL，verbose 仅在 stderr 回显，不影响 stdout 契约。外部进程原始输出保留在阶段日志中。详见 README 的执行日志章节。
 
 历史 v0.3.0 中列出的 3MF 退化面、无挤出 G-code 和审批绕过已在 v0.3.2 针对性加固，仍不是完整制造质量证明。发布按 manifest 白名单复制并复核哈希；符号链接和重解析点拒绝。模板及 JSON schema 不变，但旧审批若缺少来源证明可能需要重新建立 Run。
+
+## v0.3.3 运维
+
+core/log_policy.py 管理诊断分段、active 标记、历史外部日志和保留期清理；core/smoke.py 调用现有真实 Adapter，在 runtime/smoke 中保存验收报告而不进入生产 Run。详见 [运维与实机验收](maintenance.md)。

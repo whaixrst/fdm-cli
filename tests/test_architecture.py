@@ -20,7 +20,8 @@ class Architecture(unittest.TestCase):
         self.assertTrue(get_adapter('comfy').reusable_submission)
         self.assertFalse(get_adapter('blender').reusable_submission)
         for name in ('manual', 'skip', 'unknown'):
-            with self.assertRaises(ValueError): get_adapter(name)
+            with self.assertRaises(ValueError):
+                get_adapter(name)
         self.assertIs(engine.execute, execution.execute)
         self.assertIs(engine.check_file, structure.check_file)
         self.assertIs(engine.default_pipeline, pipeline.default_pipeline)
@@ -46,4 +47,5 @@ class Architecture(unittest.TestCase):
             finally:
                 os.chdir(old)
 
-if __name__ == '__main__': unittest.main()
+if __name__ == '__main__':
+    unittest.main()

@@ -46,7 +46,10 @@ class Templates(unittest.TestCase):
                 os.chdir(old)
 
     def test_route_and_scope_guard(self):
-        with self.assertRaises(ValueError): pipeline.default_pipeline('../bad')
-        with self.assertRaises(ValueError): templates.template_text('workspace', '../project/AGENTS.md')
+        with self.assertRaises(ValueError):
+            pipeline.default_pipeline('../bad')
+        with self.assertRaises(ValueError):
+            templates.template_text('workspace', '../project/AGENTS.md')
 
-if __name__ == '__main__': unittest.main()
+if __name__ == '__main__':
+    unittest.main()

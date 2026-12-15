@@ -2,7 +2,7 @@
 
 **面向多色 FDM 3D 打印的本地 AI 工作台**。通过统一的命令行接口管理模型项目、编排 ComfyUI / Blender / Bambu Studio、保存生成历史、执行质量检查并发布可审核的打印工程。
 
-> 当前版本：v0.3.2（执行日志与正确性加固）。保持 v0.2 CLI 和工作空间格式兼容，拆分核心、Adapter 和质量门禁。详见 [架构文档](docs/architecture.md) 与 [变更记录](CHANGELOG.md)。它是生产流程编排底座，不是已完成的全自动高精度图生 3D 系统。
+> 当前版本：v0.3.3（运维与实机验收）。保持 v0.2 CLI 和工作空间格式兼容，拆分核心、Adapter 和质量门禁。详见 [架构文档](docs/architecture.md) 与 [变更记录](CHANGELOG.md)。它是生产流程编排底座，不是已完成的全自动高精度图生 3D 系统。
 
 ## 1. 设计目标
 
@@ -501,7 +501,7 @@ Agent 标准流程：读规则和 design.json → doctor/plan → 新建 run →
 
 ## 11. 开发与测试
 
-源码布局（v0.3.2；模板及日志见文末）：
+源码布局（v0.3.3；模板及日志见文末）：
 
 ```text
 fdm-cli/
@@ -539,7 +539,7 @@ v0.3.0 在 Linux Python 3.13 沙盒成功安装并通过 9 项单元测试，以
 
 ## 12. 已知限制与 Roadmap
 
-| 模块 | v0.3.2 状态 / 后续目标 |
+| 模块 | v0.3.3 状态 / 后续目标 |
 |---|---|
 | CLI / Project / Run | 已实现，原始包基础测试通过 |
 | ComfyUI Adapter | 已实现协议调用，待真实 Workflow 联调 |
@@ -652,7 +652,7 @@ tail -f "$(ls -t runtime/logs/cli-*.jsonl | head -1)"
 
 ### 日志安全及限制
 
-结构化日志不主动写入完整 argv、请求体、API workflow、配置或图像字节。异常消息进行有限脱敏，堆栈仅记录文件、行号、函数，不记录局部变量。外部软件的原始 stdout/stderr、manifest 中的历史错误、prompt/history 文件可能仍含本地路径、模型信息、参数或凭据；不要直接上传到公开仓库或无权限的服务。runtime 和 runs 默认被工作空间 .gitignore 排除。日志不进入 Release；目前没有自动轮转或定期删除功能。
+结构化日志不主动写入完整 argv、请求体、API workflow、配置或图像字节。异常消息进行有限脱敏，堆栈仅记录文件、行号、函数，不记录局部变量。外部软件的原始 stdout/stderr、manifest 中的历史错误、prompt/history 文件可能仍含本地路径、模型信息、参数或凭据；不要直接上传到公开仓库或无权限的服务。runtime 和 runs 默认被工作空间 .gitignore 排除。日志不进入 Release。v0.3.3 已提供 JSONL 分段、历史阶段日志归档、按保留期清理以及 dry-run；具体策略见 [运维与实机验收](docs/maintenance.md)。
 
 ### v0.3.2 安全与正确性变化
 
@@ -662,3 +662,15 @@ tail -f "$(ls -t runtime/logs/cli-*.jsonl | head -1)"
 - ComfyUI 在明确连接拒绝/DNS 失败时清除 submission_uncertain；响应超时、HTTP 错误等不确定情况保留保护。同名产物加稳定摘要避免覆盖。local_outputs 必须使用精确 Run ID 目录组件或文件名 stem，不再接受任意子串匹配。
 - config 与 Pipeline 基本类型和 timeout 校验；slice 增加 --retry；run/resume 均支持 --until 和 --retry。
 - Linux 本地源码与独立 Wheel 安装后均通过 26 项测试（12 项既有 + 12 项异常回归 + 2 项日志回归）。真实 Pixal3D、Blender 和 P3C 尚未完成实机测试；跨平台 CI 结果以 Actions 为准。
+
+## v0.3.3 运维与验收
+
+新增 `fdm logs-prune [--dry-run]` 和 `fdm smoke`。默认诊断日志按 5 MiB 分段，保留 30 天；外部程序最新日志保留，重试时归档旧日志。已有工作空间可在 config.local.json 添加 logging 对象，无需重新初始化。Ruff 规范检查已加入 CI，开发环境可通过 `python -m pip install -e ".[dev]"` 安装。
+
+```powershell
+fdm logs-prune --dry-run
+fdm smoke --blender --verbose
+fdm smoke --help
+```
+
+具体配置、三款真实软件的 smoke 验收方式、保留策略与安全边界见 [docs/maintenance.md](docs/maintenance.md)。本地 32 项测试通过，外部软件实机测试尚未执行；远端 CI 以 Actions 为准。

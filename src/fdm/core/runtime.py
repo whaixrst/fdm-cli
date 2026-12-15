@@ -13,7 +13,7 @@ def get(a):
     if not a.run: raise ValueError('Specify --run ID (see fdm status)')
     safe(w,p.relative_to(w))
     r=safe(p,'runs/'+a.run)
-    if r.parent != (p/'runs').resolve() or not (r/'manifest.json').exists(): raise ValueError('Run not found')
+    if r.parent.resolve() != (p/'runs').resolve() or not (r/'manifest.json').exists(): raise ValueError('Run not found')
     m=C.load(safe(r,'manifest.json'))
     if not (r/'pipeline.snapshot.json').exists(): raise ValueError('Legacy run: create a fresh run with fdm new-run; prior data is preserved')
     if sha(safe(r,'pipeline.snapshot.json'))!=m['pipeline_sha256'] or sha(safe(r,'design.snapshot.json'))!=m['design_sha256']: raise ValueError('Run snapshots modified; create a new run')

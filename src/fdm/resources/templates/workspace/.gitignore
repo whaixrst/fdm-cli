@@ -1,0 +1,8 @@
+/runtime/
+/config.local.json
+/projects/**/runs/
+/projects/**/references/
+/projects/**/assets/
+/projects/**/releases/
+*.tmp
+__pycache__/

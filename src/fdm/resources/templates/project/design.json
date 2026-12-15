@@ -1,0 +1,18 @@
+{
+  "schema": "fdm.design.v1",
+  "id": null,
+  "title": null,
+  "route": null,
+  "revision": 1,
+  "target_height_mm": null,
+  "nozzle_mm": 0.4,
+  "palette": [],
+  "max_material_channels": null,
+  "acceptance": {
+    "likeness": "human review",
+    "geometry": "closed printable solids",
+    "palette": "human review + slicer preview",
+    "slice": "human review"
+  },
+  "constraints": []
+}

@@ -1,0 +1,13 @@
+{
+  "kind": "comfy",
+  "workflow": "workflows/comfyui/pixal.api.json",
+  "uploads": {
+    "12.inputs.image": "{run}/01_views/front.png"
+  },
+  "patches": {},
+  "output_nodes": [
+    "99"
+  ],
+  "local_outputs": [],
+  "timeout": 1800
+}

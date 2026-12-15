@@ -1,0 +1,40 @@
+{
+  "schema": "fdm.pipeline.v2",
+  "route": "reconstruction",
+  "stages": {
+    "01_views": {
+      "kind": "manual",
+      "description": "Approved references, front/left/back/right"
+    },
+    "02_geometry": {
+      "kind": "manual",
+      "description": "Generate GLB using ComfyUI or model via Agent; configure comfy/command adapter for automation"
+    },
+    "03_mesh": {
+      "kind": "manual",
+      "description": "Repair/inspect geometry; optional blender adapter"
+    },
+    "04_palette": {
+      "kind": "manual",
+      "description": "Semantic color mapping; import mesh and palette report"
+    },
+    "05_parts": {
+      "kind": "skip",
+      "reason": "No separate parts planned; override for assemblies"
+    },
+    "06_package": {
+      "kind": "manual",
+      "description": "Save configured Bambu Studio project 3MF"
+    },
+    "07_slice": {
+      "kind": "bambu",
+      "input": "{run}/06_package/model.3mf",
+      "output": "sliced.3mf",
+      "timeout": 1800
+    },
+    "08_review": {
+      "kind": "manual",
+      "description": "Import review evidence; user approves appearance, palette, supports and print settings"
+    }
+  }
+}

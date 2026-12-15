@@ -1,8 +1,9 @@
 """Pipeline templates, route resolution, and reproducible snapshots."""
-import json, shutil
+import shutil
 from . import common as C
 from .artifact import files, sha
 from .runtime import location
+from .templates import template_json, install_file
 from ..adapters.base import ADAPTER_KINDS
 S=C.STAGES
 ALIASES={s.split("_",1)[1]:s for s in S}
@@ -12,23 +13,15 @@ def stage(s):
     if s not in S: raise ValueError('Unknown stage: '+s)
     return s
 def default_pipeline(route):
-    out={s:{'kind':'manual','description':s} for s in S}
-    out[S[0]]={'kind':'manual','description':'Approved references, front/left/back/right'} if route!='parametric' else {'kind':'skip','reason':'Parametric design does not need views'}
-    out[S[1]]={'kind':'manual','description':'Generate GLB using ComfyUI or model via Agent; configure comfy/command adapter for automation'}
-    out[S[2]]={'kind':'manual','description':'Repair/inspect geometry; optional blender adapter'}
-    out[S[3]]={'kind':'manual','description':'Semantic color mapping; import mesh and palette report'} if route!='parametric' else {'kind':'skip','reason':'Single-material parametric default; change if needed'}
-    out[S[4]]={'kind':'skip','reason':'No separate parts planned; override for assemblies'}
-    out[S[5]]={'kind':'manual','description':'Save configured Bambu Studio project 3MF'}
-    out[S[6]]={'kind':'bambu','input':'{run}/06_package/model.3mf','output':'sliced.3mf','timeout':1800}
-    out[S[7]]={'kind':'manual','description':'Import review evidence; user approves appearance, palette, supports and print settings'}
-    return {'schema':'fdm.pipeline.v2','route':route,'stages':out}
+    if route not in C.ROUTES: raise ValueError('Unknown route: '+route)
+    return template_json('workspace', f'workflows/pipelines/{route}.v2.json')
+
 def install_templates(w):
-    for route in C.ROUTES:
-        p=w/'workflows/pipelines'/f'{route}.v2.json'
-        C.create(p,json.dumps(default_pipeline(route),ensure_ascii=False,indent=2)+'\n')
-    C.create(w/'docs/fdm-workflow.md','''# FDM workflow\nUse fdm plan PROJECT, fdm new-run PROJECT, fdm run PROJECT --run ID.\nManual stages require fdm import and fdm approve. Review must be human-approved.\nUse fdm validate, compare, slice and release. See distribution README for adapter config.\n''')
-    C.create(w/'workflows/comfyui/adapter.example.json',json.dumps({'kind':'comfy','workflow':'workflows/comfyui/pixal.api.json','uploads':{'12.inputs.image':'{run}/01_views/front.png'},'patches':{},'output_nodes':['99'],'local_outputs':[],'timeout':1800},indent=2)+'\n')
-    C.create(w/'skills/fdm/SKILL.md','''---\nname: fdm\ndescription: Produce versioned FDM models using local AI engines and quality gates.\n---\nRead workspace and project AGENTS.md; inspect fdm doctor and fdm plan. Create a run, execute with fdm run, import manually generated artifacts when blocked. Never invent node IDs or approve for the user. Check fdm validate and user review before fdm release.\n''')
+    names = [f'workflows/pipelines/{route}.v2.json' for route in C.ROUTES]
+    names += ['docs/fdm-workflow.md', 'workflows/comfyui/adapter.example.json', 'skills/fdm/SKILL.md']
+    for name in names:
+        install_file('workspace', name, w/name)
+
 def pipeline(w,p,route):
     f=p/'pipeline.json'; f=f if f.exists() else w/'workflows/pipelines'/f'{route}.v2.json'
     d=C.load(f) if f.exists() else default_pipeline(route)

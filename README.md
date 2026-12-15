@@ -562,4 +562,4 @@ v0.3.0 在 Linux Python 3.13 沙盒成功安装并通过 9 项单元测试，以
 - [Blender Command Line Arguments](https://docs.blender.org/manual/en/latest/advanced/command_line/arguments.html)
 - [Bambu Studio Command Line Usage](https://github.com/bambulab/BambuStudio/wiki/Command-Line-Usage)
 
-FDM CLI 是独立编排工具，不是以上软件的官方发行版或插件。第三方软件、模型、耗材及角色素材遵循各自的许可与使用条件。仓库公开不代表已授予开源许可证；许可证待仓库所有者确定。
+FDM CLI 是独立编排工具，不是以上软件的官方发行版或插件。第三方软件、模型、耗材及角色素材遵循各自的许可与使用条件。本项目源码采用 [MIT License](LICENSE)；第三方模型、软件和素材的许可不因本项目的许可证而改变。

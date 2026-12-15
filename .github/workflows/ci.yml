@@ -4,8 +4,14 @@ on:
     branches: [main, 'refactor/**']
   pull_request:
   workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     strategy:
@@ -15,8 +21,29 @@ jobs:
         python: ['3.10', '3.12']
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # Fetch the advertised named ref rather than a raw object ID.
+      # For PRs this is refs/pull/<number>/merge, not the unmerged head.
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      # Fail closed if a newer push moved the ref since this run was triggered.
+      - name: Verify checked-out commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          echo "Expected: $EXPECTED_SHA"
+          echo "Actual:   $actual"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Ref moved since this workflow was triggered; use the latest run."
+            exit 1
+          fi
+
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install .

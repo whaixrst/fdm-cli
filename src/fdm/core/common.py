@@ -1,5 +1,6 @@
 """Shared constants and filesystem primitives; no CLI or engine dependencies."""
-import json, re
+import json
+import re
 from pathlib import Path
 from uuid import uuid4
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.3
+
+- Configurable JSONL rotation (5 MiB) and retention (30 days); archive previous process logs and preserve active groups; add `logs-prune --dry-run`.
+- Add isolated opt-in `smoke` command for actual configured ComfyUI, Blender and Bambu Studio adapters. No printer submission.
+- Split multiple imports and compound statements; add Ruff configuration and CI lint job, keep explicit compatibility exports.
+- Correct macOS connection-refusal test fixture without loosening ambiguous submission protection.
+- 32 local regression tests pass; remote CI and actual engine acceptance are separate.
+
+
 ## 0.3.2
 
 - Persistent per-invocation JSONL diagnostics with optional --verbose stderr output, run correlation, stage timing, ComfyUI request/prompt lifecycle, external process exit codes and stack frame locations.

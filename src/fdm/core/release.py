@@ -1,5 +1,8 @@
 """Immutable publication and run comparison."""
-import argparse, json, re, shutil
+import argparse
+import json
+import re
+import shutil
 from uuid import uuid4
 from . import common as C
 from .artifact import safe, sha, checked_artifacts, reject_link

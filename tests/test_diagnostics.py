@@ -56,4 +56,5 @@ class Diagnostics(unittest.TestCase):
             finally:
                 os.chdir(old)
 
-if __name__=='__main__': unittest.main()
+if __name__=='__main__':
+    unittest.main()

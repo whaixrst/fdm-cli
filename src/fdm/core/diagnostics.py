@@ -2,7 +2,6 @@
 import contextlib
 import contextvars
 import json
-import os
 import re
 import sys
 import tempfile
@@ -13,6 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .artifact import safe
+from .log_policy import LogPolicy, append_segment, mark_active, prune_directory
 
 _ACTIVE = contextvars.ContextVar('fdm_diagnostics', default=None)
 _STAGE = contextvars.ContextVar('fdm_diagnostic_stage', default=None)
@@ -55,6 +55,10 @@ class Session:
         self.run_path = None
         self.records = []
         self.warned = False
+        self.policy = LogPolicy()
+        self.auto_prune = args.cmd != "logs-prune"
+        self.markers = []
+        self.segments = {}
         # Do not rely on parsing workspace.json to locate diagnostic logs: it may be invalid.
         try:
             if args.cmd == 'init':
@@ -64,11 +68,34 @@ class Session:
                              if (p/'workspace.json').is_file()), None)
             if root is not None:
                 self.path = self._path(root, 'runtime/logs')
+                try:
+                    self.policy = LogPolicy.from_config(root)
+                except (OSError, ValueError, TypeError) as exc:
+                    self.auto_prune = False
+                    self._warn(exc)
         except (OSError, ValueError):
             pass
         if self.path is None:
             try:
                 self.path = Path(tempfile.mkdtemp(prefix='fdm-logs-'))/self.filename
+            except OSError as exc:
+                self._warn(exc)
+
+        if self.path is not None:
+            self._activate(self.path)
+
+    def _activate(self, path):
+        try:
+            self.markers.append(mark_active(path))
+            if self.auto_prune:
+                prune_directory(path.parent, self.policy)
+        except (OSError, ValueError) as exc:
+            self._warn(exc)
+
+    def close(self):
+        for marker in self.markers:
+            try:
+                marker.unlink(missing_ok=True)
             except OSError as exc:
                 self._warn(exc)
 
@@ -90,11 +117,7 @@ class Session:
         if path is None:
             return
         try:
-            safe(path.parent, path.name)
-            # User-only permissions on creation where supported. No raw arguments or locals.
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            with os.fdopen(fd, 'a', encoding='utf-8') as handle:
-                handle.write(data+'\n')
+            self.segments[path] = append_segment(path, data, self.policy.max_bytes, self.segments.get(path, 0))
         except (OSError, ValueError) as exc:
             self._warn(exc)
 
@@ -104,6 +127,7 @@ class Session:
         self.run_id = run.name
         try:
             self.run_path = self._path(run, 'logs')
+            self._activate(self.run_path)
             for line in self.records:
                 self._write(self.run_path, line)
         except (OSError, ValueError) as exc:
@@ -134,6 +158,7 @@ def invocation(args):
     try:
         yield session
     finally:
+        session.close()
         _ACTIVE.reset(token)
 
 

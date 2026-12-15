@@ -2,5 +2,9 @@
   "comfyui_url": "http://127.0.0.1:8188",
   "comfyui_dir": "",
   "blender_exe": "",
-  "bambu_studio_exe": ""
+  "bambu_studio_exe": "",
+  "logging": {
+    "max_bytes": 5242880,
+    "retention_days": 30
+  }
 }

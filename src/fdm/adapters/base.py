@@ -5,6 +5,13 @@ from pathlib import Path
 
 ADAPTER_KINDS = frozenset(('manual','skip','command','comfy','blender','bambu'))
 
+def timeout_seconds(options):
+    value=options.get('timeout',1800)
+    if type(value) is int and value>0: return value
+    if isinstance(value,str) and value.isascii() and value.isdecimal() and int(value)>0: return int(value)
+    raise ValueError('timeout must be a positive integer (seconds)')
+
+
 @dataclass
 class AdapterContext:
     workspace: Path
@@ -17,7 +24,7 @@ class AdapterContext:
 
     @property
     def timeout(self):
-        return int(self.options.get('timeout',1800))
+        return timeout_seconds(self.options)
 
 class EngineAdapter(ABC):
     # True only for an adapter that can safely resume its existing submission.

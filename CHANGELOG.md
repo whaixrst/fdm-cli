@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2
+
+- Persistent per-invocation JSONL diagnostics with optional --verbose stderr output, run correlation, stage timing, ComfyUI request/prompt lifecycle, external process exit codes and stack frame locations.
+- Require explicit import and unchanged artifact hashes before human approval; reject blank reviewer, archive failed attempts.
+- Reject degenerate/out-of-range 3MF triangles, malformed/empty STL facets and sliced 3MF without an extrusion motion instruction.
+- Reject linked artifacts and release only manifest-listed bytes with destination hash verification; lock compare.
+- Recover from definite pre-submit ComfyUI connection/DNS failure without duplicate submission; deterministic names for colliding outputs and exact run-specific local paths.
+- Validate configuration and timeouts; add slice --retry; document run --until/--retry; add package metadata and explicit compatibility exports.
+- 26 tests pass in local source and installed-wheel environments. Cross-platform CI and actual printer/software integration remain separate validation gates.
+
 ## 0.3.1
 
 - Package workspace and project AGENTS.md, Skill, configuration, profile and route templates under fdm.resources; remove duplicate embedded strings.

@@ -3,6 +3,7 @@ import json, struct, zipfile
 from xml.etree import ElementTree as ET
 from ..core import common as C
 from ..core.artifact import files
+from .geometry import model_triangles, stl_triangles, has_extrusion
 S=C.STAGES
 MODELS={".glb",".stl",".obj",".3mf",".blend",".ply"}
 
@@ -22,21 +23,22 @@ def check_file(p,package=False,sliced=False):
             with zipfile.ZipFile(p) as z:
                 if z.testzip(): raise ValueError('ZIP CRC failure')
                 names=z.namelist(); models=[n for n in names if n.lower().endswith('.model')]
+                if len({name.casefold() for name in names})!=len(names): raise ValueError('Duplicate 3MF archive member')
                 if '[Content_Types].xml' not in names or not models: raise ValueError('missing 3MF model/content types')
                 roots=[ET.fromstring(z.read(n)) for n in models]
-                if not any(root.findall('.//{*}triangle') for root in roots): raise ValueError('3MF contains no mesh triangles')
+                result['triangles']=model_triangles(roots)
                 if not any(root.findall('.//{*}item') for root in roots): raise ValueError('3MF contains no build items')
                 if package:
                     if not {'Metadata/project_settings.config','Metadata/model_settings.config'}<=set(names): raise ValueError('missing Bambu project settings')
                     json.loads(z.read('Metadata/project_settings.config')); ET.fromstring(z.read('Metadata/model_settings.config'))
-                if sliced and not any(n.lower().endswith('.gcode') and z.getinfo(n).file_size>0 for n in names): raise ValueError('no embedded G-code')
+                if sliced:
+                    gcodes=[n for n in names if n.lower().endswith('.gcode')]
+                    if not gcodes: raise ValueError('no embedded G-code')
+                    for name in gcodes:
+                        with z.open(name) as stream:
+                            if not has_extrusion(stream): raise ValueError('G-code contains no extrusion motion: '+name)
         elif ext=='.stl':
-            with p.open('rb') as f:
-                h=f.read(84)
-                binary=len(h)==84 and 84+50*struct.unpack('<I',h[80:84])[0]==result['bytes'] and struct.unpack('<I',h[80:84])[0]>0
-                if not binary:
-                    f.seek(0); text=f.read().decode('ascii');
-                    if not text.lstrip().lower().startswith('solid') or 'facet normal' not in text.lower() or 'endsolid' not in text.lower(): raise ValueError('invalid STL envelope')
+            result['triangles']=stl_triangles(p,result['bytes'])
         elif ext=='.obj':
             with p.open(encoding='utf-8',errors='replace') as f:
                 v=face=0
@@ -48,7 +50,7 @@ def check_file(p,package=False,sliced=False):
             with p.open('rb') as f:
                 if f.read(8)!=b'\x89PNG\r\n\x1a\n': raise ValueError('invalid PNG signature')
         result.update(ok=True,detail='structural check only')
-    except (ValueError,OSError,struct.error,zipfile.BadZipFile,ET.ParseError) as e: result['detail']=str(e)
+    except (ValueError,OSError,KeyError,TypeError,OverflowError,struct.error,zipfile.BadZipFile,ET.ParseError) as e: result['detail']=str(e)
     return result
 
 def check_stage(r,s):

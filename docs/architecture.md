@@ -64,3 +64,9 @@ flowchart TD
 仓库根目录 AGENTS.md 仅规范 FDM CLI 源码开发。init 只创建缺失文件；已有规则、Skill、配置与运行快照不会自动覆盖或升级。模板版本记录、差异检测及安全合并仍待开发；Agent 专属 Skill 安装/发现配置也需另行适配。
 
 本次在 Linux Python 3.13 构建并安装 Wheel，从源码目录之外运行 12 项单元测试全部通过，确认 15 份模板打包在 Wheel 中。跨平台 CI 结果以 PR 为准。未运行真实三维重建及切片。
+
+## v0.3.2 执行诊断和安全门禁
+
+core/diagnostics.py 负责一次 CLI invocation 的结构化事件、Run 关联和错误堆栈；CLI、runtime、execution、process、adapter、validator、release 只调用 event()。使用 contextvars 关联调用和阶段，默认持久化 JSONL，verbose 仅在 stderr 回显，不影响 stdout 契约。外部进程原始输出保留在阶段日志中。详见 README 的执行日志章节。
+
+历史 v0.3.0 中列出的 3MF 退化面、无挤出 G-code 和审批绕过已在 v0.3.2 针对性加固，仍不是完整制造质量证明。发布按 manifest 白名单复制并复核哈希；符号链接和重解析点拒绝。模板及 JSON schema 不变，但旧审批若缺少来源证明可能需要重新建立 Run。

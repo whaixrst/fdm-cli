@@ -5,6 +5,7 @@ from .blender.adapter import BlenderAdapter
 from .bambu.adapter import BambuAdapter
 from .command import CommandAdapter
 from ..core.runtime import config, ctx, expand
+from ..core.diagnostics import event, stage_scope
 
 ADAPTERS = {'comfy':ComfyUIAdapter(), 'blender':BlenderAdapter(), 'bambu':BambuAdapter(), 'command':CommandAdapter()}
 
@@ -18,7 +19,9 @@ def run_adapter(w,p,r,m,s,c):
     options=expand(c,ctx(w,p,r,s))
     adapter=get_adapter(options['kind'])
     context=AdapterContext(w,p,r,s,options,config(w),m)
-    if adapter.reusable_submission and m['stages'][s].get('prompt_id'):
-        adapter.resume(context)
-    else:
-        adapter.execute(context)
+    event('adapter.dispatch',stage=s,adapter=options['kind'],timeout_seconds=context.timeout)
+    with stage_scope(s):
+        if adapter.reusable_submission and m['stages'][s].get('prompt_id'):
+            adapter.resume(context)
+        else:
+            adapter.execute(context)

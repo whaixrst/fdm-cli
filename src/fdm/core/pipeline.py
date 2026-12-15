@@ -4,7 +4,7 @@ from . import common as C
 from .artifact import files, sha
 from .runtime import location
 from .templates import template_json, install_file
-from ..adapters.base import ADAPTER_KINDS
+from ..adapters.base import ADAPTER_KINDS, timeout_seconds
 S=C.STAGES
 ALIASES={s.split("_",1)[1]:s for s in S}
 
@@ -25,9 +25,20 @@ def install_templates(w):
 def pipeline(w,p,route):
     f=p/'pipeline.json'; f=f if f.exists() else w/'workflows/pipelines'/f'{route}.v2.json'
     d=C.load(f) if f.exists() else default_pipeline(route)
-    if d.get('schema')!='fdm.pipeline.v2' or d.get('route')!=route or set(d['stages'])!=set(S): raise ValueError('Pipeline schema/route/stages mismatch')
+    if not isinstance(d,dict) or d.get('schema')!='fdm.pipeline.v2' or d.get('route')!=route or not isinstance(d.get('stages'),dict) or set(d['stages'])!=set(S): raise ValueError('Pipeline schema/route/stages mismatch')
     for s,c in d['stages'].items():
-        if c.get('kind') not in ADAPTER_KINDS: raise ValueError('Unknown adapter: '+s)
+        if not isinstance(c,dict) or not isinstance(c.get('kind'),str) or c['kind'] not in ADAPTER_KINDS: raise ValueError('Unknown adapter: '+s)
+        if 'timeout' in c: timeout_seconds(c)
+        for key in {'command':('argv',),'comfy':('workflow',),'blender':('input',),'bambu':('input',)}.get(c['kind'],()):
+            if key not in c: raise ValueError(s+' requires '+key)
+        for key in ('input','output','workflow','reason'):
+            if key in c and (not isinstance(c[key],str) or not c[key].strip()): raise ValueError(s+' '+key+' must be a nonempty string')
+        if c['kind']=='skip' and not c.get('reason'): raise ValueError(s+' requires skip reason')
+        for key in ('argv','local_outputs','output_nodes'):
+            if key in c and (not isinstance(c[key],list) or any(not isinstance(x,(str,int) if key=='output_nodes' else str) for x in c[key])): raise ValueError(s+' '+key+' must be a list of valid values')
+        for key in ('uploads','patches'):
+            if key in c and not isinstance(c[key],dict): raise ValueError(s+' '+key+' must be an object')
+        if any(not isinstance(x,str) for x in c.get('uploads',{}).values()): raise ValueError(s+' uploads paths must be strings')
         if c['kind']=='skip' and s in (S[1],S[5],S[6],S[7]): raise ValueError('Required stage cannot be skipped: '+s)
     if d['stages'][S[7]]['kind']!='manual': raise ValueError('Final review must be manual')
     return d

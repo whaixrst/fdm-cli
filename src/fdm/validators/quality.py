@@ -7,6 +7,7 @@ import json
 from abc import ABC, abstractmethod
 
 from .structure import check_file
+from ..parts.contracts import verify_manifest
 
 
 class QualityGate(ABC):
@@ -60,10 +61,22 @@ class JsonEqualsGate(QualityGate):
             raise ValueError('Quality evidence mismatch: ' + config['field'])
 
 
+class PartsManifestGate(QualityGate):
+    def validate(self, config):
+        if type(config.get('require_mapped', True)) is not bool:
+            raise ValueError('Invalid parts gate require_mapped')
+
+    def evaluate(self, config, path, artifact):
+        if artifact['format'] != 'json':
+            raise ValueError('parts_manifest gate requires JSON')
+        verify_manifest(path, require_mapped=config.get('require_mapped', True))
+
+
 GATES = {
     'min_bytes': MinBytesGate(),
     'structure': StructureGate(),
     'json_equals': JsonEqualsGate(),
+    'parts_manifest': PartsManifestGate(),
 }
 
 

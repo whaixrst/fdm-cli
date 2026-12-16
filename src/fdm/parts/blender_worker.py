@@ -11,7 +11,15 @@ import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'dfam'))
 from blender_worker import read_mesh
-from contracts import file_sha
+import hashlib
+
+
+def file_sha(path):
+    h = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            h.update(block)
+    return h.hexdigest()
 
 
 def export_parts(source, out_dir, manifest_path, mapping):

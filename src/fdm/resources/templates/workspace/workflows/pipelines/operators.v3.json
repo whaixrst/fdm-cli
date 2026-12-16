@@ -186,7 +186,7 @@
     "package": {
       "kind": "manual",
       "depends_on": [
-        "verify"
+        "parts"
       ],
       "description": "Manually create a genuine Bambu 3MF from the reviewed geometry; geometry-only checks do not certify printability.",
       "inputs": [
@@ -197,6 +197,10 @@
         {
           "from_stage": "verify",
           "role": "verification-report"
+        },
+        {
+          "from_stage": "parts",
+          "role": "parts-manifest"
         }
       ],
       "outputs": [
@@ -265,6 +269,48 @@
           "units": "unitless"
         }
       ]
+    },
+    "parts": {
+      "kind": "parts",
+      "depends_on": [
+        "verify"
+      ],
+      "inputs": [
+        {
+          "from_stage": "manufacture",
+          "role": "manufactured-mesh"
+        },
+        {
+          "from_stage": "verify",
+          "role": "verification-report"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "parts.json",
+          "role": "parts-manifest",
+          "format": "json",
+          "units": "unitless"
+        }
+      ],
+      "material_map": {
+        "Test_Color": "pla-red"
+      },
+      "filaments": {
+        "pla-red": {
+          "material": "PLA",
+          "color_hex": "#C45A4B"
+        }
+      },
+      "require_all_mapped": true,
+      "quality_gates": [
+        {
+          "kind": "parts_manifest",
+          "role": "parts-manifest",
+          "require_mapped": true
+        }
+      ],
+      "description": "Export independent GLB mesh objects. Replace example filament/material map with verified assignments before new-run."
     }
   }
 }

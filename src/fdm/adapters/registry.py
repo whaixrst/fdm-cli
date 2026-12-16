@@ -5,10 +5,11 @@ from .blender.adapter import BlenderAdapter
 from .bambu.adapter import BambuAdapter
 from .command import CommandAdapter
 from .dfam import DFAMAdapter
+from .parts import PartsAdapter
 from ..core.runtime import config, ctx, expand
 from ..core.diagnostics import event, stage_scope
 
-ADAPTERS = {'comfy':ComfyUIAdapter(), 'blender':BlenderAdapter(), 'bambu':BambuAdapter(), 'command':CommandAdapter(), 'dfam':DFAMAdapter()}
+ADAPTERS = {'comfy':ComfyUIAdapter(), 'blender':BlenderAdapter(), 'bambu':BambuAdapter(), 'command':CommandAdapter(), 'dfam':DFAMAdapter(), 'parts':PartsAdapter()}
 
 def get_adapter(kind):
     try:

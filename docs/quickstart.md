@@ -1,6 +1,6 @@
 # FDM CLI 使用指南
 
-这份指南针对 **v1.1.1 / Windows PowerShell**，先用一个现成 GLB 验证 DFAM，再选择接入 ComfyUI。当前不保证复杂模型自动改造成可打印成品，也不会自动向打印机发送任务。
+这份指南针对 **v1.2.0 / Windows PowerShell**，先用一个现成 GLB 验证 DFAM，再选择接入 ComfyUI。当前不保证复杂模型自动改造成可打印成品，也不会自动向打印机发送任务。
 
 ## 1. 安装 CLI
 
@@ -111,6 +111,20 @@ fdm import testing/demo --run $RUN_ID package "D:/models/model.3mf"
 fdm approve testing/demo --run $RUN_ID package --by owner --note "已检查 Bambu 工程"
 fdm resume testing/demo --run $RUN_ID --until slice-audit --verbose
 ```
+
+### 实时进度、产物与问题说明
+
+`fdm run` / `fdm resume` 现在直接显示 **当前阶段编号、引擎、输出文件的绝对路径、处理耗时以及制造方案结论**。例如 ComfyUI 正在执行时，控制台每隔约 20 秒提示仍在等待，避免长时间无输出。
+
+即使你此前已经用旧版 CLI 完成了一个 Run，升级后也可以**直接查看同一个 Run，不需要重跑模型生成**：
+
+```powershell
+fdm report testing/demo --run $RUN_ID
+fdm report testing/demo --run $RUN_ID --json
+fdm next testing/demo --run $RUN_ID
+```
+
+`report` 按实际保存的 Manifest 显示各阶段状态、已保存产物与文件 SHA-256 完整性、几何分析概要、制造方案中的 `manual_required` 和 `blockers`、以及日志位置。若计划没有安全自动操作，CLI 会暂停于该阶段，而不是把 `DONE plan` 误当成制造过程可以继续。**这不是自动完成质量验收**，仍要打开真实 GLB/3MF 检查外观、颜色和支撑。
 
 运行中断时不要盲目 `--retry`。先看日志、确认 Blender/Bambu 等外部任务已经停止，再按提示恢复。检查项目与执行历史：
 

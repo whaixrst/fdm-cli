@@ -18,6 +18,11 @@ OPS = {
     'plan': (('source-mesh', 'geometry-report'), ('manufacturing-plan',)),
     'manufacture': (('source-mesh', 'geometry-report', 'manufacturing-plan'), ('manufactured-mesh', 'execution-report')),
     'verify': (('manufactured-mesh', 'manufacturing-plan', 'execution-report'), ('verification-report', 'geometry-report')),
+    'plan_v2': (('source-mesh', 'geometry-report'), ('manufacturing-plan',)),
+    'manufacture_v2': (('source-mesh', 'geometry-report', 'manufacturing-plan'),
+                       ('manufactured-mesh', 'execution-report')),
+    'verify_v2': (('manufactured-mesh', 'geometry-report', 'manufacturing-plan', 'execution-report'),
+                  ('verification-report', 'geometry-report')),
 }
 
 
@@ -71,8 +76,11 @@ def validate_options(options):
         if Path(x['path']).suffix.lower() != expected[x['role']]:
             raise ValueError('DFAM output extension mismatch for ' + x['role'])
     check_policy(options.get('policy'))
+    if operation == 'plan_v2':
+        from .plan_v2 import options_config
+        options_config(options.get('operator_policy'))
     if 'manufacturability' in options:
-        if operation not in ('analyze', 'verify'):
+        if operation not in ('analyze', 'verify', 'verify_v2'):
             raise ValueError('Manufacturability profile belongs to analyze or verify')
         profile_config(options['manufacturability'])
 

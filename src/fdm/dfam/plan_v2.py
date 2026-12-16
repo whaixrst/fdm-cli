@@ -175,6 +175,7 @@ def make_plan_v2(scan, source_sha, analysis_sha, policy, options):
         'decision': 'execute_reviewed' if ops else 'manual_required',
         'operations': ops, 'blockers': blockers,
         'review_required': True, 'reason': reason,
+        'manufacturability': profile,
         'limitations': [
             'Only entire single-object sheets / closed multi-shell meshes',
             'No arbitrary local-face selection or semantic part reconstruction',
@@ -187,7 +188,8 @@ def make_plan_v2(scan, source_sha, analysis_sha, policy, options):
 
 def verify_v2(before, after, execution, plan, model_sha, plan_sha):
     validate_plan_v2(plan, plan['source_sha256'])
-    if (after.get('source_sha256') != model_sha or
+    if (before.get('source_sha256') != plan['source_sha256'] or
+            after.get('source_sha256') != model_sha or
             execution.get('schema') != EXECUTION_V2 or
             execution.get('output_sha256') != model_sha or
             execution.get('plan_sha256') != plan_sha):

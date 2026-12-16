@@ -120,6 +120,28 @@ class ProjectSession(unittest.TestCase):
         self.assertEqual(self.run_data()['active_run'], first)
         self.assertEqual(self.run_data()['progress']['completed'], 2)
 
+    def test_legacy_project_rebuilds_session_from_saved_runs(self):
+        self.cmd('session', 'panda/huahua', '--new-run')
+        existing = self.run_data()['active_run']
+        # Simulate a project created before this Session feature.
+        import shutil
+        shutil.rmtree(self.project / 'session')
+        value = self.run_data()
+        self.assertEqual(value['active_run'], existing)
+        self.assertEqual(value['run_count'], 1)
+        self.assertTrue((self.project / 'session/session.json').exists())
+
+    def test_projects_have_isolated_sessions(self):
+        self.cmd('new', 'ace', '--series', 'ultraman')
+        other = self.root / 'projects/ultraman/ace'
+        C.dump(other / 'pipeline.json', fixture())
+        self.cmd('session', 'ultraman/ace', '--note', 'red and silver')
+        self.cmd('session', 'panda/huahua', '--note', 'black and white')
+        self.assertEqual(self.run_data()['notes'][-1]['text'], 'black and white')
+        result = json.loads(self.cmd('session', 'ultraman/ace', '--json'))
+        self.assertEqual(result['notes'][-1]['text'], 'red and silver')
+        self.assertNotEqual(result['session_dir'], self.run_data()['session_dir'])
+
     def test_session_does_not_approve_or_override_human_stages(self):
         self.cmd('session', 'panda/huahua', '--new-run')
         run = self.run_data()['active_run']

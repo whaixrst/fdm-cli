@@ -90,6 +90,20 @@ class RunVisibility(unittest.TestCase):
         self.assertIn(str(self.run / 'logs'), output)
         self.assertEqual(self.cmd('report', 'panda/huahua'), output)
 
+    def test_session_displays_all_ten_stages_and_manual_plan(self):
+        output = self.cmd('session', 'panda/huahua')
+        self.assertIn('STAGES  3/10 completed', output)
+        for i, stage in enumerate(self.pipeline['stages'], 1):
+            self.assertIn(f'{i:02}/10', output)
+            self.assertIn(stage, output)
+        self.assertIn('MANUAL REQUIRED', output)
+        self.assertIn('Current: plan', output)
+        # Resuming without an operator must not record an artificial failure.
+        before = (self.run / 'manifest.json').read_bytes()
+        output = self.cmd('session', 'panda/huahua', '--resume')
+        self.assertIn('Automatic manufacture is blocked', output)
+        self.assertEqual(before, (self.run / 'manifest.json').read_bytes())
+
     def test_report_json_is_machine_readable(self):
         value = json.loads(self.cmd('report', 'panda/huahua',
                                     '--run', self.run.name, '--json'))

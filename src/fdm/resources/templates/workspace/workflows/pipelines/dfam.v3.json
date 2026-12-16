@@ -80,6 +80,10 @@
           "role": "source-mesh"
         },
         {
+          "from_stage": "analyze",
+          "role": "geometry-report"
+        },
+        {
           "from_stage": "plan",
           "role": "manufacturing-plan"
         }

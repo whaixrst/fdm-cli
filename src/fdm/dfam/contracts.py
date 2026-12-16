@@ -14,7 +14,7 @@ SAFE_OPERATIONS = ('remove_loose', 'recalculate_normals')
 OPS = {
     'analyze': (('source-mesh',), ('geometry-report',)),
     'plan': (('source-mesh', 'geometry-report'), ('manufacturing-plan',)),
-    'manufacture': (('source-mesh', 'manufacturing-plan'), ('manufactured-mesh', 'execution-report')),
+    'manufacture': (('source-mesh', 'geometry-report', 'manufacturing-plan'), ('manufactured-mesh', 'execution-report')),
     'verify': (('manufactured-mesh', 'manufacturing-plan', 'execution-report'), ('verification-report', 'geometry-report')),
 }
 

@@ -68,9 +68,12 @@ class DFAMAdapter(EngineAdapter):
             event('dfam.plan.created', decision=value['decision'], blockers=value['blockers'])
         elif action == 'manufacture':
             source = self._input(context, 'source-mesh')
+            analysis = self._input(context, 'geometry-report')
             plan_file = self._input(context, 'manufacturing-plan')
             plan = C.load(plan_file)
             validate_plan(plan, file_sha(source))
+            if plan['analysis_sha256'] != file_sha(analysis):
+                raise ValueError('Manufacturing plan analysis provenance mismatch')
             if plan['decision'] == 'manual_required':
                 raise ValueError('DFAM plan requires manual reconstruction: ' +
                                  ', '.join(plan.get('blockers', [])))

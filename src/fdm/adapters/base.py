@@ -29,6 +29,14 @@ class AdapterContext:
         return timeout_seconds(self.options)
 
 class EngineAdapter(ABC):
+    @staticmethod
+    def validate_stage(options):
+        """Validate adapter-specific stage options before creating a Run.
+
+        Adapters that do not have extra schema constraints may inherit this.
+        """
+        return None
+
     # True only for an adapter that can safely resume its existing submission.
     reusable_submission = False
 

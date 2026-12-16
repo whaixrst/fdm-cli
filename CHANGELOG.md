@@ -7,7 +7,7 @@
 - Fail split-geometry verification if any exported piece is open, non-manifold or degenerate.
 - Fix Pipeline v3 Run comparison and require validation before Agent recommends Release.
 - Redesign README around a readable system architecture and two real CLI usage paths.
-- **Pending real-machine check:** Blender 4.3.2 roundtrip topology and full Bambu Studio/P3C print acceptance.
+- Add real Blender 4.3.2 CI regression. Reproduced and fixed GLB seam-vertex float precision losses in controlled sheet/multi-shell fixtures; Windows and Bambu Studio/P3C real-model acceptance remains pending.
 
 
 ## 1.1.0 (proposed, P3)

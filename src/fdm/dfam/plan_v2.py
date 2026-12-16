@@ -205,6 +205,15 @@ def verify_v2(before, after, execution, plan, model_sha, plan_sha):
             if (current.get('non_manifold_edges', 1) != 0 or
                     current.get('faces', 0) <= prior.get('faces', 0)):
                 issues.append('solidify_not_watertight_or_not_effective')
+            # Validate an actual millimeter-scale change, not just face count.
+            parts = after.get('manufacturability', {}).get('components', [])
+            dims = parts[0].get('dimensions_mm') if len(parts) == 1 else None
+            required = op['parameters']['thickness_mm']
+            if (not isinstance(dims, list) or len(dims) != 3 or
+                    any(type(v) not in (int, float) or not math.isfinite(v)
+                        for v in dims) or
+                    min(dims) + 1e-4 < required * 0.90):
+                issues.append('solidify_thickness_target_not_verified')
         elif kind == 'split_disconnected':
             if (current.get('objects', 0) <= prior.get('objects', 0)
                     or current.get('faces') != prior.get('faces')

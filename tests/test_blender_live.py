@@ -89,6 +89,21 @@ class BlenderOperatorLive(unittest.TestCase):
         self.assertGreaterEqual(after['manufacturability']['dimensions_mm'][2], 1.15)
         self.assertEqual(trace['operations_applied'], ['solidify_open_sheet'])
 
+    def test_reject_an_open_volume_and_a_closed_thin_beam(self):
+        for kind in ('open_cube', 'beam'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source, report = root / 'source.glb', root / 'scan.json'
+                self.run_blender(FIXTURE, kind, source)
+                self.run_blender(WORKER, 'analyze', source, report, json.dumps(PROFILE))
+                scan = json.loads(report.read_text(encoding='utf-8'))
+                plan = make_plan_v2(scan, file_sha(source), file_sha(report), {}, {
+                    'allow_solidify_open_sheet': True,
+                    'wall_thickness_mm': 1.2,
+                })
+                self.assertEqual(plan['decision'], 'manual_required', kind)
+                self.assertEqual(plan['operations'], [])
+
     def test_split_real_closed_disconnected_shells(self):
         before, after, trace = self.exercise('multi', {
             'allow_split_disconnected': True,

@@ -32,6 +32,26 @@ def build(kind, output):
         bpy.context.view_layer.objects.active = first
         bpy.ops.object.join()
         bpy.context.object.name = 'Parts'
+    elif kind == 'open_cube':
+        import bmesh
+        bpy.ops.mesh.primitive_cube_add(size=1.0)
+        obj = bpy.context.object
+        obj.name = 'OpenCube'
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        bmesh.ops.delete(bm, geom=[next(iter(bm.faces))], context='FACES')
+        bm.to_mesh(obj.data)
+        bm.free()
+        obj.data.update()
+        obj.data.materials.append(material)
+    elif kind == 'beam':
+        bpy.ops.mesh.primitive_cube_add(size=1.0)
+        obj = bpy.context.object
+        obj.name = 'Beam'
+        # Elongated yet closed and valid: it MUST NOT be solidified as a sheet.
+        obj.scale = (4.0, 0.05, 0.05)
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        obj.data.materials.append(material)
     else:
         raise ValueError('Unknown geometry fixture')
     bpy.ops.export_scene.gltf(filepath=str(output), export_format='GLB')

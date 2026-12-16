@@ -150,6 +150,10 @@ class PlanContract(unittest.TestCase):
         trace['uv_layers_preserved'] = False
         self.assertFalse(verify_v2(before, after, trace, p,
                                    file_sha(model), 'c' * 64)['operation_effective'])
+        trace['uv_layers_preserved'] = True
+        after['manufacturability']['components'][0]['dimensions_mm'][2] = 0.1
+        result = verify_v2(before, after, trace, p, file_sha(model), 'c' * 64)
+        self.assertIn('solidify_thickness_target_not_verified', result['issues'])
 
 
 class OperatorRun(unittest.TestCase):

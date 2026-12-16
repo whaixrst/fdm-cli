@@ -4,12 +4,15 @@ from ..core import common as C
 from ..core.runtime import get, lock
 from ..core.artifact import checked_artifacts, files
 from .structure import check_stage
+from ..core.v3 import is_v3, verify_saved_outputs
 from ..core.diagnostics import event
 S=C.STAGES
 
 def report(r,m):
     issues=[]
     checks={}
+    pipe=C.load(r/'pipeline.snapshot.json')
+    v3=is_v3(pipe)
     for s,v in m['stages'].items():
         if v['status']=='skipped':
             try:
@@ -29,10 +32,10 @@ def report(r,m):
                 issues.append(s+': invalid approval provenance; create a new run')
         try:
             checked_artifacts(r,s,v['artifacts'])
-            checks[s]=check_stage(r,s)
+            checks[s]=(verify_saved_outputs(r,s,pipe['stages'][s],v) if v3 else check_stage(r,s))
         except (ValueError,OSError) as e:
             issues.append(s+': '+str(e))
-    if m['stages'][S[-1]]['status']!='approved':
+    if m['stages']['review' if v3 else S[-1]]['status']!='approved':
         issues.append('Final human review missing')
     return {'run':m['id'],'ok':not issues,'issues':issues,'checks':checks,'limits':'Structural checks only; not a proof of watertightness, likeness, material mapping, or printability.'}
 def validate(a):

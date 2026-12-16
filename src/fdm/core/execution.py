@@ -5,12 +5,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 from . import common as C
-from .artifact import checked_artifacts, require_previous, entries, safe, files, reject_link
+from .artifact import checked_artifacts, entries, safe, files, reject_link
 from .runtime import get, lock, save, now
-from .pipeline import stage
 from .diagnostics import event, error_fields
 from ..adapters.registry import run_adapter, get_adapter
 from ..validators.structure import check_stage
+from .v3 import is_v3, stage_order, stage_name, require_dependencies, check_outputs
 S = C.STAGES
 
 
@@ -23,6 +23,7 @@ def _archive(r,s,rec):
     (r/s).mkdir()
     rec.setdefault('attempts',[]).append({'archive':archive.relative_to(r).as_posix(),'error':rec.get('error'),'at':now()})
     rec.update(artifacts=[])
+    rec.pop('typed_artifacts',None)
     rec.pop('manual_override',None)
     rec.pop('imported_at',None)
     event('stage.archived',stage=s,archive=archive.relative_to(r).as_posix())
@@ -33,8 +34,9 @@ def execute(a,only=None):
     with lock(w):
         w,p,r,m,pipe = get(a)
         until = only or getattr(a,'until',None)
-        limit = S.index(stage(until)) if until else len(S)-1
-        for s in S[:limit+1]:
+        order=stage_order(pipe)
+        limit = order.index(stage_name(pipe,until)) if until else len(order)-1
+        for s in order[:limit+1]:
             rec = m['stages'][s]
             c = pipe['stages'][s]
             kind, status = c['kind'], rec['status']
@@ -45,7 +47,7 @@ def execute(a,only=None):
                 continue
             if status=='skipped':
                 continue
-            require_previous(r,m,s)
+            require_dependencies(r,m,pipe,s)
             if kind=='skip':
                 if files(r/s):
                     raise ValueError('Skipped stage contains files: '+s)
@@ -78,7 +80,10 @@ def execute(a,only=None):
             try:
                 run_adapter(w,p,r,m,s,c)
                 event('stage.validating',stage=s)
-                check_stage(r,s)
+                if is_v3(pipe):
+                    rec['typed_artifacts']=check_outputs(r,s,c)
+                else:
+                    check_stage(r,s)
                 rec.update(status='done',artifacts=entries(r,s),finished_at=now())
                 rec.pop('error',None)
                 save(r,m)
@@ -100,9 +105,9 @@ def import_artifacts(a):
     w = C.workspace()
     with lock(w):
         w,p,r,m,pipe = get(a)
-        s = stage(a.stage)
+        s = stage_name(pipe,a.stage)
         rec = m['stages'][s]
-        require_previous(r,m,s)
+        require_dependencies(r,m,pipe,s)
         if rec['status'] not in ('pending','awaiting_review','failed') or pipe['stages'][s]['kind']=='skip':
             raise ValueError('Stage immutable, skipped or running; create new run')
         if rec.get('prompt_id') or rec.get('submission_uncertain'):
@@ -142,9 +147,9 @@ def approve(a):
     w = C.workspace()
     with lock(w):
         w,p,r,m,pipe = get(a)
-        s = stage(a.stage)
+        s = stage_name(pipe,a.stage)
         rec = m['stages'][s]
-        require_previous(r,m,s)
+        require_dependencies(r,m,pipe,s)
         if rec['status']!='awaiting_review' or pipe['stages'][s]['kind']=='skip':
             raise ValueError('Approval requires awaiting_review; use fdm import first')
         if rec.get('prompt_id') or rec.get('submission_uncertain'):
@@ -154,7 +159,10 @@ def approve(a):
         if not a.by.strip() or not a.note.strip():
             raise ValueError('Human reviewer name and review note required')
         checked_artifacts(r,s,rec['artifacts'])
-        check_stage(r,s)
+        if is_v3(pipe):
+            rec['typed_artifacts']=check_outputs(r,s,pipe['stages'][s])
+        else:
+            check_stage(r,s)
         rec.update(status='approved',approval={'by':a.by.strip(),'note':a.note.strip(),'at':now()})
         rec.pop('error',None)
         m['status']='completed' if all(v['status'] in ('done','approved','skipped') for v in m['stages'].values()) else 'paused'

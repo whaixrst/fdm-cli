@@ -36,7 +36,7 @@ def release(a):
         tmp=dest.with_name('.tmp-'+uuid4().hex)
         tmp.mkdir(parents=True)
         try:
-            for s in S:
+            for s in m['stages']:
                 if m['stages'][s]['status']=='skipped':
                     continue
                 values=m['stages'][s]['artifacts']

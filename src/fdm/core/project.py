@@ -3,7 +3,7 @@ import hashlib
 import shutil
 from datetime import datetime, timezone
 from uuid import uuid4
-from .common import STAGES, slug, workspace, project, dump, load
+from .common import slug, workspace, project, dump, load
 from .templates import template_text, template_json, install_file
 from .diagnostics import bind_run, event
 
@@ -30,13 +30,18 @@ def new_run(a):
     w=workspace()
     p=project(w,a.project)
     design=load(p/'design.json')
+    from .pipeline import pipeline
+    from .v3 import is_v3, stage_order
+    route=a.route or design['route']
+    pipe=pipeline(w,p,route)
+    names=stage_order(pipe)
     stamp=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')+'-'+uuid4().hex[:8]
     r=p/'runs'/stamp
     r.mkdir(parents=True)
-    for stage in STAGES:
+    for stage in names:
         (r/stage).mkdir()
     shutil.copy2(p/'design.json',r/'design.snapshot.json')
-    dump(r/'manifest.json',{'schema':'fdm.run.v1','id':stamp,'project':a.project,'route':a.route or design['route'],'status':'created','created_at':datetime.now(timezone.utc).isoformat(),'design_sha256':hashlib.sha256((r/'design.snapshot.json').read_bytes()).hexdigest(),'stages':{s:{'status':'pending','artifacts':[]} for s in STAGES}})
+    dump(r/'manifest.json',{'schema':'fdm.run.v2' if is_v3(pipe) else 'fdm.run.v1','id':stamp,'project':a.project,'route':route,'status':'created','created_at':datetime.now(timezone.utc).isoformat(),'design_sha256':hashlib.sha256((r/'design.snapshot.json').read_bytes()).hexdigest(),'stages':{s:{'status':'pending','artifacts':[]} for s in names}})
     from .pipeline import snapshot
     try:
         snapshot(w,p,r)

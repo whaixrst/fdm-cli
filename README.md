@@ -2,7 +2,14 @@
 
 **面向多色 FDM 3D 打印的本地 AI 工作台**。通过统一的命令行接口管理模型项目、编排 ComfyUI / Blender / Bambu Studio、保存生成历史、执行质量检查并发布可审核的打印工程。
 
-> 当前版本：v0.4.0（ComfyUI 工作流注册与执行契约）。保持 v0.2 CLI 和工作空间格式兼容，拆分核心、Adapter 和质量门禁。详见 [架构文档](docs/architecture.md) 与 [变更记录](CHANGELOG.md)。它是生产流程编排底座，不是已完成的全自动高精度图生 3D 系统。
+> 当前开发版本：v0.5.0（Pipeline v3、类型化产物与质量门禁）。保持 v0.2–v0.4 的 Pipeline v2 / 既有 Run 兼容。v3 设计与配置见 [Pipeline v3 文档](docs/pipeline-v3.md)；它仍是编排底座，不是已完成的自动 DFAM 制造引擎。
+
+## v0.5 架构增量
+
+- Pipeline v3 支持显式 `depends_on`、DAG 调度和人工 review，现有 v2 Pipeline 保持不变。
+- 产物角色、格式、单位、内容哈希通过 `typed_artifacts` 记录，执行/审批/发布时复核。
+- Quality Gate 提供结构、最小文件字节数和 JSON 证据字段条件的可扩展接口；通过这些检查不代表几何可打印。
+- 初始制造配方在 `workflows/pipelines/manufacturing.v3.json`，可复制到项目 `pipeline.json`。默认新项目仍采用 v2，避免静默迁移。
 
 ## 1. 设计目标
 

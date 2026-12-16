@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 (proposed)
+
+- Add Pipeline v3 DAG stage dependencies without migrating existing v2 runs.
+- Add typed artifact contracts and required named output roles with checks on execution, approval, and release.
+- Add declarative min-bytes, structure, and JSON evidence gates; final human review remains mandatory.
+- Add manufacturing v3 example, architecture guide, and v3 lifecycle regression tests.
+
+
 ## 0.4.0
 
 - Add workspace-local immutable ComfyUI workflow versions with API/UI source files, named input/output contracts and SHA256 metadata.

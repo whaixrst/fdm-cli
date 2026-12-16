@@ -18,7 +18,8 @@ from .compatibility import check_server
 def registered_uploads(w,r,s,c,m):
     """Registered inputs are immutable reference snapshots or prior approved outputs."""
     allowed = {item['path']: item['sha256'] for item in m.get('inputs', [])}
-    for previous in C.STAGES[:C.STAGES.index(s)]:
+    order=list(m['stages'])
+    for previous in order[:order.index(s)]:
         rec = m['stages'][previous]
         if rec['status'] in ('done', 'approved'):
             allowed.update({item['path']: item['sha256'] for item in rec['artifacts']})

@@ -1,7 +1,7 @@
 """CLI command registration and plan output."""
 import json
 from . import common as C
-from .pipeline import pipeline, ALIASES
+from .pipeline import pipeline
 from .execution import execute, import_artifacts, approve
 from .release import compare, release
 from ..validators.gate import validate
@@ -25,9 +25,9 @@ def register(sp):
         return p
     for name in ('run','resume'):
         p=cmd(name,execute,'Execute pending stages; stop at manual gates')
-        p.add_argument('--until',choices=list(ALIASES)+list(S))
+        p.add_argument('--until',help='Stop after stage ID (v2 aliases or v3 stage name)')
         p.add_argument('--retry',action='store_true',help='Retry failed external command after verifying it stopped; archives partial outputs')
-    p=cmd('slice',lambda a:execute(a,only=S[6]),'Run through slicing; respects preceding gates')
+    p=cmd('slice',lambda a:execute(a,only='slice'),'Run through slicing; respects preceding gates')
     p.add_argument('--retry',action='store_true',help='Retry failed external command after verifying it stopped')
     p=cmd('import',import_artifacts,'Import manual outputs')
     p.add_argument('stage')

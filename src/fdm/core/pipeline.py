@@ -5,6 +5,7 @@ from .artifact import files, sha, reject_link
 from .runtime import location
 from .templates import template_json, install_file
 from ..adapters.base import ADAPTER_KINDS, timeout_seconds
+from .v3 import is_v3, validate_pipeline as validate_v3
 from ..adapters.comfyui.registry import compile_stage
 S=C.STAGES
 ALIASES={s.split("_",1)[1]:s for s in S}
@@ -33,6 +34,12 @@ def pipeline(w,p,route):
 
 
 def validate_pipeline(w,d,route):
+    if isinstance(d,dict) and is_v3(d):
+        result=validate_v3(d,route)
+        for name,c in result['stages'].items():
+            if c['kind']=='comfy' and 'workflow_ref' in c:
+                compile_stage(w,c)
+        return result
     if not isinstance(d,dict) or d.get('schema')!='fdm.pipeline.v2' or d.get('route')!=route or not isinstance(d.get('stages'),dict) or set(d['stages'])!=set(S):
         raise ValueError('Pipeline schema/route/stages mismatch')
     for s,c in d['stages'].items():

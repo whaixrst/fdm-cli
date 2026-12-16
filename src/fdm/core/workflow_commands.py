@@ -60,23 +60,26 @@ def check(args):
 
 
 def bind(args):
-    from .pipeline import pipeline, stage, validate_pipeline
+    from .pipeline import pipeline, validate_pipeline
+    from .v3 import stage_name, is_v3
     root = C.workspace()
     with lock(root):
         p = C.project(root, args.project)
         safe(root, p.relative_to(root))
-        target = stage(args.stage)
-        if target == C.STAGES[-1]:
-            raise ValueError('Final review must remain manual')
         route = C.load(safe(p, 'design.json'))['route']
         data = pipeline(root, p, route)
+        target = stage_name(data, args.stage)
+        if target == ('review' if is_v3(data) else C.STAGES[-1]):
+            raise ValueError('Final review must remain manual')
         rec = R.load_registered(root, args.ref)
         values = C.load(Path(args.bindings)) if args.bindings else {}
         options = {'kind': 'comfy', 'workflow_ref': args.ref,
                    'workflow_registry_sha256': rec['metadata_sha256'], 'bindings': values,
                    'timeout': args.timeout}
         R.compile_stage(root, options)
-        data['stages'][target] = options
+        # v3 stages carry dependencies, typed output contracts and gates;
+        # a workflow binding changes the engine, not the stage's business contract.
+        data['stages'][target] = {**data['stages'][target], **options} if is_v3(data) else options
         validate_pipeline(root, data, route)
         C.dump(safe(p, 'pipeline.json'), data)
         event('workflow.bound', workflow_ref=args.ref, stage=target, project_id=args.project)

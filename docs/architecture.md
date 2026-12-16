@@ -1,80 +1,103 @@
-# v0.3.0 架构重构
+# FDM CLI 架构
 
-本版本为兼容性重构，不改变 CLI 命令、默认流水线、工作空间布局和已有 v0.2 Run 的 JSON schema。新版在原始 v0.2 的基础上抽离职责：
+这里讲的是当前代码如何组成、各模块负责什么，以及一份模型如何在模块之间传递。项目还在真实工作站验收阶段，文中的“支持”均指代码已有实现，不表示任意复杂模型都能自动打印成功。
 
-- core/common.py: 文件读写、常量、工作空间/项目定位。
-- core/workspace.py / project.py: 初始化、环境诊断、项目与运行管理。
-- core/pipeline.py: 路线模板、解析、快照。
-- core/runtime.py / artifact.py: 锁、运行校验、哈希和产物契约。
-- core/execution.py: 阶段状态机、自动执行、人工导入和审核。
-- core/process.py: 无 shell 子进程与日志。
-- core/release.py: 版本比较和发布。
-- adapters/base.py: EngineAdapter / AdapterContext；registry.py 负责注册及调度。
-- adapters/comfyui: client（HTTP）、workflow（节点字段绑定）、adapter（提交、恢复、产物）。
-- adapters/blender: 后台调用和 Blender worker；adapters/bambu: 切片调用；command.py: 扩展脚本。
-- validators/structure.py / gate.py: 结构检查和最终审核门禁。
+![FDM CLI 分层架构](assets/system-architecture.svg)
 
-manual/skip 是状态机控制分支，不伪装成外部软件 Adapter。只有 ComfyUI 支持复用已提交的 prompt_id，外部进程仍要求显式 --retry。新增适配器需同时更新 ADAPTER_KINDS 和注册表，编写实际测试，并保持已有 Pipeline 的 kind 向后兼容。engine.py 是旧调用者的兼容导出层；新增代码直接从职责模块导入，测试 mock 应在实际调用模块上设置。
+## 从哪里开始理解
 
-## 依赖方向
+在 FDM CLI 里，三段是业务分工，十个 Stage 是执行步骤，两者不是同一级概念。
 
-```mermaid
-flowchart TD
-    CLI --> Commands
-    Commands --> Execution
-    Commands --> Project
-    Commands --> Pipeline
-    Execution --> Registry
-    Execution --> Runtime
-    Execution --> Artifact
-    Registry --> ComfyUIAdapter
-    Registry --> BlenderAdapter
-    Registry --> BambuAdapter
-    Registry --> CommandAdapter
-    ComfyUIAdapter --> Client
-    ComfyUIAdapter --> Workflow
-    Execution --> Validators
-    BambuAdapter --> Validators
-    Commands --> Release
-    Release --> Gate
-    Gate --> Validators
+- **Model Generation** 负责拿到可用的三维视觉模型。
+- **DFAM Engine** 检查制造问题，能安全修改就执行，并输出零件与材料信息。
+- **Slicing & Validation** 把制造结果交给 Bambu Studio，读取真实切片刀路，再由人判断是否值得打印。
+
+FDM CLI 控制这些步骤的顺序，保存每次输入、输出和审批。AI Agent 可以帮忙安排下一步，但不能绕过校验，也不会代签人工审核。
+
+## 模块职责与代码位置
+
+| 模块 | 代码入口 | 输入 | 输出 |
+| --- | --- | --- | --- |
+| **Workspace / Project** | `core/workspace.py`、`core/project.py` | 工作空间配置、设计文件、参考图 | Project 目录、独立 Run |
+| **Pipeline / Execution** | `core/pipeline.py`、`core/v3.py`、`core/execution.py` | Pipeline DAG、Run 快照 | Stage 状态、可恢复的执行记录 |
+| **ComfyUI Adapter** | `adapters/comfyui/` | API Workflow、参考图、输出节点 | `generate/source.glb` |
+| **DFAM** | `dfam/`、`adapters/dfam.py` | GLB、制造 Profile、可执行 Plan | `analysis.json`、`model.glb`、复检报告 |
+| **Parts / Materials** | `parts/`、`adapters/parts.py` | 制造模型、已声明耗材映射 | 独立零件 GLB、`parts.json` |
+| **Bambu Adapter / Audit** | `adapters/bambu/`、`slicing/` | 3MF、Bambu 切片配置 | `sliced.3mf`、`slice-validation.json` |
+| **Quality / Release** | `validators/`、`core/release.py` | 当前 Run 的模型、切片与证据 | 校验结果、已审批的 Release |
+| **Agent handoff** | `core/agent_handoff.py` | Run 的阶段状态与质量结果 | `fdm next` JSON 建议 |
+
+`Adapter` 只负责跟外部软件交互。制造策略留在 DFAM 中，运行状态留在 Core 中。不要让工具适配器决定是否跳过制造或人工审核。
+
+## 实际执行的十个 Stage
+
+| 阶段 | 执行者 | 主要产物 | 说明 |
+| --- | --- | --- | --- |
+| `generate` | ComfyUI / 人工 | `source.glb` | 视觉模型 |
+| `analyze` | Blender | `analysis.json` | 拓扑与制造风险 |
+| `plan` | DFAM | `manufacturing-plan.json` | 允许执行的操作；不合适则停止 |
+| `manufacture` | Blender | `model.glb`、`execution.json` | 受限几何修改 |
+| `verify` | Blender + DFAM | `verification.json` | 复检修改前后几何 |
+| `parts` | Blender | `parts.json`、零件 GLB | 独立对象及明确耗材绑定 |
+| `package` | **人工** | `model.3mf` | 当前需在 Bambu Studio 创建工程 |
+| `slice` | Bambu Studio | `sliced.3mf` | 实际切片 |
+| `slice-audit` | CLI | `slice-validation.json` | 读取刀路、检查层与挤出证据 |
+| `review` | **人工** | `review.md` | 检查颜色、支撑、外观并记录结论 |
+
+这个 Pipeline 不是必须一口气跑到底的脚本。执行会在人工节点等待；缺少合法操作、文件不符合契约或切片证据不一致时会失败。`fdm next` 只给出下一步建议，不自动批准。
+
+## 工程目录怎么组织
+
+一个模型一个 Project，多个模型放在一个 Workspace 下。同一个模型的每次尝试建立独立 Run。
+
+```text
+FDM-Workspace/
+├── config.local.json                 # Blender / Bambu / ComfyUI 本地配置
+├── workflows/                        # 可选 Pipeline 模板和注册工作流
+├── profiles/                         # 打印/耗材配置
+└── projects/
+    └── series/model/
+        ├── design.json               # 设计目标
+        ├── AGENTS.md                 # 该模型的 Agent 说明
+        ├── references/original/      # 原始输入
+        ├── references/views/         # 生成或整理的四视图
+        ├── pipeline.json             # 这个模型实际选择的 Pipeline
+        ├── runs/
+        │   └── <RUN_ID>/
+        │       ├── manifest.json
+        │       ├── pipeline.snapshot.json
+        │       ├── generate/         # source.glb
+        │       ├── analyze/          # analysis.json
+        │       ├── plan/             # manufacturing-plan.json
+        │       ├── manufacture/      # model.glb
+        │       ├── verify/           # verification.json
+        │       ├── parts/            # parts.json + parts/*.glb
+        │       ├── package/          # model.3mf
+        │       ├── slice/            # sliced.3mf
+        │       ├── slice-audit/      # slice-validation.json
+        │       └── review/           # review.md
+        └── releases/                 # 校验并批准的版本
 ```
 
-## 验证与边界
+Run 一旦创建，会保存设计和 Pipeline 快照。调整参考图、参数或耗材映射后，应创建新的 Run。历史数据保留，方便对比失败与成功的差别。
 
-- Linux Python 3.13：安装 wheel、9/9 单元测试（原有 7 项 + 架构/doctor 回归 2 项）。
-- 独立集成审计：33 次命令检查；4 次图片上传、1 次推理提交、2 次历史查询、1 次模型下载。HTTP 503 后恢复未重复提交。GLB 立方体独立网格校验通过。
-- 用原版 v0.2 创建工作空间/Run，再用 v0.3 resume：保留 schema、跳过状态与人工等待状态。
-- 外部软件均为测试替身。未验证真实 Pixal3D、bpy 或 P3C 切片。
-- v0.2 已知的退化 3MF、仅注释 G-code 验证缺陷仍存在；此版本专注架构，不把旧结构检查当成真实制造验证。
-- 后续再推进 workflow registry、语义分色、打印工程转换、智能修复、拆件、状态 JSON 协议；不要在 engine.py 中增加业务逻辑。
+## 产物与质量检查
 
-## 脚手架模板与升级边界（v0.3.1）
+每个 Stage 的输出都有明确格式、用途和文件哈希。`typed_artifacts` 把角色（比如 `source-mesh`、`slice-report`）与实际文件对应起来，后面的 Stage 不能随便拿另一份文件顶替。
 
-模板源统一放在 [src/fdm/resources/templates](../src/fdm/resources/templates)，随 Wheel 安装，不再把规则、Skill、Pipeline 作为 Python 字符串维护。
+几个重要边界：
 
-| 模板源 | 生成命令 | 目标文件 |
-|---|---|---|
-| workspace/AGENTS.md | fdm init | 工作空间根目录/AGENTS.md |
-| project/AGENTS.md | fdm new | projects/SERIES/SLUG/AGENTS.md |
-| workspace/skills/fdm/SKILL.md | fdm init | skills/fdm/SKILL.md |
-| workspace/workflows/pipelines/*.v2.json | fdm init | workflows/pipelines/ |
-| project/design.json | fdm new | 项目 design.json（填充 ID、标题、route） |
+- **视觉模型**：ComfyUI 生成的 GLB 可能有好看的贴图，但不一定闭合、足够厚或者方便拆支撑。
+- **制造模型**：受限算子可以改薄片或拆独立壳。现在还做不了通用局部重建、装配连接器和语义分色。
+- **切片报告**：CLI 会在最终验证时重新解析当前 3MF 的 G-code，并核对当前零件清单和审计策略，避免旧报告对应新产物。
+- **人工验收**：颜色、复杂支撑、打印姿态和实物效果仍需要实际检查。审核是用户行为，不由 Agent 代签。
 
-仓库根目录 AGENTS.md 仅规范 FDM CLI 源码开发。init 只创建缺失文件；已有规则、Skill、配置与运行快照不会自动覆盖或升级。模板版本记录、差异检测及安全合并仍待开发；Agent 专属 Skill 安装/发现配置也需另行适配。
+查看 [质量门禁说明](quality-gates.md) 和 [实际维护、诊断日志](maintenance.md)。
 
-本次在 Linux Python 3.13 构建并安装 Wheel，从源码目录之外运行 12 项单元测试全部通过，确认 15 份模板打包在 Wheel 中。跨平台 CI 结果以 PR 为准。未运行真实三维重建及切片。
+## 接入新工具时遵循什么
 
-## v0.3.2 执行诊断和安全门禁
+Model Generation 可以替换模型与 ComfyUI Workflow；DFAM 应增加通用制造算子和对应的前置条件、复检规则；Slicing Adapter 可以适配其他切片器。新增能力时仍要保留现有产物契约与历史 Run 的可核查性。
 
-core/diagnostics.py 负责一次 CLI invocation 的结构化事件、Run 关联和错误堆栈；CLI、runtime、execution、process、adapter、validator、release 只调用 event()。使用 contextvars 关联调用和阶段，默认持久化 JSONL，verbose 仅在 stderr 回显，不影响 stdout 契约。外部进程原始输出保留在阶段日志中。详见 README 的执行日志章节。
+对复杂失败案例，先保存输入与日志，确定是生成、制造还是切片哪个阶段出了问题，再改对应模块。不要为了通过 CI 就放宽闭合检查或在 README 里声明已经解决。
 
-历史 v0.3.0 中列出的 3MF 退化面、无挤出 G-code 和审批绕过已在 v0.3.2 针对性加固，仍不是完整制造质量证明。发布按 manifest 白名单复制并复核哈希；符号链接和重解析点拒绝。模板及 JSON schema 不变，但旧审批若缺少来源证明可能需要重新建立 Run。
-
-## v0.3.3 运维
-
-core/log_policy.py 管理诊断分段、active 标记、历史外部日志和保留期清理；core/smoke.py 调用现有真实 Adapter，在 runtime/smoke 中保存验收报告而不进入生产 Run。详见 [运维与实机验收](maintenance.md)。
-
-## v0.4.0 工作流注册与契约
-
-`adapters/comfyui/registry.py` 负责版本、完整性、命名绑定和低级 Adapter 参数编译；`compatibility.py` 负责 `/object_info` 静态环境检查；`core/workflow_commands.py` 管理 CLI。Pipeline 在 new-run 固定工作流身份、原始 API JSON 与契约，运行时 Adapter 只使用该快照。注册式输入必须来自已跟踪的 Run 参考或先前阶段产物。首次提交前预检；已有 prompt_id 恢复不重复提交。Registry 与 adapter registry 职责不同。详见 [Workflow Registry](workflow-registry.md)。
+[回到 README](../README.md) · [快速开始](quickstart.md) · [Agent / ComfyUI 工作流](p3-comfy-agent.md)

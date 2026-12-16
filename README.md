@@ -24,17 +24,17 @@
 生产流程只有三段，工具各司其职；**FDM CLI + AI Agent 位于横向编排层**，不把工具调用误认为制造质量已达标。
 
 ```mermaid
-flowchart LR
-    I["需求输入<br/>参考图 / 设计约束"]
-    subgraph CORE["FDM CLI · Project / Run / Pipeline / Artifact / Gate / Agent"]
+flowchart TB
+    I["输入<br/>参考图 / 设计约束"]
+    subgraph CORE["FDM CLI · 编排 / 状态 / 产物 / 质量门禁 / Agent"]
         direction LR
         G["① Model Generation<br/>ComfyUI<br/>source.glb"]
         D["② DFAM Engine<br/>Blender + Parts<br/>model.glb / parts.json"]
         S["③ Slicing & Validation<br/>Bambu Studio + Audit<br/>sliced.3mf / 报告"]
         G --> D --> S
     end
-    I --> G
-    S --> R["人工验收<br/>Release"]
+    R["人工验收 / Release"]
+    I --> CORE --> R
 ```
 
 | 业务模块 | 主要输入 | 职责与输出 |

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0 (proposed — offline web workbench)
+
+- `fdm web`: loopback-only, responsive local dashboard with real Pipeline stages, project/Run switching, artifact inspection and recent logs.
+- Four-view PNG upload with previews, CRC and dimensional validation, archived replacements and immutable Run snapshots.
+- Explicit new Run, no external JS/CDN or added Python runtime dependencies; Host/Origin/CSRF checks and SHA-bound artifact downloads.
+- Web UI remains a presentation/input adapter; CLI quality gates and execution remain authoritative.
+
+
 ## 1.2.0 (proposed — project sessions and CLI visibility)
 
 - Introduce a persistent project-scoped Session with active-Run selection, historical Run states, appended timeline/decisions, automatic adoption of existing projects, and an Agent context export.

@@ -18,6 +18,10 @@ FDM CLI 面向 **AI 生成的三维视觉模型向 FDM 制造工程的转换**�
 
 **当前范围**：受限几何算子、显式材料分配、真实切片 G-code 基础审计与分段执行。自动语义拆件、局部重建、连接件设计、纹理分色和物理打印验收尚不属于已验证能力。
 
+### Web UI · 表现层适配器
+
+`fdm web` 提供仅监听本机的轻量级 HTTP 服务，负责项目/运行进度展示、报告与产物预览、四视图输入及显式新建 Run。它复用现有 Project、Session、Run 与 Artifact Core，不复制执行状态机或审核门禁，详见 [Web 工作台](web-ui.md)。
+
 ## 2. 系统上下文与边界
 
 ![FDM CLI 分层架构](assets/system-architecture.svg)

@@ -18,6 +18,18 @@ FDM CLI 将三维模型生成、面向增材制造的几何处理（DFAM）、�
   <a href="docs/examples/huahua/README.md">花花测试案例</a>
 </p>
 
+## 本地可视化工作台
+
+在工作空间内运行：
+
+```powershell
+fdm web
+```
+
+浏览器自动打开 **http://127.0.0.1:8765/**。按当前 Run 的真实 Pipeline 展示所有阶段、产物、报告和错误；支持上传四张 PNG 参考图、切换历史 Run、创建新的输入快照。网页不会自动代替用户审核或向打印机发起任务。
+
+[查看 FDM Workbench 使用与设计说明](docs/web-ui.md)
+
 ## 快速开始
 
 以下命令针对 Windows PowerShell。首次验证建议使用**已有 GLB 模型**，先确认 Blender 与 DFAM 的实际运行结果，再接入 ComfyUI 图生模型工作流。
@@ -99,7 +111,7 @@ fdm next panda/huahua --run $RUN_ID            # 只读下一步建议
 
 ## 实现进度
 
-**当前版本：v1.2.0。** 已有跨平台单元测试及受控 Blender Headless 集成测试；真实 Pixal3D、多色 Bambu 工程与 P3C 打印仍需单独验收。
+**当前版本：v1.3.0。** 已有跨平台单元测试及受控 Blender Headless 集成测试；真实 Pixal3D、多色 Bambu 工程与 P3C 打印仍需单独验收。
 
 | 业务能力 | 已实现 | 尚未实现 / 未完成验收 |
 | --- | --- | --- |

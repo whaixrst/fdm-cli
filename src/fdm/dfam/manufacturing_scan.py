@@ -71,6 +71,9 @@ def measure(objects, profile):
     count_downward = 0
     sample_limit = profile['sample_faces']
     threshold = -math.cos(math.radians(profile['max_overhang_angle_deg']))
+    # A downward-facing patch resting on the build plate does not require a
+    # removable support. This is a screen, not a true contact simulation.
+    bed_epsilon_world = 0.3 / scale
 
     for obj in objects:
         bm = bmesh.new()
@@ -114,7 +117,8 @@ def measure(objects, profile):
                 area, normal = _face_area_normal(world)
                 if normal is not None and area > 0:
                     sampled_area += area
-                    if normal.z < threshold:
+                    if (normal.z < threshold
+                            and max(v.z for v in world) > mins[2] + bed_epsilon_world):
                         overhang_area += area
                         count_downward += 1
                 samples += 1
@@ -148,7 +152,7 @@ def measure(objects, profile):
             'area_ratio': round(overhang_area / sampled_area, 6) if sampled_area else 0.0,
             'sampled_downward_faces': count_downward,
             'sampled_area_source_units2': round(sampled_area, 6),
-            'method': 'sampled downward-facing area (+Z), not actual support simulation',
+            'method': 'sampled downward-facing area above the build plate (+Z); not support simulation',
         },
         'wall_samples': {
             'samples': samples, 'opposing_hits': hits,

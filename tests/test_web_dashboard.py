@@ -146,6 +146,46 @@ class WebDashboard(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(body, updated)
 
+    def test_real_v3_ten_stage_run_uses_uploaded_views(self):
+        from fdm.resources import __file__ as resources
+        template = (Path(resources).parent /
+                    'templates/workspace/workflows/pipelines/operators.v3.json')
+        C.dump(self.project / 'pipeline.json', C.load(template))
+        png = make_png()
+        for side in ('front', 'left', 'back', 'right'):
+            code, body, _ = self.request(
+                '/api/reference?' + urlencode({'project': 'panda/huahua', 'view': side}),
+                png, content_type='image/png')
+            self.assertEqual(code, 200, body)
+        code, created = self.post_json('/api/new-run', {'project': 'panda/huahua'})
+        self.assertEqual(code, 200, created)
+        progress = created['session']['progress']
+        self.assertEqual(progress['total'], 10)
+        self.assertEqual(progress['stages'][0]['id'], 'generate')
+        self.assertEqual(progress['stages'][-1]['id'], 'review')
+        self.assertEqual(progress['current_stage'], 'generate')
+        self.assertEqual(
+            (self.project / 'runs' / created['run_id'] /
+             'inputs/original/front.png').read_bytes(), png)
+
+    def test_comfy_pipeline_requires_consistent_four_views_before_new_run(self):
+        from fdm.resources import __file__ as resources
+        template = (Path(resources).parent /
+                    'templates/workspace/workflows/pipelines/auto-generation.v3.json')
+        C.dump(self.project / 'pipeline.json', C.load(template))
+        code, err = self.post_json('/api/new-run', {'project': 'panda/huahua'})
+        self.assertEqual(code, 400)
+        self.assertIn('four equal-sized PNG', err['error'])
+        for side in ('front', 'left', 'back'):
+            self.request('/api/reference?' + urlencode(
+                {'project': 'panda/huahua', 'view': side}),
+                make_png(), content_type='image/png')
+        self.request('/api/reference?project=panda%2Fhuahua&view=right',
+                     make_png(160, 160), content_type='image/png')
+        code, err = self.post_json('/api/new-run', {'project': 'panda/huahua'})
+        self.assertEqual(code, 400)
+        self.assertIn('four equal-sized PNG', err['error'])
+
     def test_run_selection_and_reported_artifact_download(self):
         self.post_json('/api/new-run', {'project': 'panda/huahua'})
         first = json.loads(self.request('/api/session?project=panda%2Fhuahua')[1])['session']['active_run']

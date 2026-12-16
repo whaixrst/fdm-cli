@@ -11,10 +11,13 @@ from pathlib import Path
 # Blender --python executes an isolated script, not the installed FDM Python env.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from manufacturing_scan import measure
+from operators import apply_operations, visual_attributes
+from plan_v2 import validate_plan_v2, EXECUTION_V2
 
 import bmesh
 import bpy
 from mathutils import Vector
+from operators import scene_meshes
 
 
 def digest(path):
@@ -156,6 +159,50 @@ def manufacture(objects, source, output, report, plan_file):
     })
 
 
+def execute_plan_v2(objects, source, output, report, plan_file):
+    plan = json.loads(plan_file.read_text(encoding='utf-8'))
+    validate_plan_v2(plan, digest(source))
+    if plan['decision'] != 'execute_reviewed':
+        raise ValueError('Plan v2 is blocked; no geometry change permitted')
+    source_report = inspect(objects, source)
+    appearance_before = visual_attributes(objects)
+    applied = apply_operations(plan)
+    if output.suffix.lower() != '.glb':
+        raise ValueError('Geometry operator output must be GLB')
+    bpy.ops.object.select_all(action='DESELECT')
+    # Export scene meshes without dropping material definitions.
+    for mesh in scene_meshes():
+        mesh.select_set(True)
+    bpy.ops.export_scene.gltf(filepath=str(output), export_format='GLB',
+                              use_selection=True)
+    if not output.is_file() or not output.stat().st_size:
+        raise ValueError('Blender did not write the manufactured mesh')
+    final_objects = read_mesh(output)
+    final_report = inspect(final_objects, output)
+    appearance_after = visual_attributes(final_objects)
+    # These checks catch obvious data loss, not semantic color differences.
+    write_json(report, {
+        'schema': EXECUTION_V2, 'source_sha256': digest(source),
+        'plan_sha256': digest(plan_file), 'output_sha256': digest(output),
+        'operations_applied': [item['kind'] for item in plan['operations']],
+        'operation_results': applied,
+        'before': source_report['summary'],
+        'after': final_report['summary'],
+        'material_slots_preserved': (
+            appearance_after['material_slots'] >= appearance_before['material_slots']),
+        'uv_layers_preserved': (
+            appearance_after['uv_layers'] >= appearance_before['uv_layers']),
+        'appearance_before': appearance_before,
+        'appearance_after': appearance_after,
+        'visual_similarity_verified': False,
+        'blender_version': bpy.app.version_string,
+        'limitations': [
+            'No semantic color-region validation', 'No exact minimum thickness',
+            'No actual support removal verification', 'No physical print',
+        ],
+    })
+
+
 def main():
     args = sys.argv[sys.argv.index('--') + 1:]
     if len(args) in (3, 4) and args[0] == 'analyze':
@@ -166,8 +213,12 @@ def main():
         _, source, output, report, plan = args
         source, output, report, plan = map(Path, (source, output, report, plan))
         manufacture(read_mesh(source), source, output, report, plan)
+    elif len(args) == 5 and args[0] == 'execute_plan_v2':
+        _, source, output, report, plan = args
+        source, output, report, plan = map(Path, (source, output, report, plan))
+        execute_plan_v2(read_mesh(source), source, output, report, plan)
     else:
-        raise ValueError('Usage: -- analyze SOURCE REPORT or -- manufacture SOURCE OUTPUT REPORT PLAN')
+        raise ValueError('Usage: -- analyze, manufacture, or execute_plan_v2')
 
 
 if __name__ == '__main__':

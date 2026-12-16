@@ -38,6 +38,10 @@ def _check_refs(run, manifest, plan):
 
 
 def _audit(run, manifest, config):
+    sliced_stage = next(x['from_stage'] for x in config['inputs'] if x['role'] == 'sliced-project')
+    sliced_record = manifest['stages'][sliced_stage]
+    if sliced_record['status'] != 'done' or sliced_record.get('manual_override'):
+        raise ValueError('Recolor requires an independently executed Bambu slice')
     sources = _inputs(run, manifest, config)
     source = sources['source-project']
     plan_file = sources['color-plan']

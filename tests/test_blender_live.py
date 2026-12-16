@@ -1,0 +1,93 @@
+"""Real Blender Headless acceptance for two bounded manufacturing operators.
+
+Skipped on hosts without Blender; the dedicated CI job installs Blender.
+"""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from fdm.dfam.contracts import file_sha
+from fdm.dfam.manufacturability import profile_config
+from fdm.dfam.plan_v2 import make_plan_v2, verify_v2
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / 'tests' / 'blender_geometry_fixture.py'
+WORKER = ROOT / 'src' / 'fdm' / 'dfam' / 'blender_worker.py'
+BLENDER = shutil.which('blender')
+PROFILE = profile_config({
+    'target_max_dimension_mm': 100,
+    'min_wall_mm': 1.2,
+    'min_feature_mm': 1.0,
+    'sample_faces': 96,
+})
+
+
+@unittest.skipUnless(BLENDER, 'Real Blender is not installed on this host')
+class BlenderOperatorLive(unittest.TestCase):
+    def run_blender(self, script, *args):
+        result = subprocess.run(
+            [BLENDER, '--background', '--factory-startup', '--python-exit-code',
+             '1', '--python', str(script), '--', *[str(x) for x in args]],
+            capture_output=True, text=True, timeout=150, check=False)
+        if result.returncode:
+            self.fail('Real Blender execution failed:\n' +
+                      result.stdout[-2500:] + '\n' + result.stderr[-2500:])
+
+    def exercise(self, kind, policy):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            source = folder / 'source.glb'
+            scan = folder / 'scan.json'
+            plan_file = folder / 'plan.json'
+            out = folder / 'manufactured.glb'
+            execution_file = folder / 'execution.json'
+            after_scan = folder / 'after.json'
+            self.run_blender(FIXTURE, kind, source)
+            self.assertTrue(source.exists())
+            source_hash = file_sha(source)
+            self.run_blender(WORKER, 'analyze', source, scan, json.dumps(PROFILE))
+            initial = json.loads(scan.read_text(encoding='utf-8'))
+            plan = make_plan_v2(initial, source_hash, file_sha(scan), {}, policy)
+            self.assertEqual(plan['decision'], 'execute_reviewed', plan['blockers'])
+            plan_file.write_text(json.dumps(plan), encoding='utf-8')
+            self.run_blender(WORKER, 'execute_plan_v2', source, out,
+                             execution_file, plan_file)
+            self.run_blender(WORKER, 'analyze', out, after_scan, json.dumps(PROFILE))
+            after = json.loads(after_scan.read_text(encoding='utf-8'))
+            execution = json.loads(execution_file.read_text(encoding='utf-8'))
+            verified = verify_v2(initial, after, execution, plan,
+                                 file_sha(out), file_sha(plan_file))
+            self.assertTrue(verified['operation_effective'], verified['issues'])
+            self.assertTrue(execution['material_slots_preserved'])
+            self.assertTrue(execution['uv_layers_preserved'])
+            self.assertEqual(source_hash, file_sha(source))
+            self.assertFalse(verified['printability_verified'])
+            return initial, after, execution
+
+    def test_solidify_an_actual_open_sheet(self):
+        before, after, trace = self.exercise('sheet', {
+            'allow_solidify_open_sheet': True, 'wall_thickness_mm': 1.2,
+        })
+        self.assertGreater(after['summary']['faces'], before['summary']['faces'])
+        self.assertEqual(after['summary']['boundary_edges'], 0)
+        self.assertEqual(after['summary']['non_manifold_edges'], 0)
+        self.assertGreaterEqual(after['manufacturability']['dimensions_mm'][2], 1.15)
+        self.assertEqual(trace['operations_applied'], ['solidify_open_sheet'])
+
+    def test_split_real_closed_disconnected_shells(self):
+        before, after, trace = self.exercise('multi', {
+            'allow_split_disconnected': True,
+            'acknowledge_multibody': True,
+        })
+        self.assertEqual(before['summary']['objects'], 1)
+        self.assertEqual(after['summary']['objects'], 2)
+        self.assertEqual(before['summary']['faces'], after['summary']['faces'])
+        self.assertEqual(after['summary']['components'], 2)
+        self.assertEqual(trace['operations_applied'], ['split_disconnected'])
+
+
+if __name__ == '__main__':
+    unittest.main()

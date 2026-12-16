@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0 (proposed, P1)
+
+- Export independent GLB mesh objects with parts manifest, explicit PLA/PETG/TPU filament profile mapping, and per-part SHA256 evidence.
+- Fail closed on unknown material assignments, tampered part files and unreviewed assemblies; no semantic recoloring or automatic connectors.
+- Add Parts adapter, Parts Manifest quality gate, P1 pipeline template and real Blender part-export acceptance.
+
+
 ## 0.8.0 (proposed)
 
 - Introduce versioned, executable ManufacturingPlan v2 with source/analysis hashes, object-level targets, topology preconditions, operator parameters, and validation constraints.

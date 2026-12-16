@@ -1,165 +1,123 @@
 # FDM CLI
 
-**从参考图到可打印工程：面向 AI 模型的 FDM 生产工作台**
+从参考图到 3D 打印，一个模型通常要经过生成、修改、拆件、分色、切片等好几步。FDM CLI 把这些工作放进同一个项目里，调用 ComfyUI、Blender 和 Bambu Studio，并保存每次尝试的模型、参数和日志。
 
-将 **Model Generation → DFAM → Slicing & Validation** 三种业务能力组织为可追溯、可恢复、可人工介入的生产流程。FDM CLI 不取代 ComfyUI、Blender 或 Bambu Studio；它负责让这些工具以正确的顺序协作，并防止不可信结果被当作成品发布。
+例如，你想把一张熊猫花花的图片做成多色摆件。ComfyUI 可能已经生成了看着不错的 GLB，但模型上有太薄的叶片、悬空的零件，或者颜色没法直接映射到几卷耗材。FDM CLI 用来组织后面的检查和处理。**当前版本只能自动处理一部分明确的几何问题**，碰到没有把握的情况会停下来，让你决定怎么改。
 
-> **当前定位：工程集成与分段验收阶段。** 生产管线已经打通了主要数据接口，受限几何算子和质量门禁已有实现；高精度角色的自动修复、语义分色与真实打印质量还不能保证。建议先用已知正确的测试模型在工作站逐段验收。
+<p align="center">
+  <img src="docs/assets/workflow-overview.svg" width="100%" alt="参考图片经过 ComfyUI 模型生成、Blender 制造处理和 Bambu Studio 切片检查；FDM CLI 在下方管理项目、日志和审核。">
+</p>
 
-## 一、当前进度
+<p align="center">
+  <a href="docs/quickstart.md">Windows 使用指南</a> ·
+  <a href="docs/architecture.md">架构与模块说明</a> ·
+  <a href="docs/examples/huahua/README.md">花花案例</a> ·
+  <a href="docs/maintenance.md">故障排查</a>
+</p>
 
-### 1.1 哪些能力已经实现
+> **v1.1.1 · 正在做真实环境联调。** Python、GitHub CI 和受控 Blender 样件已有测试；还没有在完整的 ComfyUI → Blender → Bambu Studio → P3C 工作站链路上完成验收。它不会直接向打印机发起打印。
 
-| 能力域 | 当前具备的能力 | 尚未完成 / 需要验证 |
-| :--- | :--- | :--- |
-| **FDM CLI / Agent** | Workspace、Project、Run、Pipeline v3 DAG、Typed Artifacts、哈希、日志、质量门禁、人工审核、Release；`fdm next` 提供只读状态交接 | 自动多轮制造策略迭代；Agent 不能代替用户完成审核 |
-| **① Model Generation** | 注册版本化 ComfyUI API Workflow、快照参考图、提交任务，明确绑定输出节点的 `source.glb` | 未在你的真实 Pixal3D / 四视图工作流上完成质量验收；生成视觉模型不代表可制造 |
-| **② DFAM Engine** | Blender 网格分析、风险筛查、受限开放薄片整体加厚、合法独立壳拆分、修改后复检 | 一般复杂模型的局部加厚/重建、语义拆件、装配连接器、视觉保真评估 |
-| **② Parts / Materials** | 按现有独立 Mesh 导出零件 GLB、`parts.json`、显式材料→耗材映射及哈希校验 | 自动颜色重投影、真正的多色区域制造、零件装配验证 |
-| **③ Slicing & Validation** | Bambu Studio Adapter、切片 3MF 结构检查、独立读取 G-code、报告及人工 Release 门禁 | 3MF 工程打包仍有人工步骤；不能自动验证支撑可拆性、打印强度及实物效果 |
+## 先跑起来
 
-**代码修复中的重点：** 当前质量校验会在最终验证阶段重新读取**正在交付的 3MF**，用该 Run 的耗材/零件清单和切片策略重新计算审计，而不是只相信已有 JSON 报告；同时完善逐盘真实挤出层统计和拆件闭合检查。详见 [质量门禁与验收范围](docs/quality-gates.md)。
+建议第一次先用**已有的 GLB 文件**测试。这样可以先检查 Blender 和 DFAM 是否工作正常，不必同时解决 AI 生模的问题。
 
-### 1.2 如何判断“完成”
-
-| 验收层次 | 关注点 | 当前结论 |
-| :--- | :--- | :--- |
-| **代码与 CI** | Python 单测、契约、GitHub Blender 样件 | 已有覆盖；不能代替实际工作站 |
-| **单引擎实机验收** | Windows ComfyUI / Blender / Bambu 的真实安装、模型、版本 | **待 Windows 实机验收**；Blender 4.3.2 的受控 GLB 回归已通过 |
-| **端到端生产验收** | 参考图 → GLB → 制造零件 → 3MF → 实际切片 | **待验收**；仍含人工步骤 |
-| **打印成品验收** | 外观、颜色、尺寸、支撑、装配及实物质量 | **尚未达成通用自动化** |
-
-> [!IMPORTANT]
-> **通过 CI ≠ 通过真实制造验收。** 模型可能拓扑有效却不适合 FDM，也可能刀路有效却颜色不对、支撑难拆。任何已知的证据不一致都必须阻断发布。
-
-## 二、整体架构与使用方法
-
-### 2.1 核心设计思路
-
-我们不是开发一个特定角色的“莲花修复脚本”，而是让不同模型共享一套**基于制造问题类型的能力**：薄片、细长结构、悬垂、开放网格、多零件、颜色与装配。
-
-架构坚持三条边界：
-
-1. **业务能力和执行工具分离。** Model Generation、DFAM、Slicing 是三项业务能力；ComfyUI、Blender、Bambu Studio 是可替换的执行工具（Adapter）。
-2. **视觉正确、制造可行、打印合格分别判断。** 生成的 `source.glb` 是视觉模型；只有经过制造处理、复检、真实切片与人工审核，才能形成可交付工程。
-3. **人工旁路是正常分支。** 无安全算子时返回 `manual_required`；保留原始数据和每次 Run，不以牺牲外观或跳过检查换取“流程成功”。
-
-### 2.2 总体架构
-
-```mermaid
-flowchart LR
-    IN["输入需求<br/>参考图 · 设计规格 · 打印约束"]:::input
-    subgraph PIPELINE["FDM CLI · 生产管线"]
-        direction LR
-        GEN["① Model Generation<br/><b>ComfyUI / 手动导入</b><br/>高质量视觉模型"]:::generation
-        DFAM["② DFAM Engine<br/><b>Blender + Parts</b><br/>分析 · 规划 · 修改 · 复检"]:::manufacturing
-        SLICE["③ Slicing & Validation<br/><b>Bambu Studio + Audit</b><br/>切片 · 刀路审计"]:::slicing
-        GEN -->|"source.glb"| DFAM
-        DFAM -->|"model.glb + parts.json"| SLICE
-    end
-    REVIEW["人工确认<br/>Release"]:::release
-    IN --> GEN
-    SLICE -->|"sliced.3mf + report"| REVIEW
-
-    classDef input fill:#F2F4F8,stroke:#8796A8,color:#23334A,stroke-width:1px
-    classDef generation fill:#E9F3FF,stroke:#387BB5,color:#173B60,stroke-width:2px
-    classDef manufacturing fill:#EBF6F3,stroke:#21886E,color:#174B40,stroke-width:2px
-    classDef slicing fill:#FFF4E6,stroke:#BE8532,color:#634619,stroke-width:2px
-    classDef release fill:#EEF0FF,stroke:#7569B7,color:#342E65,stroke-width:2px
-    style PIPELINE fill:#FAFBFD,stroke:#A8B6C8,stroke-width:1px
-```
-
-**横向控制层：FDM CLI + AI Agent** 管理 Project / Run / Stage、配置快照、Artifact、日志、失败恢复与 Quality Gate；它并不直接生成模型、修改网格或执行打印。Agent 可以协助制定和执行方案，但不得越过质量门禁、替用户批准人工审核。
-
-### 2.3 三项能力如何协作
-
-| 模块 | 输入 | 主要处理 | 可追踪产物 |
-| :--- | :--- | :--- | :--- |
-| **① Model Generation** | 原始图片 / 多视图 / Workflow / Prompt | 运行注册的 ComfyUI 工作流，或人工导入 GLB | `generate/source.glb` |
-| **② DFAM Engine** | `source.glb`、目标尺寸、打印 Profile | Analyze → Plan → Manufacture → Verify；再导出零件、绑定材料 | `analysis.json`、`manufacturing-plan.json`、`model.glb`、`parts.json` |
-| **③ Slicing & Validation** | 零件集合、Bambu 3MF、喷嘴与耗材配置 | Package（当前人工）→ Slice → G-code Audit → Review | `sliced.3mf`、`slice-validation.json`、Release |
-
-实际默认流水线比图上三段更细，按顺序有 **10 个 Stage**：
-
-```text
-generate → analyze → plan → manufacture → verify
-         → parts → package → slice → slice-audit → review
-```
-
-`package` 与 `review` 当前是人工关卡。`generate` 可选人工 GLB 或已注册的 ComfyUI Workflow；DFAM 若无安全制造操作，就会停止在该阶段，而不是猜测如何改造。
-
-### 2.4 工程目录与执行边界
-
-```text
-FDM-Workspace/                          # 一台工作站的统一空间
-├── config.local.json                   # 本机引擎地址 / 路径
-├── workflows/                          # 版本化 ComfyUI / Pipeline
-├── profiles/                           # 打印机、耗材配置
-└── projects/
-    └── series/model/                   # 一个模型一个 Project
-        ├── references/original/        # 原始图片，不覆盖
-        ├── pipeline.json               # 此模型选择的生产流程
-        ├── AGENTS.md                   # 模型级 Agent 规则
-        ├── runs/<RUN_ID>/               # 每次实验独立 Run
-        │   ├── manifest.json
-        │   ├── pipeline.snapshot.json
-        │   ├── analyze/ · plan/ · manufacture/ · ...
-        │   └── logs/
-        └── releases/v1.0/              # 人工审核通过后发布
-```
-
-**Project** 对应一个模型；**Run** 对应一次可重试的实验；**Stage** 对应独立生产步骤；**Artifact** 是带来源和 SHA256 的产物；**Release** 是不可覆盖的已审核交付。失败、修改参数或替换参考图时，优先创建新 Run，不直接改历史快照。
-
-### 2.5 第一次使用：先用已有 GLB 走通 DFAM
-
-这是推荐的**第一轮 Windows 实机联调**。安装 Python 3.10+，不要把 CLI 安装到 ComfyUI 自带的 Python 环境：
+需要 Python 3.10+，Windows 示例使用 PowerShell：
 
 ```powershell
 git clone https://github.com/whaixrst/fdm-cli.git
 cd fdm-cli
 py -3.12 -m pip install --user .
 
-# 在你自己选择的目录创建工作空间
+# 创建独立工作空间
 mkdir D:\FDM-Workspace
 cd D:\FDM-Workspace
 fdm init
 Copy-Item config.local.example.json config.local.json
 ```
 
-在 `config.local.json` 填写实际的 `blender_exe`、`bambu_studio_exe` 与 `comfyui_url`；路径只是本机配置，不写死在代码里。然后核查环境、建立工程：
+打开 `config.local.json`，填入本机 Blender 和 Bambu Studio 的实际路径。接着运行：
 
 ```powershell
 fdm doctor
 fdm smoke --blender
-fdm new demo --series testing
-Copy-Item workflows/pipelines/operators.v3.json projects/testing/demo/pipeline.json
 
-# 首先检查制造参数和材料映射，再固化 Pipeline 快照
-fdm plan testing/demo
-fdm new-run testing/demo
+fdm new panda --series examples
+Copy-Item workflows/pipelines/operators.v3.json projects/examples/panda/pipeline.json
+fdm new-run examples/panda
+
+$RUN_ID = (Get-ChildItem "projects/examples/panda/runs" -Directory |
+  Sort-Object Name -Descending | Select-Object -First 1).Name
+
+fdm run examples/panda --run $RUN_ID --until generate
+fdm import examples/panda --run $RUN_ID generate "D:/models/source.glb"
+fdm approve examples/panda --run $RUN_ID generate --by owner --note "已检查源模型"
+fdm resume examples/panda --run $RUN_ID --until plan --verbose
 ```
 
-记录输出的真实 `RUN_ID`（例如 `20261216T...Z-xxxxxxxx`），导入已有 GLB 并只执行到 Plan：
+命令中的 `D:/models/source.glb` 要换成你手上的真实 GLB。此时查看 `analyze/analysis.json` 和 `plan/manufacturing-plan.json`，就能知道 Blender 分析出了什么、是否有可以安全执行的制造操作。
 
-```powershell
-$RUN_ID = "替换为实际 Run ID"
-fdm run testing/demo --run $RUN_ID --until generate
-fdm import testing/demo --run $RUN_ID generate "D:/models/source.glb"
-fdm approve testing/demo --run $RUN_ID generate --by owner --note "已检查源模型"
-fdm resume testing/demo --run $RUN_ID --until plan --verbose
+如果计划显示 `manual_required`，这是正常的停止结果，说明当前的算子不适合这个模型。不要为了让流程变绿就跳过检查。
+
+想继续到零件导出、Bambu 3MF 和切片审计，见 **[完整 Quickstart](docs/quickstart.md)**。那里也解释了哪些步骤需要自己导入文件、哪些步骤可以交给 CLI 执行。
+
+## 现在做到哪一步了
+
+| 部分 | 已经能做 | 接下来要补 |
+| --- | --- | --- |
+| **模型生成** | 调用注册的 ComfyUI API 工作流，或者导入现成 GLB | 在真实 Pixal3D 四视图工作流上验证还原质量 |
+| **制造处理（DFAM）** | 检查网格；对受限薄片加厚，拆分符合条件的独立几何；修改后复检 | 复杂局部结构、智能拆件和装配连接件 |
+| **颜色与零件** | 导出已有独立 Mesh，记录材料到耗材的明确对应关系 | 从纹理自动划分多色区域、验证颜色保真 |
+| **切片与审核** | 调用 Bambu Studio；检查 3MF 中的实际 G-code；审核结果与当前文件绑定 | 自动打包、支撑可拆性判断、实物打印验收 |
+| **CLI / Agent** | 管理 Project、Run、日志、快照、文件哈希和人工审核；`fdm next` 给出下一步 | 按反馈自动规划多轮改造 |
+
+这里有两个容易混淆的地方。**生成出 GLB 不代表能打印**；**切片审计通过也不代表实物质量合格**。后者还要看颜色、支撑、尺寸和真正的打印结果。
+
+## 系统怎么设计
+
+我们把生产过程分成三个部分，每部分处理一类问题：
+
+
+| 模块 | 负责什么 | 交给下一步的文件 |
+| --- | --- | --- |
+| **01 · Model Generation** | 图片转三维模型；可以由 ComfyUI 生成，也可以人工提供 | `source.glb` |
+| **02 · DFAM** | 判断结构能否打印，决定是否修改、拆件以及保留哪些材料信息 | `model.glb`、`parts.json` |
+| **03 · Slicing & Validation** | 在 Bambu Studio 切片，检查刀路并完成最终人工确认 | `sliced.3mf`、`slice-validation.json` |
+
+**FDM CLI 负责管理流程。** 它知道某一步用了哪张图、哪份模型、哪个参数和软件版本，也负责中断恢复、文件校验和审核。真正生成网格的是 ComfyUI，真正修改网格的是 Blender，切片由 Bambu Studio 完成。后面替换生成模型的方法，不需要把整个 CLI 推倒重写。
+
+<p align="center">
+  <a href="docs/architecture.md">
+    <img src="docs/assets/system-architecture.svg" width="100%" alt="FDM CLI 软件架构：上层编排与质量门禁；中间是 Model Generation、DFAM 与 Slicing 三个模块；底部保存 Run 快照、产物和审核记录。">
+  </a>
+</p>
+
+上面是代码的**模块关系**。实际运行时，会再拆成 10 个阶段：
+
+```text
+generate → analyze → plan → manufacture → verify
+         → parts → package → slice → slice-audit → review
 ```
 
-检查 `runs/<RUN_ID>/analyze/analysis.json` 和 `plan/manufacturing-plan.json`。如果 `decision=manual_required`，不要继续自动修改。只有计划明确可执行、且源模型符合算子前提时才考虑运行到 `verify`。
+`package` 目前需要在 Bambu Studio 中人工创建 3MF；`review` 需要人检查切片预览与成品要求。其他阶段是否可以继续执行，取决于模型和配置，不能默认十步都会顺利完成。
 
-完整操作、如何接入四视图 Pixal3D、人工导入 Bambu 3MF 和恢复失败任务，见 **[Windows 使用指南](docs/quickstart.md)**。
+详细的组件职责、输入输出、状态流转和目录设计放在 **[架构文档](docs/architecture.md)**，首页不再塞一张铺满类名的流程图。
 
-### 2.6 最终验收应该看什么
+## 两种常用做法
 
-按 **已知正确的简单多色样件 → 各引擎实机验收 → 真实复杂模型** 的顺序执行。至少检查：原始 GLB 外观、几何修复前后、独立零件是否闭合、材料与颜色分区、实际 Bambu 切片预览和支持材料是否可拆。高精度角色与复杂装饰是综合验收模型，不应拿它们替代基础质量门禁测试。
+**我已经有 GLB 了。** 直接从生成阶段导入，用 Blender 分析网格，再看 `manufacturing-plan.json`。这是目前最容易排查问题的方式，也是推荐的第一轮实机测试路线。
 
-> [!NOTE]
-> GitHub CI 已在 **Blender 4.3.2** 上复现并修复受控样件的 GLB 导出/回读接缝问题，新增同版本回归测试并通过；但复杂 AI GLB 与 Windows 实机仍需验收。**本机联调通过前，不建议用于正式生产发布。**
+**我只有照片或四视图。** 先把 ComfyUI 的 API Workflow 注册进 CLI，绑定参考图片和 GLB 输出节点。输出进入同样的 DFAM 流程。实际注册方法见 [ComfyUI 接入指南](docs/p3-comfy-agent.md)，使用前要把模板中的示例节点 ID 换成你自己的。
+
+模型工程可以按 `projects/series/model/` 组织。一个模型一个 Project，同一个模型每次生成或修改都新建 Run，因此不会把上一次效果覆盖掉。
+
+## 花花案例
+
+我们一直拿“花花抱莲花”测试这套流程，是因为它同时有几个典型难点：圆润的角色外形、精细五官、薄花瓣、悬空装饰和多色分区。它可以作为以后验证 DFAM 是否真正有用的综合案例。
+
+[**查看花花案例的图片与测试计划**](docs/examples/huahua/README.md)
+
+目前案例页先保留原图、四视图、GLB 和切片截图的位置。**首页的熊猫是流程示意图，不是实际生成或打印成功的模型。** 等拿到可公开放进仓库的参考图片，以及真实 Blender 和 Bambu Studio 输出后，再补前后对比图。
 
 ---
 
-更多资料：[Workflow Registry](docs/workflow-registry.md) · [DFAM 通用策略](docs/manufacturability.md) · [质量门禁设计](docs/quality-gates.md) · [Pipeline v3](docs/pipeline-v3.md) · [维护与日志](docs/maintenance.md) · [CHANGELOG](CHANGELOG.md)
+**更多文档**　[Windows 快速开始](docs/quickstart.md) · [完整架构](docs/architecture.md) · [DFAM 几何算子](docs/dfam-operators-v0.8.md) · [质量与发布检查](docs/quality-gates.md) · [Workflow Registry](docs/workflow-registry.md) · [开发与测试](docs/maintenance.md) · [变更记录](CHANGELOG.md)

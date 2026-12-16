@@ -3,13 +3,13 @@
 This module intentionally does not implement geometry repair. A passing structural
 gate is NOT proof of printability; the final human review remains mandatory.
 """
-import json
 from pathlib import Path, PurePosixPath
 
 from . import common as C
 from .artifact import checked_artifacts, safe, sha
 from ..adapters.base import ADAPTER_KINDS, timeout_seconds
 from ..validators.structure import check_file, check_stage
+from ..validators.quality import validate_gate, evaluate_gate
 
 
 def is_v3(pipe):
@@ -114,17 +114,7 @@ def validate_pipeline(d, route):
         if not isinstance(gates, list):
             raise ValueError(s + ': quality_gates must be an array')
         for gate in gates:
-            if not isinstance(gate, dict) or gate.get('kind') not in ('min_bytes', 'json_equals', 'structure'):
-                raise ValueError(s + ': unsupported quality gate')
-            if gate.get('role') not in seen_roles:
-                raise ValueError(s + ': quality gate needs a declared output role')
-            if gate['kind'] == 'min_bytes' and (type(gate.get('minimum')) is not int or gate['minimum'] < 0):
-                raise ValueError(s + ': invalid min_bytes threshold')
-            if gate['kind'] == 'json_equals' and (not isinstance(gate.get('field'), str)
-                                                  or not gate['field'] or 'value' not in gate):
-                raise ValueError(s + ': invalid json_equals gate')
-            if gate['kind'] == 'structure' and any(type(gate.get(k, False)) is not bool for k in ('package', 'sliced')):
-                raise ValueError(s + ': invalid structure gate')
+            validate_gate(gate, seen_roles)
     order = stage_order(d)
     for s, c in stages.items():
         ancestors = set()
@@ -196,24 +186,7 @@ def check_outputs(r, s, c):
     by_role = {entry['role']: entry for entry in result}
     for gate in c.get('quality_gates', []):
         entry = by_role[gate['role']]
-        path = safe(r / s, entry['path'])
-        if gate['kind'] == 'min_bytes':
-            if entry['bytes'] < gate['minimum']:
-                raise ValueError(s + ': min_bytes gate failed: ' + gate['role'])
-        elif gate['kind'] == 'structure':
-            report = check_file(path, package=gate.get('package', False), sliced=gate.get('sliced', False))
-            if not report['ok']:
-                raise ValueError(s + ': structure gate failed: ' + report['detail'])
-        elif gate['kind'] == 'json_equals':
-            if entry['format'] != 'json':
-                raise ValueError(s + ': json_equals gate requires JSON')
-            value = json.loads(path.read_text(encoding='utf-8'))
-            for part in gate['field'].split('.'):
-                if not isinstance(value, dict) or part not in value:
-                    raise ValueError(s + ': missing quality evidence field: ' + gate['field'])
-                value = value[part]
-            if type(value) is not type(gate['value']) or value != gate['value']:
-                raise ValueError(s + ': quality evidence gate failed: ' + gate['field'])
+        evaluate_gate(gate, safe(r / s, entry['path']), entry)
     return result
 
 

@@ -24,10 +24,12 @@ def report(args):
     if args.run is None:
         workspace = C.workspace()
         project = C.project(workspace, args.project)
-        runs = sorted((project / 'runs').glob('*/manifest.json'))
-        if not runs:
-            raise ValueError('No Runs found; create one with fdm new-run ' + args.project)
-        args.run = runs[-1].parent.name
+        from .session import ensure
+        state = ensure(project)
+        if not state['active_run']:
+            raise ValueError('No active Run; create one with fdm session ' +
+                             args.project + ' --new-run')
+        args.run = state['active_run']
     _, _, run, manifest, pipe = get(args)
     data = run_snapshot(run, manifest, pipe)
     next_step = next_action(args)

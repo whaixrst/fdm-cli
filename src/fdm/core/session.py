@@ -147,6 +147,13 @@ def print_session(data, *, context=False):
     if data['progress']['plan']:
         print('\nMANUFACTURING PLAN')
         print_plan(data['progress']['plan'])
+    if data['progress']['stages']:
+        print('\nARTIFACTS')
+        for row in data['progress']['stages']:
+            for art in row['artifacts']:
+                print('  ' + art['path'] + (' [CHANGED]' if not art['valid'] else ''))
+        print('  Run directory: ' + data['progress']['run_dir'])
+        print('  Logs: ' + data['progress']['log_dir'])
     print('\nNEXT ACTION')
     print('  ' + data['next']['action'] + ': ' + data['next']['reason'])
     print('  Human required: ' + str(data['next']['requires_human']).lower())
@@ -189,6 +196,10 @@ def command(args):
         if not data['active_run']:
             raise ValueError('No active Run; use --new-run')
         print_session(data)
+        if data['next']['action'] == 'manual_manufacturing_required':
+            print('  Automatic manufacture is blocked by the current Plan.')
+            print('  No stage was modified. Review the plan or create a new Run.')
+            return
         execute(SimpleNamespace(project=args.project, run=data['active_run'],
                                 retry=args.retry, until=args.until))
         return

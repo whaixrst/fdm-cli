@@ -68,15 +68,20 @@ def status(a):
         runs=sorted((p/'runs').glob('*/manifest.json'),reverse=True)
         print(f"{d['id']}  route={d['route']}  runs={len(runs)}")
         if runs:
-            m=load(runs[0])
-            print(f"  latest={m['id']}  status={m['status']}")
+            from .session import ensure
+            selected = ensure(p).get('active_run')
+            chosen = p / 'runs' / selected / 'manifest.json' if selected else runs[0]
+            if not chosen.is_file():
+                raise ValueError('Project session points to a missing Run')
+            m=load(chosen)
+            print(f"  active={m['id']}  status={m['status']}")
             from .run_view import run_snapshot, plan_detail, print_plan
-            pipe = load(runs[0].parent / 'pipeline.snapshot.json')
-            view = run_snapshot(runs[0].parent, m, pipe)
+            pipe = load(chosen.parent / 'pipeline.snapshot.json')
+            view = run_snapshot(chosen.parent, m, pipe)
             print(f"  Progress: {view['completed']}/{view['total']} stages")
             for row in view['stages']:
                 print(f"  {row['number']:02}/{view['total']:02} {row['id']}: {row['status']} ({len(row['artifacts'])} artifacts)")
-            plan = plan_detail(runs[0].parent, m, pipe)
+            plan = plan_detail(chosen.parent, m, pipe)
             if plan and plan.get('decision') == 'manual_required':
                 print_plan(plan)
             print('  Detailed report: fdm report ' + d['id'] + ' --run ' + m['id'])

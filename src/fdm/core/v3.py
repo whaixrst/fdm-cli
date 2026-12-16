@@ -164,8 +164,12 @@ def require_dependencies(r, m, pipe, s):
     for item in c.get('inputs', []):
         dep = item['from_stage']
         record = m['stages'][dep]
-        if record['status'] == 'skipped':
-            raise ValueError(s + ': required input stage skipped: ' + dep)
+        if record['status'] not in ('done', 'approved'):
+            raise ValueError(s + ': required input stage incomplete: ' + dep)
+        # Inputs can reference transitive ancestors, not just direct dependencies.
+        # Verify their bytes AND typed contract before consuming them.
+        checked_artifacts(r, dep, record['artifacts'])
+        verify_saved_outputs(r, dep, pipe['stages'][dep], record)
         if not any(x['role'] == item['role'] for x in record.get('typed_artifacts', [])):
             raise ValueError(s + ': required input role missing: ' + item['role'])
 

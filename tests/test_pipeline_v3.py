@@ -116,6 +116,22 @@ class PipelineV3(unittest.TestCase):
         (r / 'analyze/report.json').write_text('{"ok": false}', encoding='utf-8')
         self.cmd('resume', 'testing/sample', '--run', r.name, '--until', 'analyze', fail=True)
 
+    def test_transitive_input_tamper_blocks_review(self):
+        pipeline = fixture_pipeline()
+        pipeline['stages']['review']['inputs'] = [
+            {'from_stage': 'generate', 'role': 'source-model'}
+        ]
+        self.path.write_text(json.dumps(pipeline), encoding='utf-8')
+        r = self.new_run()
+        self.approve_source(r)
+        self.cmd('resume', 'testing/sample', '--run', r.name, '--until', 'analyze')
+        # The direct dependency (analyze) is unchanged. Its transitive input
+        # (generate) is not; it must not be accepted for downstream review.
+        (r / 'generate/source.json').write_text('{"modified": true}', encoding='utf-8')
+        note = self.root / 'review.md'
+        note.write_text('Reviewed', encoding='utf-8')
+        self.cmd('import', 'testing/sample', '--run', r.name, 'review', str(note), fail=True)
+
     def test_quality_gate_blocks_bad_output(self):
         self.path.write_text(json.dumps(fixture_pipeline(passing=False)), encoding='utf-8')
         r = self.new_run()

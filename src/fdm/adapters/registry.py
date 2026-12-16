@@ -7,10 +7,11 @@ from .command import CommandAdapter
 from .dfam import DFAMAdapter
 from .parts import PartsAdapter
 from .slicer_audit import SlicerAuditAdapter
+from .recolor import RecolorAdapter
 from ..core.runtime import config, ctx, expand
 from ..core.diagnostics import event, stage_scope
 
-ADAPTERS = {'comfy':ComfyUIAdapter(), 'blender':BlenderAdapter(), 'bambu':BambuAdapter(), 'command':CommandAdapter(), 'dfam':DFAMAdapter(), 'parts':PartsAdapter(), 'slice-audit':SlicerAuditAdapter()}
+ADAPTERS = {'comfy':ComfyUIAdapter(), 'blender':BlenderAdapter(), 'bambu':BambuAdapter(), 'command':CommandAdapter(), 'dfam':DFAMAdapter(), 'parts':PartsAdapter(), 'slice-audit':SlicerAuditAdapter(), 'recolor':RecolorAdapter()}
 
 def get_adapter(kind):
     try:

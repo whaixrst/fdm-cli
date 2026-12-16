@@ -28,6 +28,35 @@ def digest(path):
     return h.hexdigest()
 
 
+def _weld_render_seams(obj):
+    """Rejoin *coincident* GLB vertices split at UV/normal rendering seams.
+
+    No mesh across different objects is merged. POINT-domain color and morph
+    geometry are blocked because combining their vertex attributes may lose
+    meaning. UVs remain stored on face corners.
+    """
+    if obj.data.shape_keys:
+        raise ValueError('GLB morph targets require a specialized geometry importer')
+    if any(x.domain == 'POINT' for x in obj.data.color_attributes):
+        raise ValueError('GLB POINT vertex colors require a specialized seam-preserving importer')
+    if not obj.data.polygons:
+        return 0
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(obj.data)
+        before = len(bm.verts)
+        extent = max(obj.dimensions)
+        tolerance = max(extent * 1e-9, 1e-12)
+        bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=tolerance)
+        removed = before - len(bm.verts)
+        if removed:
+            bm.to_mesh(obj.data)
+            obj.data.update()
+        return removed
+    finally:
+        bm.free()
+
+
 def read_mesh(path):
     if not path.is_file() or path.suffix.lower() != '.glb':
         raise ValueError('DFAM v0.6 accepts existing GLB source files only')
@@ -40,6 +69,10 @@ def read_mesh(path):
     objects = [x for x in bpy.context.scene.objects if x.type == 'MESH']
     if not objects or not any(len(x.data.polygons) for x in objects):
         raise ValueError('GLB contains no nonempty mesh')
+    for obj in objects:
+        removed = _weld_render_seams(obj)
+        if removed:
+            print('FDM GLB seam weld:', obj.name, 'rejoined_vertices=', removed)
     return objects
 
 

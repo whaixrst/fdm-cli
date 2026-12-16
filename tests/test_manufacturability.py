@@ -2,7 +2,6 @@
 cover contract validation, deterministic strategies and CLI control flow.
 """
 import contextlib
-import copy
 import io
 import json
 import os

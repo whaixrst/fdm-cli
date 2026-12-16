@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0 (proposed)
+
+- Add generic, target-size-aware DFAM screening for independent shells, bbox-based thin-feature candidates, sampled opposing-surface distances and downfacing surfaces; estimates are not manufacturing certification.
+- Add problem-class strategy recommendations and review-required blocking for risky or unmeasured geometry, without hardcoding any model/character or automatically deleting intentional parts.
+- Introduce a dedicated v3 manufacturability pipeline with explicit size/nozzle-related thresholds, post-repair screening gate, and backward-compatible v0.6 workflow.
+- Move adapter-specific stage validation out of Pipeline Core and into adapter interfaces.
+- Add contract and lifecycle regression tests; real Blender and Bambu Studio acceptance remains required.
+
+
 ## 0.6.0 (proposed)
 
 - Add typed DFAM engine stages: geometry analyze, deterministic safe plan, Blender manufacture and independent verify.

@@ -2,7 +2,7 @@
 
 **AI 驱动的多色 FDM 3D 打印工程工作台。** 用一个 CLI 管理从参考图、三维模型到制造零件、切片工程的生产过程，保存每次实验的输入、结果、审核和日志。
 
-> **当前版本：v0.6.0。** 已有可执行的编排底座和有限的网格分析/保守处理能力；**尚不能自动把任意 AI 生成的 GLB 转换为高质量可打印模型**。真实 Blender、ComfyUI 和 Bambu Studio 的端到端验收仍需在工作站完成。
+> **当前开发版本：v0.7.0。** 已有可执行的编排底座和有限的网格分析/保守处理能力；**尚不能自动把任意 AI 生成的 GLB 转换为高质量可打印模型**。真实 Blender、ComfyUI 和 Bambu Studio 的端到端验收仍需在工作站完成。
 
 ## 1. 我们要建设什么
 
@@ -37,7 +37,7 @@ flowchart TD
 
 图中是**目标生产链路**；v0.6 实际完成范围以第 2 节为准，不应把规划中的功能理解为已经可自动执行。
 
-## 2. v0.6 已实现到哪一步
+## 2. 当前实现到哪一步
 
 | 能力 | 当前状态 |
 |---|---|
@@ -45,6 +45,8 @@ flowchart TD
 | Pipeline v3 DAG、类型化产物、文件哈希与可扩展质量门禁 | **已实现** |
 | ComfyUI Workflow 注册、版本化、命名输入及环境预检 | **已实现** |
 | DFAM 几何扫描：组件、面、边界/非流形边、退化面 | **已实现（Blender Worker）** |
+| 通用制造风险筛查：目标尺寸、薄特征候选、采样厚度与悬垂 | **v0.7 新增，属近似检测** |
+| 基于问题类型的制造策略建议与风险阻断 | **v0.7 新增；重建、加厚等算子未自动实现** |
 | DFAM 规划与执行：安全策略判断、清理孤立顶点、重算法线、重新导出与复检 | **已实现基础能力** |
 | 几何尺寸单位确认、壁厚、自交、悬垂、支撑可拆除性 | **未实现可靠的制造校验** |
 | 语义拆件、复杂结构重设计、自动加厚、连接件、装配公差 | **未实现** |
@@ -53,7 +55,7 @@ flowchart TD
 
 **重要边界：** 当前 `topology_ok` 表示模型通过配置中的部分拓扑规则，**不代表**壁厚、支撑、色彩、外观或实际打印已合格。CI 使用测试替身验证流程，不能替代真实 Blender 和打印机验收。
 
-实现说明：[DFAM v0.6](docs/dfam-v0.6.md) · [Pipeline v3](docs/pipeline-v3.md) · [ComfyUI Registry](docs/workflow-registry.md)
+实现说明：[通用 DFAM v0.7](docs/dfam-manufacturability-v0.7.md) · [DFAM v0.6](docs/dfam-v0.6.md) · [Pipeline v3](docs/pipeline-v3.md) · [ComfyUI Registry](docs/workflow-registry.md)
 
 ## 3. 快速开始（Windows / PowerShell）
 
@@ -188,7 +190,7 @@ workspace/
 ## 7. 技术文档
 
 - [架构与历史兼容](docs/architecture.md) · [Pipeline v3](docs/pipeline-v3.md)
-- [DFAM v0.6 执行细节](docs/dfam-v0.6.md) · [通用可制造性设计](docs/manufacturability.md)
+- [DFAM v0.6 执行细节](docs/dfam-v0.6.md) · [通用制造风险筛查 v0.7](docs/dfam-manufacturability-v0.7.md) · [通用可制造性设计](docs/manufacturability.md)
 - [ComfyUI Workflow Registry](docs/workflow-registry.md) · [运行和故障排查](docs/maintenance.md)
 - [版本变更记录](CHANGELOG.md)
 

@@ -1,103 +1,210 @@
-# FDM CLI 架构
+# FDM CLI · 技术架构
 
-这里讲的是当前代码如何组成、各模块负责什么，以及一份模型如何在模块之间传递。项目还在真实工作站验收阶段，文中的“支持”均指代码已有实现，不表示任意复杂模型都能自动打印成功。
+**适用版本：v1.1.1 · Pipeline v3**
+
+本文定义系统边界、业务模块职责、阶段契约和执行约束，并标注当前实现与目标能力之间的差异。与使用操作相关的命令参见 [Quickstart](quickstart.md)；历史 v0.3 架构说明保存在 [history/architecture-v0.3.md](history/architecture-v0.3.md)。
+
+## 1. 架构目标与范围
+
+FDM CLI 面向 **AI 生成的三维视觉模型向 FDM 制造工程的转换**。系统需要解决的问题不是单纯获得一个 GLB，而是把其来源、制造修改、零件材料信息、切片证据及人工审核组织为一致、可复核的生产记录。
+
+核心设计约束如下：
+
+1. **业务能力与工具实现解耦**：Model Generation、DFAM、Slicing & Validation 是稳定的业务边界；ComfyUI、Blender 和 Bambu Studio 是可替换的外部执行引擎。
+2. **分离三类质量判断**：视觉还原、几何制造可行性、切片与打印质量采用不同证据和验收条件，不能将文件格式或拓扑检查视为完整可打印性认证。
+3. **固定执行输入与历史证据**：每次 Run 保存设计和 Pipeline 快照，阶段产物记录类型、路径与 SHA-256；修改输入或策略应使用新的 Run。
+4. **执行失败时不隐式降级**：无法满足算子前置条件时停止；外部执行失败保留日志与结果；人工导入和审批通过显式命令进行。
+5. **自动化不替代最终责任判断**：Agent 可以读取状态并提出下一步动作，但最终外观、颜色、支撑和成品质量仍需要真实检查。
+
+**当前范围**：受限几何算子、显式材料分配、真实切片 G-code 基础审计与分段执行。自动语义拆件、局部重建、连接件设计、纹理分色和物理打印验收尚不属于已验证能力。
+
+## 2. 系统上下文与边界
 
 ![FDM CLI 分层架构](assets/system-architecture.svg)
 
-## 从哪里开始理解
+架构分为三个逻辑区域：
 
-在 FDM CLI 里，三段是业务分工，十个 Stage 是执行步骤，两者不是同一级概念。
+| 区域 | 职责 | 不承担的职责 |
+| --- | --- | --- |
+| **控制层 · FDM CLI / Agent** | Pipeline DAG、任务状态、工作流注册、运行锁、产物契约、日志、质量门禁、版本发布；`fdm next` 输出建议 | 不直接生成几何或替用户完成审核 |
+| **业务执行层** | Model Generation、DFAM Engine、Slicing & Validation，通过对应 Adapter 使用外部软件 | 不私自跳过上一阶段的契约和审核 |
+| **Run 数据层** | 设计与工作流快照、模型和报告、SHA-256、执行记录及人工审批 | 不把历史审计报告当作当前文件的有效证据 |
 
-- **Model Generation** 负责拿到可用的三维视觉模型。
-- **DFAM Engine** 检查制造问题，能安全修改就执行，并输出零件与材料信息。
-- **Slicing & Validation** 把制造结果交给 Bambu Studio，读取真实切片刀路，再由人判断是否值得打印。
+外部依赖为 ComfyUI（图像/文本驱动的模型生成）、Blender（网格分析和几何运算）、Bambu Studio（工程配置与切片）。**Adapter 是工具调用边界，非第四类业务能力。**
 
-FDM CLI 控制这些步骤的顺序，保存每次输入、输出和审批。AI Agent 可以帮忙安排下一步，但不能绕过校验，也不会代签人工审核。
+### 2.1 主要代码组件
 
-## 模块职责与代码位置
+| 组件 | 代码位置 | 对外契约 / 职责 |
+| --- | --- | --- |
+| CLI | `src/fdm/cli.py`、`core/commands.py` | 解析命令、调用业务模块、返回状态/错误与诊断信息 |
+| Workspace / Project | `core/workspace.py`、`core/project.py` | 工作空间初始化、Project、Run、参考图与快照 |
+| Pipeline / Execution | `core/pipeline.py`、`core/v3.py`、`core/execution.py` | Pipeline v3 校验、依赖拓扑顺序、执行状态和人工审核 |
+| Runtime / Artifact | `core/runtime.py`、`core/artifact.py` | 运行锁、输入定位、不可变快照检查、文件哈希和安全路径 |
+| ComfyUI | `adapters/comfyui/` | 工作流注册、输入节点绑定、任务提交/恢复、GLB 输出 |
+| DFAM | `dfam/`、`adapters/dfam.py` | 制造风险分析、受限算子规划、Blender 修改与复检 |
+| Parts / Materials | `parts/`、`adapters/parts.py` | 独立 Mesh 导出、零件 Manifest、显式材料映射 |
+| Bambu + Slice Audit | `adapters/bambu/`、`slicing/` | 切片外部调用、逐盘 G-code 审计和切片证据关联 |
+| Validator / Release | `validators/`、`core/release.py` | 阶段质量门禁、当前产物复核、最终人工审核与版本化交付 |
+| Agent handoff | `core/agent_handoff.py` | 只读运行状态协议；不执行未审批的发布操作 |
 
-| 模块 | 代码入口 | 输入 | 输出 |
+当前代码中制造业务逻辑由 DFAM 模块维护；外部软件调用通过 Adapter 隔离。新增制造能力应先定义制造策略、算子前置条件及后验验证，再考虑在 Blender Worker 中实现具体操作。
+
+## 3. 业务模块与数据接口
+
+### 3.1 Model Generation
+
+**目标**：将参考图/多视图及工作流配置转为具有可追溯来源的三维视觉模型。
+
+- 输入：Project 参考图、ComfyUI API Workflow、输入节点与输出节点契约；或人工提供的 GLB。
+- 处理：注册工作流绑定参考图，提交 ComfyUI 任务，校验唯一输出并保存到 Run；支持独立人工导入路径。
+- 输出：`generate/source.glb`，Typed Artifact 角色为 `source-mesh`。
+- 质量界限：当前文件结构与节点返回检查不等于模型视觉还原通过。多视图一致性、细节还原和纹理质量尚需另行评估。
+
+### 3.2 DFAM Engine
+
+**目标**：识别三维视觉模型与 FDM 制造要求之间的差异，并在明确可控的范围内执行网格改造。
+
+内部责任按 `Analyze → Plan → Manufacture → Verify` 分离：
+
+| 子模块 | 输入 | 输出 | 核心约束 |
 | --- | --- | --- | --- |
-| **Workspace / Project** | `core/workspace.py`、`core/project.py` | 工作空间配置、设计文件、参考图 | Project 目录、独立 Run |
-| **Pipeline / Execution** | `core/pipeline.py`、`core/v3.py`、`core/execution.py` | Pipeline DAG、Run 快照 | Stage 状态、可恢复的执行记录 |
-| **ComfyUI Adapter** | `adapters/comfyui/` | API Workflow、参考图、输出节点 | `generate/source.glb` |
-| **DFAM** | `dfam/`、`adapters/dfam.py` | GLB、制造 Profile、可执行 Plan | `analysis.json`、`model.glb`、复检报告 |
-| **Parts / Materials** | `parts/`、`adapters/parts.py` | 制造模型、已声明耗材映射 | 独立零件 GLB、`parts.json` |
-| **Bambu Adapter / Audit** | `adapters/bambu/`、`slicing/` | 3MF、Bambu 切片配置 | `sliced.3mf`、`slice-validation.json` |
-| **Quality / Release** | `validators/`、`core/release.py` | 当前 Run 的模型、切片与证据 | 校验结果、已审批的 Release |
-| **Agent handoff** | `core/agent_handoff.py` | Run 的阶段状态与质量结果 | `fdm next` JSON 建议 |
+| Analyze | GLB、制造 Profile | `analysis.json` | 拓扑指标、连通壳、近似特征/悬垂风险；不能替代精确物理测量 |
+| Plan | 源模型、分析报告、Operator Policy | `manufacturing-plan.json` | 操作必须有目标对象、参数、源哈希及前置条件；不满足则 `manual_required` |
+| Manufacture | 已验证方案与源 GLB | `model.glb`、`execution.json` | 仅执行白名单内操作，不接受任意 AI 生成的 Blender 代码作为制造计划 |
+| Verify | 制造前后的网格与执行记录 | `verification.json`、`scan.json` | 重导入并核对拓扑、尺寸效果、零件闭合与来源；仍需视觉复核 |
 
-`Adapter` 只负责跟外部软件交互。制造策略留在 DFAM 中，运行状态留在 Core 中。不要让工具适配器决定是否跳过制造或人工审核。
+当前可执行的受限操作为 `solidify_open_sheet`（符合条件的整个开放薄片加厚）及 `split_disconnected`（已确认意图、拓扑合法的独立闭合组件拆分）。对于复杂局部重建、面级修改、悬浮装饰连接器设计，不能将 `plan` 的风险建议当作已实现的自动修复。
 
-## 实际执行的十个 Stage
+`parts` 阶段位于 DFAM 业务范围内：从验证后的独立 Mesh 对象导出零件 GLB，生成 `parts.json`，记录零件文件 SHA-256、材质与耗材映射。**现有材料映射依赖明确配置，不自动完成纹理量化或语义分色**；装配状态仍标记为待人工审核。
 
-| 阶段 | 执行者 | 主要产物 | 说明 |
-| --- | --- | --- | --- |
-| `generate` | ComfyUI / 人工 | `source.glb` | 视觉模型 |
-| `analyze` | Blender | `analysis.json` | 拓扑与制造风险 |
-| `plan` | DFAM | `manufacturing-plan.json` | 允许执行的操作；不合适则停止 |
-| `manufacture` | Blender | `model.glb`、`execution.json` | 受限几何修改 |
-| `verify` | Blender + DFAM | `verification.json` | 复检修改前后几何 |
-| `parts` | Blender | `parts.json`、零件 GLB | 独立对象及明确耗材绑定 |
-| `package` | **人工** | `model.3mf` | 当前需在 Bambu Studio 创建工程 |
-| `slice` | Bambu Studio | `sliced.3mf` | 实际切片 |
-| `slice-audit` | CLI | `slice-validation.json` | 读取刀路、检查层与挤出证据 |
-| `review` | **人工** | `review.md` | 检查颜色、支撑、外观并记录结论 |
+### 3.3 Slicing & Validation
 
-这个 Pipeline 不是必须一口气跑到底的脚本。执行会在人工节点等待；缺少合法操作、文件不符合契约或切片证据不一致时会失败。`fdm next` 只给出下一步建议，不自动批准。
+**目标**：把制造结果转换为 Bambu Studio 工程，使用实际切片数据进行基础检查，并形成可复核的交付记录。
 
-## 工程目录怎么组织
+- `package`：当前通过人工方式创建 Bambu `model.3mf`，并导入当前 Run。
+- `slice`：Bambu Studio Adapter 生成 `sliced.3mf`。
+- `slice-audit`：独立读取 3MF 中的 G-code，按每盘实际正向挤出与 Z 高度统计打印层，输出 `slice-validation.json`。
+- `review`：人工检查切片预览、颜色材料、支撑策略和预期成品，并留存 `review.md`。
 
-一个模型一个 Project，多个模型放在一个 Workspace 下。同一个模型的每次尝试建立独立 Run。
+重要约束：每次最终校验都重新读取**当前 Run 的切片 3MF**，复算审计结果并与当前零件清单及冻结策略核对；不能用旧报告验证新文件。此机制证明数据一致性和部分刀路性质，**不证明 AMS 专有指令的完整材料映射、支撑可拆性或实际打印成功**。
 
-```text
-FDM-Workspace/
-├── config.local.json                 # Blender / Bambu / ComfyUI 本地配置
-├── workflows/                        # 可选 Pipeline 模板和注册工作流
-├── profiles/                         # 打印/耗材配置
-└── projects/
-    └── series/model/
-        ├── design.json               # 设计目标
-        ├── AGENTS.md                 # 该模型的 Agent 说明
-        ├── references/original/      # 原始输入
-        ├── references/views/         # 生成或整理的四视图
-        ├── pipeline.json             # 这个模型实际选择的 Pipeline
-        ├── runs/
-        │   └── <RUN_ID>/
-        │       ├── manifest.json
-        │       ├── pipeline.snapshot.json
-        │       ├── generate/         # source.glb
-        │       ├── analyze/          # analysis.json
-        │       ├── plan/             # manufacturing-plan.json
-        │       ├── manufacture/      # model.glb
-        │       ├── verify/           # verification.json
-        │       ├── parts/            # parts.json + parts/*.glb
-        │       ├── package/          # model.3mf
-        │       ├── slice/            # sliced.3mf
-        │       ├── slice-audit/      # slice-validation.json
-        │       └── review/           # review.md
-        └── releases/                 # 校验并批准的版本
+## 4. Pipeline v3 与阶段契约
+
+默认制造模板位于 `src/fdm/resources/templates/workspace/workflows/pipelines/operators.v3.json`。Pipeline 是有向无环依赖图（DAG）；阶段按 `depends_on` 的拓扑次序执行，不依赖 JSON 书写顺序。
+
+| Stage | Adapter / 模式 | 前置产物 | 声明输出 | 执行门禁 |
+| --- | --- | --- | --- | --- |
+| `generate` | `manual` 或 `comfy` | 参考图、Workflow / GLB | `source.glb` | 人工确认或注册输出契约 |
+| `analyze` | `dfam` | `source-mesh` | `analysis.json` | 源模型与分析格式 |
+| `plan` | `dfam` | 源 GLB、分析报告 | `manufacturing-plan.json` | 白名单操作与策略 |
+| `manufacture` | `dfam` | 源模型、分析与方案 | `model.glb`、`execution.json` | 源哈希、算子前置条件 |
+| `verify` | `dfam` | 制造模型、执行记录、原分析 | `verification.json`、`scan.json` | 修改有效及几何复检 |
+| `parts` | `parts` | 通过复检的制造模型 | `parts.json`、零件 GLB | 完整材料映射、文件哈希 |
+| `package` | `manual` | 模型、零件及验证证据 | `model.3mf` | 人工 Bambu 工程审核 |
+| `slice` | `bambu` | Bambu 3MF | `sliced.3mf` | 切片结构检查 |
+| `slice-audit` | `slice-audit` | `sliced.3mf`、`parts.json` | `slice-validation.json` | 实际刀路证据 |
+| `review` | `manual` | 切片工程及审计报告 | `review.md` | 最终人工确认 |
+
+### 4.1 Typed Artifact 约定
+
+`inputs` 使用上游阶段 ID 与 `role` 定位产物；`outputs` 声明路径、角色、格式和单位。Run 在阶段完成时保存实际产物记录及 SHA-256，并在后续读取和验证时检查来源。
+
+以下契约直接对应现有模板中的模型生成/分析接口（节选）：
+
+```json
+{
+  "generate": {
+    "kind": "manual",
+    "outputs": [
+      {"path": "source.glb", "role": "source-mesh", "format": "glb", "units": "unitless"}
+    ]
+  },
+  "analyze": {
+    "kind": "dfam",
+    "operation": "analyze",
+    "depends_on": ["generate"],
+    "inputs": [{"from_stage": "generate", "role": "source-mesh"}],
+    "outputs": [
+      {"path": "analysis.json", "role": "geometry-report", "format": "json", "units": "unitless"}
+    ]
+  }
+}
 ```
 
-Run 一旦创建，会保存设计和 Pipeline 快照。调整参考图、参数或耗材映射后，应创建新的 Run。历史数据保留，方便对比失败与成功的差别。
+`format=glb` 不代表已经有合适的实际尺寸。模型的单位与制造目标必须经 Profile/缩放规则解释，并在 Bambu 侧重新核对；不能把视觉模型的单位约定与物理毫米混为一谈。
 
-## 产物与质量检查
+### 4.2 Run 生命周期与人工审批
 
-每个 Stage 的输出都有明确格式、用途和文件哈希。`typed_artifacts` 把角色（比如 `source-mesh`、`slice-report`）与实际文件对应起来，后面的 Stage 不能随便拿另一份文件顶替。
+一个模型对应一个 Project；每次尝试生成独立 Run。`fdm new-run` 保存 `design.snapshot.json`、`pipeline.snapshot.json` 和阶段初始状态；注册式 ComfyUI Workflow 还会在相应阶段保存可复核的工作流输入。运行时检查快照哈希，避免执行过程中隐式修改既定流程。
 
-几个重要边界：
+| 状态 | 含义 | 下一步处理 |
+| --- | --- | --- |
+| `pending` | 依赖满足前尚未执行 | `fdm run` / `fdm resume` 按 DAG 调度 |
+| `running` | 阶段执行中或外部任务待确认 | 根据引擎实际运行状态恢复；避免重复提交 |
+| `awaiting_review` | 人工阶段等待产物与审批 | `fdm import`、`fdm approve` |
+| `done` | 自动阶段完成并记录产物 | 进入依赖阶段；仍需最终 Release 校验 |
+| `approved` | 显式人工确认完成 | 保存审批人、说明和审批时间 |
+| `failed` | 执行或验证失败 | 排查日志，按允许方式重试/导入或创建新 Run |
 
-- **视觉模型**：ComfyUI 生成的 GLB 可能有好看的贴图，但不一定闭合、足够厚或者方便拆支撑。
-- **制造模型**：受限算子可以改薄片或拆独立壳。现在还做不了通用局部重建、装配连接器和语义分色。
-- **切片报告**：CLI 会在最终验证时重新解析当前 3MF 的 G-code，并核对当前零件清单和审计策略，避免旧报告对应新产物。
-- **人工验收**：颜色、复杂支撑、打印姿态和实物效果仍需要实际检查。审核是用户行为，不由 Agent 代签。
+`failed` 不能直接调用 `approve` 转为完成。对可恢复的失败阶段进行人工导入时，会标记人工覆盖，并继续通过对应的产物检查。**slice-audit 必须独立执行，不能通过手工导入报告代替**。
 
-查看 [质量门禁说明](quality-gates.md) 和 [实际维护、诊断日志](maintenance.md)。
+`fdm next` 只读 Run 状态，返回可执行、需人工处理或需排障的建议。它不会代替 `run`、`approve`、`validate` 或 `release`。
 
-## 接入新工具时遵循什么
+## 5. 项目与证据存储
 
-Model Generation 可以替换模型与 ComfyUI Workflow；DFAM 应增加通用制造算子和对应的前置条件、复检规则；Slicing Adapter 可以适配其他切片器。新增能力时仍要保留现有产物契约与历史 Run 的可核查性。
+```text
+workspace/
+├── config.local.json
+├── workflows/                           # Pipeline / ComfyUI 工作流
+├── profiles/
+└── projects/<series>/<model>/
+    ├── design.json
+    ├── AGENTS.md
+    ├── references/original/
+    ├── references/views/
+    ├── pipeline.json
+    ├── runs/<RUN_ID>/
+    │   ├── manifest.json                # 阶段状态、产物及 SHA-256
+    │   ├── design.snapshot.json
+    │   ├── pipeline.snapshot.json
+    │   ├── generate/
+    │   ├── analyze/
+    │   ├── plan/
+    │   ├── manufacture/
+    │   ├── verify/
+    │   ├── parts/
+    │   ├── package/
+    │   ├── slice/
+    │   ├── slice-audit/
+    │   └── review/
+    └── releases/<version>/
+```
 
-对复杂失败案例，先保存输入与日志，确定是生成、制造还是切片哪个阶段出了问题，再改对应模块。不要为了通过 CI 就放宽闭合检查或在 README 里声明已经解决。
+原始参考图与历史 Run 不应在生产流程中被覆盖。不同参数、模型权重或制造方案的实验以新 Run 区分；`fdm compare` 用于对比版本化产物与执行状态，不提供视觉相似度评分。
 
-[回到 README](../README.md) · [快速开始](quickstart.md) · [Agent / ComfyUI 工作流](p3-comfy-agent.md)
+## 6. 质量门禁与验收范围
+
+验证分三层，每层都不能替代下一层：
+
+| 层次 | 当前可提供的证据 | 不能得出的结论 |
+| --- | --- | --- |
+| **Artifact / Pipeline** | 格式、文件哈希、角色、依赖、快照与来源 | 模型视觉正确或制造可行 |
+| **DFAM / Slice** | 受限几何复检、材质映射完整性、当前 3MF 的逐盘刀路证据 | 任意复杂模型一定能打印，颜色/支撑一定正确 |
+| **真实工作站与实物** | Windows ComfyUI、Blender、Bambu Studio 的实际结果及人工复核 | 在未执行前不能宣称已经完成 |
+
+当前 CI 覆盖 Python 跨平台测试和受控 Blender 4.3.2 等版本的 GLB 回归；这些测试不足以证明复杂 AI 模型、真实多色纹理或 P3C 的打印效果。正式发布验收需要执行真实模型和真实切片的验证路径，并保存相关输入、GLB、3MF、日志和检查结论。
+
+有关切片审计证据关联、允许的几何算子及已知限制，分别参见 [质量与发布](quality-gates.md)、[DFAM 算子](dfam-operators-v0.8.md) 与 [运维日志](maintenance.md)。
+
+## 7. 扩展约束
+
+增加引擎或制造算子时，需要维持以下设计约束：
+
+1. **工具替换**：通过 Adapter 接入新 ComfyUI Workflow 或切片器，不修改业务层的阶段角色定义。
+2. **几何操作**：新增算子必须定义适用范围、前置条件、参数约束、源模型保留策略和后验检查。不可把未经验证的 AI 生成脚本直接当成自动制造能力。
+3. **质量检查**：报告必须与当前 Run 的实际产物、输入和策略对应；不允许仅凭人工填写的布尔结果通过发布。
+4. **回归测试**：覆盖成功样件、拒绝不安全输入的反例、真实引擎版本兼容性。复杂模型的失败必须可定位到生成、制造或切片环节。
+
+---
+
+[返回 README](../README.md) · [Windows Quickstart](quickstart.md) · [Workflow Registry](workflow-registry.md) · [质量门禁](quality-gates.md)

@@ -3,7 +3,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 
-ADAPTER_KINDS = frozenset(('manual','skip','command','comfy','blender','bambu'))
+ADAPTER_KINDS = frozenset(('manual','skip','command','comfy','blender','bambu','dfam'))
 
 def timeout_seconds(options):
     value=options.get('timeout',1800)

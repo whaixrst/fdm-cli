@@ -2,7 +2,7 @@
 
 **面向多色 FDM 3D 打印的本地 AI 工作台**。通过统一的命令行接口管理模型项目、编排 ComfyUI / Blender / Bambu Studio、保存生成历史、执行质量检查并发布可审核的打印工程。
 
-> 当前开发版本：v0.5.0（Pipeline v3、类型化产物与质量门禁）。保持 v0.2–v0.4 的 Pipeline v2 / 既有 Run 兼容。v3 设计与配置见 [Pipeline v3 文档](docs/pipeline-v3.md)；它仍是编排底座，不是已完成的自动 DFAM 制造引擎。
+> 当前开发版本：v0.6.0（Pipeline v3、类型化产物与质量门禁）。保持 v0.2–v0.4 的 Pipeline v2 / 既有 Run 兼容。v3 设计与配置见 [Pipeline v3 文档](docs/pipeline-v3.md)；它仍是编排底座，不是已完成的自动 DFAM 制造引擎。
 
 ## v0.5 架构增量
 
@@ -10,6 +10,13 @@
 - 产物角色、格式、单位、内容哈希通过 `typed_artifacts` 记录，执行/审批/发布时复核。
 - Quality Gate 提供结构、最小文件字节数和 JSON 证据字段条件的可扩展接口；通过这些检查不代表几何可打印。
 - 初始制造配方在 `workflows/pipelines/manufacturing.v3.json`，可复制到项目 `pipeline.json`。默认新项目仍采用 v2，避免静默迁移。
+
+## v0.6 DFAM 最小闭环
+
+新增确定性的 DFAM Analyzer、Planner、Blender Executor 和 Validator。
+在 `workflows/pipelines/dfam.v3.json` 中提供可配置的生产模板。
+**只自动执行安全的网格清理和拓扑复检**，不假定颜色精度、尺寸
+或复杂零件可制造性已得到验证。详见 [DFAM v0.6 文档](docs/dfam-v0.6.md)。
 
 ## 1. 设计目标
 

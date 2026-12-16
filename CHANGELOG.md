@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 (proposed)
+
+- Add typed DFAM engine stages: geometry analyze, deterministic safe plan, Blender manufacture and independent verify.
+- Guard all DFAM inputs by Run typed-artifact SHA256 and executable-operation whitelist; write source/plan/output provenance.
+- Add strict topology gate to DFAM v3 pipeline example; retain manual Bambu packaging, slicing and final human review.
+- Add bounded plan contracts, Blender worker, test fixtures and operator documentation; no semantic part reconstruction or physical print claims.
+
+
 ## 0.5.0 (proposed)
 
 - Add Pipeline v3 DAG stage dependencies without migrating existing v2 runs.

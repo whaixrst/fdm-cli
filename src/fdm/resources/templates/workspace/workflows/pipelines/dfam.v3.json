@@ -1,0 +1,241 @@
+{
+  "schema": "fdm.pipeline.v3",
+  "route": "reconstruction",
+  "stages": {
+    "generate": {
+      "kind": "manual",
+      "depends_on": [],
+      "description": "Import the original colored GLB; verify visual likeness and scale separately",
+      "outputs": [
+        {
+          "path": "source.glb",
+          "role": "source-mesh",
+          "format": "glb",
+          "units": "unitless"
+        }
+      ]
+    },
+    "analyze": {
+      "kind": "dfam",
+      "operation": "analyze",
+      "depends_on": [
+        "generate"
+      ],
+      "timeout": 3600,
+      "inputs": [
+        {
+          "from_stage": "generate",
+          "role": "source-mesh"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "analysis.json",
+          "role": "geometry-report",
+          "format": "json",
+          "units": "unitless"
+        }
+      ]
+    },
+    "plan": {
+      "kind": "dfam",
+      "operation": "plan",
+      "depends_on": [
+        "analyze"
+      ],
+      "inputs": [
+        {
+          "from_stage": "generate",
+          "role": "source-mesh"
+        },
+        {
+          "from_stage": "analyze",
+          "role": "geometry-report"
+        }
+      ],
+      "policy": {
+        "max_components": 1,
+        "require_closed": true,
+        "max_degenerate_faces": 0
+      },
+      "outputs": [
+        {
+          "path": "manufacturing-plan.json",
+          "role": "manufacturing-plan",
+          "format": "json",
+          "units": "unitless"
+        }
+      ]
+    },
+    "manufacture": {
+      "kind": "dfam",
+      "operation": "manufacture",
+      "depends_on": [
+        "plan"
+      ],
+      "timeout": 3600,
+      "inputs": [
+        {
+          "from_stage": "generate",
+          "role": "source-mesh"
+        },
+        {
+          "from_stage": "analyze",
+          "role": "geometry-report"
+        },
+        {
+          "from_stage": "plan",
+          "role": "manufacturing-plan"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "model.glb",
+          "role": "manufactured-mesh",
+          "format": "glb",
+          "units": "unitless"
+        },
+        {
+          "path": "execution.json",
+          "role": "execution-report",
+          "format": "json",
+          "units": "unitless"
+        }
+      ],
+      "quality_gates": [
+        {
+          "kind": "min_bytes",
+          "role": "manufactured-mesh",
+          "minimum": 128
+        }
+      ]
+    },
+    "verify": {
+      "kind": "dfam",
+      "operation": "verify",
+      "depends_on": [
+        "manufacture"
+      ],
+      "timeout": 3600,
+      "inputs": [
+        {
+          "from_stage": "manufacture",
+          "role": "manufactured-mesh"
+        },
+        {
+          "from_stage": "plan",
+          "role": "manufacturing-plan"
+        },
+        {
+          "from_stage": "manufacture",
+          "role": "execution-report"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "verification.json",
+          "role": "verification-report",
+          "format": "json",
+          "units": "unitless"
+        },
+        {
+          "path": "scan.json",
+          "role": "geometry-report",
+          "format": "json",
+          "units": "unitless"
+        }
+      ],
+      "quality_gates": [
+        {
+          "kind": "json_equals",
+          "role": "verification-report",
+          "field": "topology_ok",
+          "value": true
+        }
+      ]
+    },
+    "package": {
+      "kind": "manual",
+      "depends_on": [
+        "verify"
+      ],
+      "description": "Save a real Bambu Studio project after unit scale/color/support review; no automatic conversion in v0.6",
+      "inputs": [
+        {
+          "from_stage": "manufacture",
+          "role": "manufactured-mesh"
+        },
+        {
+          "from_stage": "verify",
+          "role": "verification-report"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "model.3mf",
+          "role": "bambu-project",
+          "format": "3mf",
+          "units": "mm"
+        }
+      ],
+      "quality_gates": [
+        {
+          "kind": "structure",
+          "role": "bambu-project",
+          "package": true
+        }
+      ]
+    },
+    "slice": {
+      "kind": "bambu",
+      "depends_on": [
+        "package"
+      ],
+      "input": "{run}/package/model.3mf",
+      "output": "sliced.3mf",
+      "timeout": 1800,
+      "inputs": [
+        {
+          "from_stage": "package",
+          "role": "bambu-project"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "sliced.3mf",
+          "role": "sliced-project",
+          "format": "3mf",
+          "units": "mm"
+        }
+      ],
+      "quality_gates": [
+        {
+          "kind": "structure",
+          "role": "sliced-project",
+          "sliced": true
+        }
+      ]
+    },
+    "review": {
+      "kind": "manual",
+      "depends_on": [
+        "slice"
+      ],
+      "description": "Human review of real slicer preview, appearance, color and supports",
+      "inputs": [
+        {
+          "from_stage": "slice",
+          "role": "sliced-project"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "review.md",
+          "role": "review-evidence",
+          "format": "md",
+          "units": "unitless"
+        }
+      ]
+    }
+  }
+}

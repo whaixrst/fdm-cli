@@ -43,6 +43,8 @@ def validate_pipeline(w,d,route):
             if c['kind']=='comfy' and 'workflow_ref' in c:
                 compile_stage(w,c)
         return result
+    if route == 'recolor':
+        raise ValueError('Recolor requires Pipeline v3')
     if not isinstance(d,dict) or d.get('schema')!='fdm.pipeline.v2' or d.get('route')!=route or not isinstance(d.get('stages'),dict) or set(d['stages'])!=set(S):
         raise ValueError('Pipeline schema/route/stages mismatch')
     for s,c in d['stages'].items():

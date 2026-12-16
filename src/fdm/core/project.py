@@ -23,6 +23,8 @@ def new(a):
     data.update(id=f'{series}/{name}', title=a.title or name, route=a.route)
     dump(p/'design.json', data)
     install_file('project', 'AGENTS.md', p/'AGENTS.md')
+    from .session import ensure
+    ensure(p)
     event('project.created',project_id=f'{series}/{name}',route=a.route)
     print(f'Created {series}/{name}: {p}')
 
@@ -49,6 +51,8 @@ def new_run(a):
         shutil.rmtree(r)
         raise
     bind_run(r)
+    from .session import record_new_run
+    record_new_run(p,r.name)
     event('run.created',route=a.route or design['route'])
     print(f'Run created: {r}')
     return r
@@ -64,7 +68,20 @@ def status(a):
         runs=sorted((p/'runs').glob('*/manifest.json'),reverse=True)
         print(f"{d['id']}  route={d['route']}  runs={len(runs)}")
         if runs:
-            m=load(runs[0])
-            print(f"  latest={m['id']}  status={m['status']}")
-            for s,v in m['stages'].items():
-                print(f"  {s}: {v['status']} ({len(v['artifacts'])} artifacts)")
+            from .session import ensure
+            selected = ensure(p).get('active_run')
+            chosen = p / 'runs' / selected / 'manifest.json' if selected else runs[0]
+            if not chosen.is_file():
+                raise ValueError('Project session points to a missing Run')
+            m=load(chosen)
+            print(f"  active={m['id']}  status={m['status']}")
+            from .run_view import run_snapshot, plan_detail, print_plan
+            pipe = load(chosen.parent / 'pipeline.snapshot.json')
+            view = run_snapshot(chosen.parent, m, pipe)
+            print(f"  Progress: {view['completed']}/{view['total']} stages")
+            for row in view['stages']:
+                print(f"  {row['number']:02}/{view['total']:02} {row['id']}: {row['status']} ({len(row['artifacts'])} artifacts)")
+            plan = plan_detail(chosen.parent, m, pipe)
+            if plan and plan.get('decision') == 'manual_required':
+                print_plan(plan)
+            print('  Detailed report: fdm report ' + d['id'] + ' --run ' + m['id'])

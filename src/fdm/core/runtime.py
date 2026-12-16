@@ -79,3 +79,5 @@ def location(w,v):
 def save(r,m):
     m['updated_at']=now()
     C.dump(r/'manifest.json',m)
+    from .session import record_run_state
+    record_run_state(r,m)

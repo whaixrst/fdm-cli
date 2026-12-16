@@ -5,6 +5,7 @@ edits a Run, selects a filament, or submits a print.
 """
 from .runtime import get
 from .v3 import stage_order
+from .run_view import plan_detail
 
 
 def next_action(args):
@@ -23,6 +24,14 @@ def next_action(args):
             continue
         kind = pipe['stages'][name]['kind']
         result['stage'] = name
+        if kind == 'dfam' and pipe['stages'][name].get('operation') in ('manufacture', 'manufacture_v2'):
+            plan = plan_detail(run, manifest, pipe)
+            if plan and plan.get('decision') == 'manual_required':
+                result.update(stage=plan['stage'], action='manual_manufacturing_required',
+                              requires_human=True,
+                              reason='No safe automatic geometry operator: ' +
+                                     ', '.join(plan.get('blockers', [])))
+                return result
         if kind == 'manual' or status == 'awaiting_review':
             result.update(action='human_import_and_approve', requires_human=True,
                           reason='Manual evidence and explicit approval are required')

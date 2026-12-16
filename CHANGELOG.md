@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0 (proposed — project sessions and CLI visibility)
+
+- Introduce a persistent project-scoped Session with active-Run selection, historical Run states, appended timeline/decisions, automatic adoption of existing projects, and an Agent context export.
+- Display the complete pipeline stage table in session views and run/resume output; highlight the current stage and manual/failed boundaries.
+
+## 1.2.0 (proposed — CLI visibility and operator experience)
+
+- Real-time stage index, status, adapter, elapsed time and absolute output paths in `fdm run`/`fdm resume`; periodic ComfyUI wait status while inference is running.
+- Add `fdm report PROJECT --run ID` and `--json`, including exact stage status, artifact integrity, DFAM geometry summary, plan blockers, log directory and Agent next action.
+- `fdm status` includes latest-run progress and manufacturing-plan blockers.
+- A successful plan with `manual_required` blocks automated manufacturing without marking the planned stage as failed, and `fdm next` returns a human-required action.
+- Regression test for a three-stage generated/analyzed/planned Huahua run; this release is about observability, not expanded DFAM geometry capabilities.
+
+
 ## 1.1.1 (proposed — release evidence hardening)
 
 - Recompute sliced 3MF audit against the current published 3MF, parts manifest and frozen audit policy at validation and Release; reject manual substitution of independently generated slice reports.

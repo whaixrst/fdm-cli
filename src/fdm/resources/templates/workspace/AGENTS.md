@@ -10,3 +10,6 @@
 - Run fdm plan, run, validate and release. Never approve on behalf of the user. Do not claim manual stages are automated.
 - Read skills/fdm/SKILL.md and docs/fdm-workflow.md for execution. Project rules add constraints; do not bypass workspace quality gates.
 - Prefer versioned ComfyUI workflows. Use `fdm workflow inspect/check/bind` with actual API graphs and contracts; never guess node IDs, use untracked reference images, or edit historical Run snapshots.
+
+- Before operating on a Project, inspect `fdm session SERIES/SLUG` and the latest Run; keep decisions in `fdm session SERIES/SLUG --note "..."`.
+- After reopening the Agent, load `fdm session SERIES/SLUG --context`; do not assume the Agent's external chat history was automatically restored.

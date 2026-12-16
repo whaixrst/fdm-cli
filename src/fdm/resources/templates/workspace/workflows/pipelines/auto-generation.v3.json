@@ -1,0 +1,369 @@
+{
+  "schema": "fdm.pipeline.v3",
+  "route": "reconstruction",
+  "stages": {
+    "generate": {
+      "kind": "comfy",
+      "depends_on": [],
+      "description": "Generate source.glb from four Run-snapshotted views using a registered API workflow. Update ref and node IDs to match your actual registry.",
+      "workflow_ref": "pixal3d@1.0.0",
+      "bindings": {
+        "front": "{inputs}/original/front.png",
+        "left": "{inputs}/original/left.png",
+        "back": "{inputs}/original/back.png",
+        "right": "{inputs}/original/right.png"
+      },
+      "output_bindings": {
+        "source.glb": {
+          "node": "372"
+        }
+      },
+      "outputs": [
+        {
+          "path": "source.glb",
+          "role": "source-mesh",
+          "format": "glb",
+          "units": "unitless"
+        }
+      ],
+      "timeout": 7200
+    },
+    "analyze": {
+      "kind": "dfam",
+      "operation": "analyze",
+      "depends_on": [
+        "generate"
+      ],
+      "timeout": 3600,
+      "inputs": [
+        {
+          "from_stage": "generate",
+          "role": "source-mesh"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "analysis.json",
+          "role": "geometry-report",
+          "format": "json",
+          "units": "unitless"
+        }
+      ],
+      "manufacturability": {
+        "target_max_dimension_mm": 100,
+        "min_feature_mm": 1,
+        "min_wall_mm": 1.2,
+        "max_overhang_angle_deg": 45,
+        "max_downward_area_ratio": 0.15,
+        "sample_faces": 256
+      }
+    },
+    "plan": {
+      "kind": "dfam",
+      "operation": "plan_v2",
+      "depends_on": [
+        "analyze"
+      ],
+      "inputs": [
+        {
+          "from_stage": "generate",
+          "role": "source-mesh"
+        },
+        {
+          "from_stage": "analyze",
+          "role": "geometry-report"
+        }
+      ],
+      "policy": {
+        "max_components": null,
+        "require_closed": true,
+        "max_degenerate_faces": 0,
+        "manufacturability": {
+          "target_max_dimension_mm": 100,
+          "min_feature_mm": 1,
+          "min_wall_mm": 1.2,
+          "max_overhang_angle_deg": 45,
+          "max_downward_area_ratio": 0.15,
+          "sample_faces": 256
+        }
+      },
+      "outputs": [
+        {
+          "path": "manufacturing-plan.json",
+          "role": "manufacturing-plan",
+          "format": "json",
+          "units": "unitless"
+        }
+      ],
+      "operator_policy": {
+        "allow_solidify_open_sheet": true,
+        "allow_split_disconnected": false,
+        "acknowledge_multibody": false,
+        "wall_thickness_mm": 1.2
+      },
+      "description": "Generate a constrained, object-targeted manufacturing plan. Only entire open-sheet solidification is opted in; arbitrary model edits stay blocked."
+    },
+    "manufacture": {
+      "kind": "dfam",
+      "operation": "manufacture_v2",
+      "depends_on": [
+        "plan"
+      ],
+      "timeout": 3600,
+      "inputs": [
+        {
+          "from_stage": "generate",
+          "role": "source-mesh"
+        },
+        {
+          "from_stage": "analyze",
+          "role": "geometry-report"
+        },
+        {
+          "from_stage": "plan",
+          "role": "manufacturing-plan"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "model.glb",
+          "role": "manufactured-mesh",
+          "format": "glb",
+          "units": "unitless"
+        },
+        {
+          "path": "execution.json",
+          "role": "execution-report",
+          "format": "json",
+          "units": "unitless"
+        }
+      ],
+      "quality_gates": [
+        {
+          "kind": "min_bytes",
+          "role": "manufactured-mesh",
+          "minimum": 128
+        }
+      ],
+      "description": "Execute opt-in geometry changes only after checking source/analysis hashes, object topology and transform."
+    },
+    "verify": {
+      "kind": "dfam",
+      "operation": "verify_v2",
+      "depends_on": [
+        "manufacture"
+      ],
+      "timeout": 3600,
+      "inputs": [
+        {
+          "from_stage": "manufacture",
+          "role": "manufactured-mesh"
+        },
+        {
+          "from_stage": "plan",
+          "role": "manufacturing-plan"
+        },
+        {
+          "from_stage": "manufacture",
+          "role": "execution-report"
+        },
+        {
+          "from_stage": "analyze",
+          "role": "geometry-report"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "verification.json",
+          "role": "verification-report",
+          "format": "json",
+          "units": "unitless"
+        },
+        {
+          "path": "scan.json",
+          "role": "geometry-report",
+          "format": "json",
+          "units": "unitless"
+        }
+      ],
+      "quality_gates": [
+        {
+          "kind": "json_equals",
+          "role": "verification-report",
+          "field": "operation_effective",
+          "value": true
+        }
+      ],
+      "description": "Reimport the manufactured GLB and compare it with source geometry and operator trace; still requires human visual and slicer checks."
+    },
+    "package": {
+      "kind": "manual",
+      "depends_on": [
+        "parts"
+      ],
+      "description": "Manually create a genuine Bambu 3MF from the reviewed geometry; geometry-only checks do not certify printability.",
+      "inputs": [
+        {
+          "from_stage": "manufacture",
+          "role": "manufactured-mesh"
+        },
+        {
+          "from_stage": "verify",
+          "role": "verification-report"
+        },
+        {
+          "from_stage": "parts",
+          "role": "parts-manifest"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "model.3mf",
+          "role": "bambu-project",
+          "format": "3mf",
+          "units": "mm"
+        }
+      ],
+      "quality_gates": [
+        {
+          "kind": "structure",
+          "role": "bambu-project",
+          "package": true
+        }
+      ]
+    },
+    "slice": {
+      "kind": "bambu",
+      "depends_on": [
+        "package"
+      ],
+      "input": "{run}/package/model.3mf",
+      "output": "sliced.3mf",
+      "timeout": 1800,
+      "inputs": [
+        {
+          "from_stage": "package",
+          "role": "bambu-project"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "sliced.3mf",
+          "role": "sliced-project",
+          "format": "3mf",
+          "units": "mm"
+        }
+      ],
+      "quality_gates": [
+        {
+          "kind": "structure",
+          "role": "sliced-project",
+          "sliced": true
+        }
+      ]
+    },
+    "review": {
+      "kind": "manual",
+      "depends_on": [
+        "slice-audit"
+      ],
+      "description": "Human review of real slicer preview, appearance, color and supports",
+      "inputs": [
+        {
+          "from_stage": "slice",
+          "role": "sliced-project"
+        },
+        {
+          "from_stage": "slice-audit",
+          "role": "slice-report"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "review.md",
+          "role": "review-evidence",
+          "format": "md",
+          "units": "unitless"
+        }
+      ]
+    },
+    "parts": {
+      "kind": "parts",
+      "depends_on": [
+        "verify"
+      ],
+      "inputs": [
+        {
+          "from_stage": "manufacture",
+          "role": "manufactured-mesh"
+        },
+        {
+          "from_stage": "verify",
+          "role": "verification-report"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "parts.json",
+          "role": "parts-manifest",
+          "format": "json",
+          "units": "unitless"
+        }
+      ],
+      "material_map": {
+        "Test_Color": "pla-red"
+      },
+      "filaments": {
+        "pla-red": {
+          "material": "PLA",
+          "color_hex": "#C45A4B"
+        }
+      },
+      "require_all_mapped": true,
+      "quality_gates": [
+        {
+          "kind": "parts_manifest",
+          "role": "parts-manifest",
+          "require_mapped": true
+        }
+      ],
+      "description": "Export independent GLB mesh objects. Replace example filament/material map with verified assignments before new-run."
+    },
+    "slice-audit": {
+      "kind": "slice-audit",
+      "depends_on": [
+        "slice",
+        "parts"
+      ],
+      "inputs": [
+        {
+          "from_stage": "slice",
+          "role": "sliced-project"
+        },
+        {
+          "from_stage": "parts",
+          "role": "parts-manifest"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "slice-validation.json",
+          "role": "slice-report",
+          "format": "json",
+          "units": "unitless"
+        }
+      ],
+      "max_tool": 7,
+      "min_layer_count": 2,
+      "quality_gates": [
+        {
+          "kind": "json_equals",
+          "role": "slice-report",
+          "field": "basic_toolpath_ok",
+          "value": true
+        }
+      ],
+      "description": "Audit extrusion/layer evidence directly from the Bambu-sliced 3MF. Support and filament mapping still need manual review."
+    }
+  }
+}

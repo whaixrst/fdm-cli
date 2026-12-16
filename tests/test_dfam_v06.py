@@ -21,7 +21,7 @@ from fdm.dfam.contracts import (ANALYSIS, EXECUTION, PLAN, VERIFICATION, assess,
 
 
 def sample_glb():
-    doc = json.dumps({'asset': {'version': '2.0'}, 'meshes': [{'primitives': []}]}).encode()
+    doc = json.dumps({'asset': {'version': '2.0'}, 'meshes': [{'primitives': []}], 'extras': {'fixture': 'x' * 200}}).encode()
     doc += b' ' * ((-len(doc)) % 4)
     return (struct.pack('<4sII', b'glTF', 2, len(doc) + 20)
             + struct.pack('<I4s', len(doc), b'JSON') + doc)

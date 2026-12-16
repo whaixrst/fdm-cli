@@ -7,7 +7,7 @@ from ..core.artifact import checked_artifacts, safe
 from ..core.diagnostics import event
 from ..core.process import log_command
 from ..core.runtime import location
-from ..dfam.contracts import (ANALYSIS, EXECUTION, OPS, file_sha, make_plan,
+from ..dfam.contracts import (ANALYSIS, EXECUTION, file_sha, make_plan,
                               make_verification, validate_options, validate_plan)
 
 

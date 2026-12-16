@@ -77,7 +77,9 @@ def bind(args):
                    'workflow_registry_sha256': rec['metadata_sha256'], 'bindings': values,
                    'timeout': args.timeout}
         R.compile_stage(root, options)
-        data['stages'][target] = options
+        # v3 stages carry dependencies, typed output contracts and gates;
+        # a workflow binding changes the engine, not the stage's business contract.
+        data['stages'][target] = {**data['stages'][target], **options} if is_v3(data) else options
         validate_pipeline(root, data, route)
         C.dump(safe(p, 'pipeline.json'), data)
         event('workflow.bound', workflow_ref=args.ref, stage=target, project_id=args.project)

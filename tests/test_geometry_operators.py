@@ -27,6 +27,7 @@ PROFILE = profile_config({'target_max_dimension_mm': 100, 'sample_faces': 64})
 
 def glb_fixture():
     block = json.dumps({'asset': {'version': '2.0'},
+                        'meshes': [{'primitives': []}],
                         'extras': {'comment': 'f' * 250}}).encode()
     block += b' ' * (-len(block) % 4)
     return struct.pack('<4sII', b'glTF', 2, len(block) + 20) + (

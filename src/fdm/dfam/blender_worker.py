@@ -1,0 +1,167 @@
+"""Blender-only DFAM worker. Run with blender --background --python <this> -- ...
+
+No agent-generated code is executed. No voxel remesh, decimation, object
+deletion, color quantization, or automatic part reconstruction is performed.
+"""
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import bmesh
+import bpy
+from mathutils import Vector
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open('rb') as f:
+        for block in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(block)
+    return h.hexdigest()
+
+
+def read_mesh(path):
+    if not path.is_file() or path.suffix.lower() != '.glb':
+        raise ValueError('DFAM v0.6 accepts existing GLB source files only')
+    bpy.ops.object.select_all(action='SELECT')
+    bpy.ops.object.delete(use_global=False)
+    bpy.ops.import_scene.gltf(filepath=str(path))
+    objects = [x for x in bpy.context.scene.objects if x.type == 'MESH']
+    if not objects or not any(len(x.data.polygons) for x in objects):
+        raise ValueError('GLB contains no nonempty mesh')
+    return objects
+
+
+def count_components(bm):
+    """Face-connected shells; disconnected vertices do not create phantom shells."""
+    pending = set(bm.faces)
+    components = 0
+    while pending:
+        components += 1
+        stack = [pending.pop()]
+        while stack:
+            for edge in stack.pop().edges:
+                for neighbour in edge.link_faces:
+                    if neighbour in pending:
+                        pending.remove(neighbour)
+                        stack.append(neighbour)
+    return components
+
+
+def inspect(objects, source):
+    rows = []
+    mins = [float('inf')] * 3
+    maxs = [float('-inf')] * 3
+    for obj in objects:
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(obj.data)
+            if not bm.faces:
+                continue
+            row = {
+                'object': obj.name, 'vertices': len(bm.verts), 'faces': len(bm.faces),
+                'boundary_edges': sum(e.is_boundary for e in bm.edges),
+                'non_manifold_edges': sum(not e.is_manifold for e in bm.edges),
+                'degenerate_faces': sum(face.calc_area() <= 1e-12 for face in bm.faces),
+                'components': count_components(bm),
+                'material_slots': len(obj.material_slots),
+            }
+            for corner in obj.bound_box:
+                world = obj.matrix_world @ Vector(corner)
+                for axis in range(3):
+                    mins[axis] = min(mins[axis], world[axis])
+                    maxs[axis] = max(maxs[axis], world[axis])
+            rows.append(row)
+        finally:
+            bm.free()
+    if not rows:
+        raise ValueError('No mesh faces to analyze')
+    summary = {key: sum(x[key] for x in rows) for key in (
+        'vertices', 'faces', 'boundary_edges', 'non_manifold_edges',
+        'degenerate_faces', 'components')}
+    summary['objects'] = len(rows)
+    summary['dimensions_source_units'] = [round(maxs[i] - mins[i], 8) for i in range(3)]
+    return {
+        'schema': 'fdm.dfam.analysis.v1',
+        'source_sha256': digest(source),
+        'summary': summary, 'objects': rows,
+        'blender_version': bpy.app.version_string,
+        'limitations': {
+            'dimensions': 'Blender scene units; not verified millimeters',
+            'wall_thickness': 'not_checked',
+            'self_intersections': 'not_checked',
+            'overhangs': 'not_checked',
+            'support_removal': 'not_checked',
+            'semantic_parts': 'not_checked',
+            'texture_fidelity': 'not_checked',
+            'physical_print': 'not_checked'
+        }
+    }
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+
+
+def manufacture(objects, source, output, report, plan_file):
+    plan = json.loads(plan_file.read_text(encoding='utf-8'))
+    if plan.get('schema') != 'fdm.dfam.plan.v1' or plan.get('source_sha256') != digest(source):
+        raise ValueError('Plan is missing or refers to another source GLB')
+    if plan.get('decision') != 'automatic_conservative':
+        raise ValueError('Automatic manufacture is blocked: manual intervention required')
+    if plan.get('operations') != ['remove_loose', 'recalculate_normals']:
+        raise ValueError('Unsupported operations: conservative operator list must match')
+    before = inspect(objects, source)['summary']
+    removed_vertices = 0
+    for obj in objects:
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(obj.data)
+            old_count = len(bm.verts)
+            # Only vertices not referenced by faces are considered safe to remove.
+            loose = [v for v in bm.verts if not v.link_faces]
+            if loose:
+                bmesh.ops.delete(bm, geom=loose, context='VERTS')
+            bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+            removed_vertices += old_count - len(bm.verts)
+            bm.to_mesh(obj.data)
+            obj.data.update()
+        finally:
+            bm.free()
+    if output.suffix.lower() != '.glb':
+        raise ValueError('Manufacturing output must be a GLB')
+    bpy.ops.export_scene.gltf(filepath=str(output), export_format='GLB')
+    if not output.is_file() or output.stat().st_size == 0:
+        raise ValueError('Blender failed to export manufactured GLB')
+    # Reimport the exported bytes to avoid reporting only the in-memory state.
+    result_objects = read_mesh(output)
+    after = inspect(result_objects, output)['summary']
+    write_json(report, {
+        'schema': 'fdm.dfam.execution.v1', 'source_sha256': digest(source),
+        'plan_sha256': digest(plan_file), 'output_sha256': digest(output),
+        'operations_applied': ['remove_loose', 'recalculate_normals'],
+        'removed_loose_vertices': removed_vertices, 'before': before,
+        'after': after, 'blender_version': bpy.app.version_string,
+        'texture_fidelity_verified': False,
+        'note': 'Conservative cleanup, not semantic repair, slicing or printability certification'
+    })
+
+
+def main():
+    args = sys.argv[sys.argv.index('--') + 1:]
+    if len(args) == 3 and args[0] == 'analyze':
+        _, source, output = args
+        source, output = Path(source), Path(output)
+        write_json(output, inspect(read_mesh(source), source))
+    elif len(args) == 5 and args[0] == 'manufacture':
+        _, source, output, report, plan = args
+        source, output, report, plan = map(Path, (source, output, report, plan))
+        manufacture(read_mesh(source), source, output, report, plan)
+    else:
+        raise ValueError('Usage: -- analyze SOURCE REPORT or -- manufacture SOURCE OUTPUT REPORT PLAN')
+
+
+if __name__ == '__main__':
+    main()

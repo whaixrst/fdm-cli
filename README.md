@@ -1,46 +1,48 @@
 # FDM CLI
 
-从参考图到 3D 打印，一个模型通常要经过生成、修改、拆件、分色、切片等好几步。FDM CLI 把这些工作放进同一个项目里，调用 ComfyUI、Blender 和 Bambu Studio，并保存每次尝试的模型、参数和日志。
+**面向 AI 生成模型的 FDM 制造工作流 CLI**
 
-例如，你想把一张熊猫花花的图片做成多色摆件。ComfyUI 可能已经生成了看着不错的 GLB，但模型上有太薄的叶片、悬空的零件，或者颜色没法直接映射到几卷耗材。FDM CLI 用来组织后面的检查和处理。**当前版本只能自动处理一部分明确的几何问题**，碰到没有把握的情况会停下来，让你决定怎么改。
+FDM CLI 将三维模型生成、面向增材制造的几何处理（DFAM）、切片及质量验证组织为一条可追踪的生产流程。它通过适配器调用 ComfyUI、Blender 和 Bambu Studio，以 Project / Run 管理模型版本，通过结构化产物、执行日志和质量门禁控制阶段交付。
+
+项目的目标是**降低从视觉模型到可打印工程的人工处理成本**，而不是用单一 AI 模型取代建模、制造和切片软件。目前已具备分段运行及受限几何改造能力，**尚未通过复杂多色模型的端到端实机验收**。
 
 <p align="center">
-  <img src="docs/assets/workflow-overview.svg" width="100%" alt="参考图片经过 ComfyUI 模型生成、Blender 制造处理和 Bambu Studio 切片检查；FDM CLI 在下方管理项目、日志和审核。">
+  <img src="docs/assets/workflow-overview.svg" width="100%" alt="FDM CLI 工作流程：参考图、模型生成、制造处理、切片验证；底部为项目、产物和质量管理。">
 </p>
 
 <p align="center">
-  <a href="docs/quickstart.md">Windows 使用指南</a> ·
-  <a href="docs/architecture.md">架构与模块说明</a> ·
-  <a href="docs/examples/huahua/README.md">花花案例</a> ·
-  <a href="docs/maintenance.md">故障排查</a>
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#实现进度">实现进度</a> ·
+  <a href="#系统架构">系统架构</a> ·
+  <a href="docs/architecture.md">架构设计文档</a> ·
+  <a href="docs/examples/huahua/README.md">花花测试案例</a>
 </p>
 
-> **v1.1.1 · 正在做真实环境联调。** Python、GitHub CI 和受控 Blender 样件已有测试；还没有在完整的 ComfyUI → Blender → Bambu Studio → P3C 工作站链路上完成验收。它不会直接向打印机发起打印。
+## 快速开始
 
-## 先跑起来
+以下命令针对 Windows PowerShell。首次验证建议使用**已有 GLB 模型**，先确认 Blender 与 DFAM 的实际运行结果，再接入 ComfyUI 图生模型工作流。
 
-建议第一次先用**已有的 GLB 文件**测试。这样可以先检查 Blender 和 DFAM 是否工作正常，不必同时解决 AI 生模的问题。
-
-需要 Python 3.10+，Windows 示例使用 PowerShell：
+**环境要求**：Python 3.10+；Blender、Bambu Studio 按需要独立安装。CLI 与 ComfyUI 不要求共用 Python 环境。
 
 ```powershell
 git clone https://github.com/whaixrst/fdm-cli.git
 cd fdm-cli
 py -3.12 -m pip install --user .
 
-# 创建独立工作空间
+# 初始化工作空间
 mkdir D:\FDM-Workspace
 cd D:\FDM-Workspace
 fdm init
 Copy-Item config.local.example.json config.local.json
 ```
 
-打开 `config.local.json`，填入本机 Blender 和 Bambu Studio 的实际路径。接着运行：
+先在 `config.local.json` 中配置实际的 `blender_exe` 等软件路径，再执行环境检查和测试：
 
 ```powershell
 fdm doctor
 fdm smoke --blender
 
+# 一个模型对应一个 Project
 fdm new panda --series examples
 Copy-Item workflows/pipelines/operators.v3.json projects/examples/panda/pipeline.json
 fdm new-run examples/panda
@@ -48,76 +50,87 @@ fdm new-run examples/panda
 $RUN_ID = (Get-ChildItem "projects/examples/panda/runs" -Directory |
   Sort-Object Name -Descending | Select-Object -First 1).Name
 
+# 采用人工导入 GLB 的生成阶段
 fdm run examples/panda --run $RUN_ID --until generate
 fdm import examples/panda --run $RUN_ID generate "D:/models/source.glb"
-fdm approve examples/panda --run $RUN_ID generate --by owner --note "已检查源模型"
+fdm approve examples/panda --run $RUN_ID generate --by owner --note "已确认源模型"
+
+# 执行几何分析与制造方案生成
 fdm resume examples/panda --run $RUN_ID --until plan --verbose
 ```
 
-命令中的 `D:/models/source.glb` 要换成你手上的真实 GLB。此时查看 `analyze/analysis.json` 和 `plan/manufacturing-plan.json`，就能知道 Blender 分析出了什么、是否有可以安全执行的制造操作。
+将示例路径 `D:/models/source.glb` 替换为真实 GLB。执行完成后，检查以下两份文件：
 
-如果计划显示 `manual_required`，这是正常的停止结果，说明当前的算子不适合这个模型。不要为了让流程变绿就跳过检查。
+| 产物 | 主要内容 |
+| --- | --- |
+| `analyze/analysis.json` | 网格拓扑、连通组件及近似制造风险指标 |
+| `plan/manufacturing-plan.json` | 可执行操作、前置条件和拒绝原因 |
 
-想继续到零件导出、Bambu 3MF 和切片审计，见 **[完整 Quickstart](docs/quickstart.md)**。那里也解释了哪些步骤需要自己导入文件、哪些步骤可以交给 CLI 执行。
+如制造方案返回 `manual_required`，表示当前模型不符合受支持算子的自动执行条件。**此时应停止自动制造，不能通过跳过校验继续发布**。
 
-## 现在做到哪一步了
+从已有 GLB 继续运行至零件导出、Bambu Studio 3MF 和切片审计，或者改为 ComfyUI 自动生成，参见 [Windows 操作指南](docs/quickstart.md)。
 
-| 部分 | 已经能做 | 接下来要补 |
+## 实现进度
+
+**当前版本：v1.1.1。** 已有跨平台单元测试及受控 Blender Headless 集成测试；真实 Pixal3D、多色 Bambu 工程与 P3C 打印仍需单独验收。
+
+| 业务能力 | 已实现 | 尚未实现 / 未完成验收 |
 | --- | --- | --- |
-| **模型生成** | 调用注册的 ComfyUI API 工作流，或者导入现成 GLB | 在真实 Pixal3D 四视图工作流上验证还原质量 |
-| **制造处理（DFAM）** | 检查网格；对受限薄片加厚，拆分符合条件的独立几何；修改后复检 | 复杂局部结构、智能拆件和装配连接件 |
-| **颜色与零件** | 导出已有独立 Mesh，记录材料到耗材的明确对应关系 | 从纹理自动划分多色区域、验证颜色保真 |
-| **切片与审核** | 调用 Bambu Studio；检查 3MF 中的实际 G-code；审核结果与当前文件绑定 | 自动打包、支撑可拆性判断、实物打印验收 |
-| **CLI / Agent** | 管理 Project、Run、日志、快照、文件哈希和人工审核；`fdm next` 给出下一步 | 按反馈自动规划多轮改造 |
+| **模型生成** | 版本化 ComfyUI Workflow 注册、参考图输入绑定、GLB 输出绑定；允许人工导入源模型 | 复杂角色的几何与纹理还原质量验证 |
+| **DFAM** | 网格分析、受限整体薄片加厚、经确认的独立闭合组件拆分、修改后几何复检 | 通用局部几何重建、语义拆件、装配连接器、视觉保真量化 |
+| **零件与材料** | 独立 Mesh 导出、零件 Manifest、显式材质至耗材映射、哈希校验 | 纹理自动转换为少量实际耗材颜色、装配公差验证 |
+| **切片与验证** | Bambu Studio Adapter、切片 3MF 的 G-code 审计、产物与审计证据绑定 | 3MF 工程自动打包、支撑可拆除性与真实打印效果验证 |
+| **流程编排** | Pipeline v3、Run 快照、Typed Artifact、执行日志、失败恢复、人工审批、Release 校验、`fdm next` | 无人值守的制造闭环与自动质量迭代 |
 
-这里有两个容易混淆的地方。**生成出 GLB 不代表能打印**；**切片审计通过也不代表实物质量合格**。后者还要看颜色、支撑、尺寸和真正的打印结果。
+**验收范围**：当前的结构和刀路校验只能证明指定技术条件成立，不能直接推导模型外观、颜色、可装配性及物理打印质量已经合格。参见 [质量门禁说明](docs/quality-gates.md)。
 
-## 系统怎么设计
+## 系统架构
 
-我们把生产过程分成三个部分，每部分处理一类问题：
-
-
-| 模块 | 负责什么 | 交给下一步的文件 |
-| --- | --- | --- |
-| **01 · Model Generation** | 图片转三维模型；可以由 ComfyUI 生成，也可以人工提供 | `source.glb` |
-| **02 · DFAM** | 判断结构能否打印，决定是否修改、拆件以及保留哪些材料信息 | `model.glb`、`parts.json` |
-| **03 · Slicing & Validation** | 在 Bambu Studio 切片，检查刀路并完成最终人工确认 | `sliced.3mf`、`slice-validation.json` |
-
-**FDM CLI 负责管理流程。** 它知道某一步用了哪张图、哪份模型、哪个参数和软件版本，也负责中断恢复、文件校验和审核。真正生成网格的是 ComfyUI，真正修改网格的是 Blender，切片由 Bambu Studio 完成。后面替换生成模型的方法，不需要把整个 CLI 推倒重写。
+系统采用**控制层与业务能力分离**的设计。FDM CLI 负责工作流调度、状态管理、产物溯源和发布验证；三项业务能力分别完成模型生成、制造处理、切片验证。外部软件以 Adapter 方式接入。
 
 <p align="center">
   <a href="docs/architecture.md">
-    <img src="docs/assets/system-architecture.svg" width="100%" alt="FDM CLI 软件架构：上层编排与质量门禁；中间是 Model Generation、DFAM 与 Slicing 三个模块；底部保存 Run 快照、产物和审核记录。">
+    <img src="docs/assets/system-architecture.svg" width="100%" alt="系统分层架构：FDM CLI 控制层、三个业务模块及 Run 数据层。">
   </a>
 </p>
 
-上面是代码的**模块关系**。实际运行时，会再拆成 10 个阶段：
+### 业务模块与交付契约
+
+| 模块 | 输入 | 职责 | 主要输出 |
+| --- | --- | --- | --- |
+| **01 · Model Generation** | 图片、多视图、Workflow / 已有 GLB | 获取视觉模型，明确模型来源 | `generate/source.glb` |
+| **02 · DFAM Engine** | 源 GLB、制造 Profile、算子策略 | Analyze → Plan → Manufacture → Verify；导出零件并绑定材料 | `model.glb`、`verification.json`、`parts.json` |
+| **03 · Slicing & Validation** | 已验证的制造产物、3MF、切片配置 | 切片、逐盘刀路审计、人工复核 | `sliced.3mf`、`slice-validation.json`、Release |
+
+图中只有三个业务模块；实际 Pipeline 细化为 10 个 Stage：
 
 ```text
 generate → analyze → plan → manufacture → verify
          → parts → package → slice → slice-audit → review
 ```
 
-`package` 目前需要在 Bambu Studio 中人工创建 3MF；`review` 需要人检查切片预览与成品要求。其他阶段是否可以继续执行，取决于模型和配置，不能默认十步都会顺利完成。
+其中 `package`（当前人工创建 Bambu 3MF）和 `review`（人工确认切片预览与制造要求）是显式审核环节。其他阶段由前置依赖和质量门禁决定是否能够继续执行。
 
-详细的组件职责、输入输出、状态流转和目录设计放在 **[架构文档](docs/architecture.md)**，首页不再塞一张铺满类名的流程图。
+### 运行与数据管理
 
-## 两种常用做法
+- **Workspace**：软件配置、工作流模板、打印机及耗材 Profile 的管理范围。
+- **Project**：一个模型的设计目标、参考素材和工作流配置；目录约定为 `projects/<series>/<model>/`。
+- **Run**：一次独立制造尝试。创建时保存设计与 Pipeline 快照，保留每个 Stage 的产物和执行记录。
+- **Artifact**：以文件角色、格式、路径和 SHA-256 定义阶段输入输出；后续 Stage 按契约读取，而非按文件名猜测。
+- **Release**：在产物完整、审计证据与当前文件一致且最终人工审核通过后生成的版本化交付。
 
-**我已经有 GLB 了。** 直接从生成阶段导入，用 Blender 分析网格，再看 `manufacturing-plan.json`。这是目前最容易排查问题的方式，也是推荐的第一轮实机测试路线。
+质量门禁采用**不满足条件即阻断**的策略。例如，制造操作没有达到前置条件、拆件后出现开放几何，或切片报告与当前 3MF 不匹配，都会阻止相应阶段或发布完成。`fdm next` 只提供机器可读的后续动作建议，不自动代表用户批准。
 
-**我只有照片或四视图。** 先把 ComfyUI 的 API Workflow 注册进 CLI，绑定参考图片和 GLB 输出节点。输出进入同样的 DFAM 流程。实际注册方法见 [ComfyUI 接入指南](docs/p3-comfy-agent.md)，使用前要把模板中的示例节点 ID 换成你自己的。
+模块依赖、具体代码目录、Stage 输入输出、状态流转与扩展约束详见 **[架构设计文档](docs/architecture.md)**。
 
-模型工程可以按 `projects/series/model/` 组织。一个模型一个 Project，同一个模型每次生成或修改都新建 Run，因此不会把上一次效果覆盖掉。
+## 典型工作方式
 
-## 花花案例
+**已有 GLB → DFAM**：导入模型，执行 Analyze / Plan；确认安全制造方案后继续 Manufacture / Verify。适合作为第一轮本机联调与几何算子验收。
 
-我们一直拿“花花抱莲花”测试这套流程，是因为它同时有几个典型难点：圆润的角色外形、精细五官、薄花瓣、悬空装饰和多色分区。它可以作为以后验证 DFAM 是否真正有用的综合案例。
+**参考图 → ComfyUI → DFAM**：注册 API Workflow 与输入/输出节点，将生成的 `source.glb` 接入同一制造流程。实际模型精度取决于工作流和模型本身，参见 [ComfyUI 集成](docs/p3-comfy-agent.md)。
 
-[**查看花花案例的图片与测试计划**](docs/examples/huahua/README.md)
-
-目前案例页先保留原图、四视图、GLB 和切片截图的位置。**首页的熊猫是流程示意图，不是实际生成或打印成功的模型。** 等拿到可公开放进仓库的参考图片，以及真实 Blender 和 Bambu Studio 输出后，再补前后对比图。
+**复杂模型回归案例**：[花花抱莲花](docs/examples/huahua/README.md) 用于验证多视图一致性、薄壁及悬垂结构、拆件和多色材料映射。相关原图、GLB、切片和打印效果以真实产物为准，不使用概念插画作为测试结果。
 
 ---
 
-**更多文档**　[Windows 快速开始](docs/quickstart.md) · [完整架构](docs/architecture.md) · [DFAM 几何算子](docs/dfam-operators-v0.8.md) · [质量与发布检查](docs/quality-gates.md) · [Workflow Registry](docs/workflow-registry.md) · [开发与测试](docs/maintenance.md) · [变更记录](CHANGELOG.md)
+**文档导航**　[快速开始](docs/quickstart.md) · [技术架构](docs/architecture.md) · [DFAM 算子](docs/dfam-operators-v0.8.md) · [质量与发布](docs/quality-gates.md) · [Workflow Registry](docs/workflow-registry.md) · [日志与故障排查](docs/maintenance.md) · [更新记录](CHANGELOG.md)

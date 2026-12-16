@@ -7,10 +7,11 @@ import math
 
 import bmesh
 from mathutils.bvhtree import BVHTree
+from mathutils import Vector
 
 
 def _world_bounds(obj):
-    pts = [obj.matrix_world @ vertex for vertex in obj.bound_box]
+    pts = [obj.matrix_world @ Vector(vertex) for vertex in obj.bound_box]
     return ([min(p[i] for p in pts) for i in range(3)],
             [max(p[i] for p in pts) for i in range(3)])
 

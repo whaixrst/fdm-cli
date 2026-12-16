@@ -124,9 +124,18 @@ def run_snapshot(run, manifest, pipe):
                        'duration': duration_text(rec),
                        'error': rec.get('error'), 'approval': rec.get('approval')})
     plan = plan_detail(run, manifest, pipe)
-    current = (plan['stage'] if plan and plan.get('decision') == 'manual_required'
-               else next((s['id'] for s in stages
-                          if s['status'] not in ('done', 'approved', 'skipped')), None))
+    # A live/failed/manual stage is more urgent than a previously completed
+    # planner. Show the real stage position rather than masking failures.
+    current = next((s['id'] for s in stages if s['status'] == 'failed'), None)
+    if current is None:
+        current = next((s['id'] for s in stages if s['status'] == 'running'), None)
+    if current is None:
+        current = next((s['id'] for s in stages if s['status'] == 'awaiting_review'), None)
+    if current is None and plan and plan.get('decision') == 'manual_required':
+        current = plan['stage']
+    if current is None:
+        current = next((s['id'] for s in stages
+                        if s['status'] not in ('done', 'approved', 'skipped')), None)
     return {
         'schema': 'fdm.run.report.v1',
         'run_id': manifest['id'], 'project': manifest.get('project'),
@@ -177,7 +186,8 @@ def print_progress_table(data):
     for row in data['stages']:
         mark='>>' if row['id']==current else '  '
         state=STATUS.get(row['status'],str(row['status']).upper())
-        if row['id']==current and data.get('plan') and data['plan'].get('decision')=='manual_required':
+        if (row['id']==current and row['id']==(data.get('plan') or {}).get('stage')
+                and data['plan'].get('decision')=='manual_required'):
             state='MANUAL REQUIRED'
         duration='  '+row['duration'] if row.get('duration') else ''
         print(f"  {mark} {row['number']:02}/{data['total']:02}  {row['id']:<21} {state:<18} {len(row['artifacts'])}{duration}")

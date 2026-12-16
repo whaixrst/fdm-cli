@@ -25,10 +25,10 @@ from fdm.dfam.manufacturability import profile_config
 PROFILE = profile_config({'target_max_dimension_mm': 100, 'sample_faces': 64})
 
 
-def glb_fixture():
+def glb_fixture(tag='f'):
     block = json.dumps({'asset': {'version': '2.0'},
                         'meshes': [{'primitives': []}],
-                        'extras': {'comment': 'f' * 250}}).encode()
+                        'extras': {'comment': tag * 250}}).encode()
     block += b' ' * (-len(block) % 4)
     return struct.pack('<4sII', b'glTF', 2, len(block) + 20) + (
         struct.pack('<I4s', len(block), b'JSON') + block)
@@ -195,8 +195,7 @@ class OperatorRun(unittest.TestCase):
         if cmd[0] == 'analyze':
             cli.dump(cmd[2], mock_scan(cmd[1], after=context.stage == 'verify'))
         elif cmd[0] == 'execute_plan_v2':
-            shutil.copy2(cmd[1], cmd[2])
-            Path(cmd[2]).write_bytes(Path(cmd[2]).read_bytes() + b'derived')
+            Path(cmd[2]).write_bytes(glb_fixture('g'))
             cli.dump(cmd[3], {
                 'schema': EXECUTION_V2,
                 'source_sha256': file_sha(cmd[1]),

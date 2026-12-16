@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- Add workspace-local immutable ComfyUI workflow versions with API/UI source files, named input/output contracts and SHA256 metadata.
+- Add workflow inspect/register/list/show/check/bind commands, offline integrity and read-only /object_info preflight.
+- Compile registered stages to the existing adapter options at new-run, snapshot workflow bytes and contract; preserve raw API pipeline compatibility.
+- Require tracked reference/earlier-stage image inputs, declared node files and required extensions; retain existing prompt_id recovery.
+- Add contract/binding templates, workflow documentation and registry/HTTP regression tests. Real Pixal3D and external software acceptance remain separate from CI.
+
+
 ## 0.3.3
 
 - Configurable JSONL rotation (5 MiB) and retention (30 days); archive previous process logs and preserve active groups; add `logs-prune --dry-run`.

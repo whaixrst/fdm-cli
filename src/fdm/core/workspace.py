@@ -22,7 +22,7 @@ def init(a):
         data = template_json('workspace', 'workspace.json')
         data['name'] = w.name
         dump(w/'workspace.json', data)
-    for d in ('projects','profiles/printers','profiles/filaments','workflows/comfyui','workflows/pipelines','scripts/blender','scripts/validators','skills/fdm','docs','runtime/logs','runtime/cache'):
+    for d in ('projects','profiles/printers','profiles/filaments','workflows/comfyui','workflows/comfyui/registry','workflows/pipelines','scripts/blender','scripts/validators','skills/fdm','docs','runtime/logs','runtime/cache'):
         (w/d).mkdir(parents=True,exist_ok=True)
     install_tree('workspace', w)
     event('workspace.initialized')

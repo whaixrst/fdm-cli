@@ -2,7 +2,7 @@
 
 **面向多色 FDM 3D 打印的本地 AI 工作台**。通过统一的命令行接口管理模型项目、编排 ComfyUI / Blender / Bambu Studio、保存生成历史、执行质量检查并发布可审核的打印工程。
 
-> 当前版本：v0.3.3（运维与实机验收）。保持 v0.2 CLI 和工作空间格式兼容，拆分核心、Adapter 和质量门禁。详见 [架构文档](docs/architecture.md) 与 [变更记录](CHANGELOG.md)。它是生产流程编排底座，不是已完成的全自动高精度图生 3D 系统。
+> 当前版本：v0.4.0（ComfyUI 工作流注册与执行契约）。保持 v0.2 CLI 和工作空间格式兼容，拆分核心、Adapter 和质量门禁。详见 [架构文档](docs/architecture.md) 与 [变更记录](CHANGELOG.md)。它是生产流程编排底座，不是已完成的全自动高精度图生 3D 系统。
 
 ## 1. 设计目标
 
@@ -501,7 +501,7 @@ Agent 标准流程：读规则和 design.json → doctor/plan → 新建 run →
 
 ## 11. 开发与测试
 
-源码布局（v0.3.3；模板及日志见文末）：
+源码布局（v0.4.0；模板、日志及 Registry 见文末）：
 
 ```text
 fdm-cli/
@@ -539,7 +539,7 @@ v0.3.0 在 Linux Python 3.13 沙盒成功安装并通过 9 项单元测试，以
 
 ## 12. 已知限制与 Roadmap
 
-| 模块 | v0.3.3 状态 / 后续目标 |
+| 模块 | v0.4.0 状态 / 后续目标 |
 |---|---|
 | CLI / Project / Run | 已实现，原始包基础测试通过 |
 | ComfyUI Adapter | 已实现协议调用，待真实 Workflow 联调 |
@@ -549,7 +549,8 @@ v0.3.0 在 Linux Python 3.13 沙盒成功安装并通过 9 项单元测试，以
 | 语义分色、多色 3MF 转换 | P0 待开发 |
 | 3MF / STL / G-code Validator | 已拒绝退化三角形、空面及无 E 运动指令的 G-code；完整制造验证待完善 |
 | 机器可读状态协议 | P1：区分完成、阻塞、失败 |
-| Workflow Registry / Engine Manager | 待开发 |
+| ComfyUI Workflow Registry | 已实现版本化注册、契约、绑定与预检；真实工作流待验收 |
+| Engine Manager | 服务启停、节点安装及算力调度待开发 |
 | 自动拆件、装配与云 GPU 调度 | 待开发 |
 | GitHub Actions / Wheel | 已配置跨平台回归工作流；本地 wheel 构建通过，远端结果待验证 |
 
@@ -674,3 +675,7 @@ fdm smoke --help
 ```
 
 具体配置、三款真实软件的 smoke 验收方式、保留策略与安全边界见 [docs/maintenance.md](docs/maintenance.md)。本地 32 项测试通过，外部软件实机测试尚未执行；远端 CI 以 Actions 为准。
+
+## v0.4.0 ComfyUI Workflow Registry
+
+优先使用版本化工作流，而不是为每个项目复制或硬编码节点 ID。新增 `fdm workflow inspect/register/list/show/check/bind`，支持固定版本、API/UI JSON 原件、命名契约、SHA256、节点目录预检及 Run 快照。旧 API JSON 直连方式仍可使用。详见 [Workflow Registry](docs/workflow-registry.md)，包括从真实 Pixal3D API 导出到项目执行的完整步骤。示例 ID 不代表已验证的 Pixal3D 工作流。

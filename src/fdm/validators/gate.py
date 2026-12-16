@@ -6,6 +6,7 @@ from ..core.artifact import checked_artifacts, files
 from .structure import check_stage
 from ..core.v3 import is_v3, verify_saved_outputs
 from ..slicing.evidence import verify_slice_evidence
+from ..adapters.recolor import verify_recolor_evidence
 from ..core.diagnostics import event
 S=C.STAGES
 
@@ -41,6 +42,11 @@ def report(r,m):
             checks['slice_evidence'] = verify_slice_evidence(r, m, pipe)
         except (ValueError, OSError, KeyError, TypeError) as exc:
             issues.append('Slice audit provenance: ' + str(exc))
+    if v3 and pipe.get('route') == 'recolor':
+        try:
+            checks['recolor_evidence'] = verify_recolor_evidence(r, m, pipe)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            issues.append('Recolor provenance: ' + str(exc))
     if m['stages']['review' if v3 else S[-1]]['status']!='approved':
         issues.append('Final human review missing')
     return {'run':m['id'],'ok':not issues,'issues':issues,'checks':checks,'limits':'Structural checks only; not a proof of watertightness, likeness, material mapping, or printability.'}

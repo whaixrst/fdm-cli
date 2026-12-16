@@ -68,6 +68,20 @@ fdm resume examples/panda --run $RUN_ID --until plan --verbose
 
 如制造方案返回 `manual_required`，表示当前模型不符合受支持算子的自动执行条件。**CLI 会明确停止后续自动制造，保留所有分析产物**，不能通过跳过校验继续发布。
 
+### 项目会话与恢复
+
+每个 Project 有独立的持久 Session，保留当前 Run、历史 Run、阶段进度和备注。重新打开 PowerShell 后直接恢复：
+
+```powershell
+fdm session panda/huahua                 # 显示所有阶段和当前阶段
+fdm session panda/huahua --new-run       # 在项目会话下开始新的实验
+fdm session panda/huahua --resume        # 恢复当前 Run
+fdm session panda/huahua --note "保留原始纹理与五官比例"
+fdm session panda/huahua --context       # 导出给 Codex/Grok/Trae 的上下文
+```
+
+Session 保存的是工程状态与备注；外部大模型客户端的原始聊天记录仍由各客户端管理。详情见 [项目会话](docs/session.md)。
+
 ### 运行进度与结果查询
 
 执行时会显示当前 Stage、适配器、完成耗时和各个产物的完整路径；ComfyUI 推理期间每隔约 20 秒提示仍在等待。查看某次 Run 的所有阶段、分析指标、制造方案、阻断原因和日志目录：

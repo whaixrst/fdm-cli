@@ -112,6 +112,18 @@ fdm approve testing/demo --run $RUN_ID package --by owner --note "已检查 Bamb
 fdm resume testing/demo --run $RUN_ID --until slice-audit --verbose
 ```
 
+### 项目会话与断点恢复
+
+一个模型对应一个持久的 Project Session。Session 包含当前选中 Run、历史版本、人工备注，以及从各次 Run 记录的阶段变更。重新打开终端时可以执行：
+
+```powershell
+fdm session testing/demo
+fdm session testing/demo --resume
+fdm session testing/demo --context
+```
+
+Run 可恢复，但人工关卡不会自动批准。当前版本保存的是工程会话，不会自动读取 Codex / Grok 的聊天历史。参见 [Session 设计与命令](session.md)。
+
 ### 实时进度、产物与问题说明
 
 `fdm run` / `fdm resume` 现在直接显示 **当前阶段编号、引擎、输出文件的绝对路径、处理耗时以及制造方案结论**。例如 ComfyUI 正在执行时，控制台每隔约 20 秒提示仍在等待，避免长时间无输出。

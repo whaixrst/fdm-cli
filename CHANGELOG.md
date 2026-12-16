@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 (proposed — project sessions and CLI visibility)
+
+- Introduce a persistent project-scoped Session with active-Run selection, historical Run states, appended timeline/decisions, automatic adoption of existing projects, and an Agent context export.
+- Display the complete pipeline stage table in session views and run/resume output; highlight the current stage and manual/failed boundaries.
+
 ## 1.2.0 (proposed — CLI visibility and operator experience)
 
 - Real-time stage index, status, adapter, elapsed time and absolute output paths in `fdm run`/`fdm resume`; periodic ComfyUI wait status while inference is running.

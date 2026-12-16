@@ -6,6 +6,8 @@ engine. Scripts may not execute arbitrary operations supplied by an Agent.
 from hashlib import sha256
 from pathlib import Path
 
+from .manufacturability import profile_config, inspect_risks
+
 ANALYSIS = 'fdm.dfam.analysis.v1'
 PLAN = 'fdm.dfam.plan.v1'
 VERIFICATION = 'fdm.dfam.verification.v1'
@@ -30,16 +32,19 @@ def file_sha(path):
 def check_policy(value):
     if value is None:
         value = {}
-    if not isinstance(value, dict) or set(value) - {'max_components', 'require_closed', 'max_degenerate_faces'}:
+    if not isinstance(value, dict) or set(value) - {'max_components', 'require_closed', 'max_degenerate_faces', 'manufacturability'}:
         raise ValueError('Invalid DFAM policy')
     result = {'max_components': 1, 'require_closed': True, 'max_degenerate_faces': 0}
     result.update(value)
-    if type(result['max_components']) is not int or result['max_components'] < 1:
-        raise ValueError('max_components must be a positive integer')
+    if result['max_components'] is not None and (
+            type(result['max_components']) is not int or result['max_components'] < 1):
+        raise ValueError('max_components must be a positive integer or null')
     if type(result['require_closed']) is not bool:
         raise ValueError('require_closed must be boolean')
     if type(result['max_degenerate_faces']) is not int or result['max_degenerate_faces'] < 0:
         raise ValueError('max_degenerate_faces must be a nonnegative integer')
+    if 'manufacturability' in value:
+        result['manufacturability'] = profile_config(value['manufacturability'])
     return result
 
 
@@ -66,6 +71,10 @@ def validate_options(options):
         if Path(x['path']).suffix.lower() != expected[x['role']]:
             raise ValueError('DFAM output extension mismatch for ' + x['role'])
     check_policy(options.get('policy'))
+    if 'manufacturability' in options:
+        if operation not in ('analyze', 'verify'):
+            raise ValueError('Manufacturability profile belongs to analyze or verify')
+        profile_config(options['manufacturability'])
 
 
 def assess(report, policy):
@@ -80,7 +89,7 @@ def assess(report, policy):
     if summary['objects'] == 0 or summary['faces'] == 0:
         raise ValueError('DFAM analysis contains no mesh geometry')
     failures = []
-    if summary['components'] > policy['max_components']:
+    if policy['max_components'] is not None and summary['components'] > policy['max_components']:
         failures.append('too_many_components')
     if policy['require_closed'] and summary['non_manifold_edges'] > 0:
         failures.append('non_manifold_edges')
@@ -95,12 +104,14 @@ def make_plan(report, source_sha, analysis_sha, policy):
     if report.get('source_sha256') != source_sha:
         raise ValueError('Analysis source hash differs from source GLB')
     issues = assess(report, policy)
+    risks = inspect_risks(report, policy.get('manufacturability'))
+    blockers = issues + [risk['kind'] for risk in risks]
     return {
         'schema': PLAN, 'version': __version__,
         'source_sha256': source_sha, 'analysis_sha256': analysis_sha,
-        'decision': 'manual_required' if issues else 'automatic_conservative',
-        'operations': [] if issues else list(SAFE_OPERATIONS),
-        'policy': policy, 'blockers': issues,
+        'decision': 'manual_required' if blockers else 'automatic_conservative',
+        'operations': [] if blockers else list(SAFE_OPERATIONS),
+        'policy': policy, 'blockers': blockers, 'manufacturing_risks': risks,
         'limitations': ['No automatic part segmentation or semantic rebuilding',
                         'Scale/unit calibration not verified',
                         'Wall thickness, supports and texture fidelity not verified',
@@ -117,6 +128,8 @@ def validate_plan(plan, source_sha):
             or len(set(plan['operations'])) != len(plan['operations'])):
         raise ValueError('Invalid, stale, or unsupported manufacturing plan')
     policy = check_policy(plan.get('policy'))
+    if (plan.get('blockers') and plan['decision'] != 'manual_required'):
+        raise ValueError('Manufacturing plan cannot ignore recorded blockers')
     if (plan['decision'] == 'manual_required' and plan['operations']
             or plan['decision'] == 'automatic_conservative'
             and tuple(plan['operations']) != SAFE_OPERATIONS):
@@ -131,13 +144,18 @@ def make_verification(scan, model_sha, plan_sha, plan):
         raise ValueError('Verification scan does not match manufactured model')
     policy = validate_plan(plan, plan['source_sha256'])
     issues = assess(scan, policy)
+    risks = inspect_risks(scan, policy.get('manufacturability'))
     return {
         'schema': VERIFICATION, 'topology_ok': not issues, 'issues': issues,
+        'manufacturing_screening_ok': not issues and not risks,
+        'manufacturing_risks': risks,
         'manufactured_sha256': model_sha, 'plan_sha256': plan_sha,
         'summary': scan['summary'],
         'printability_verified': False,
         'checks': {'topology': 'checked', 'dimensions_mm': 'not_checked',
                    'wall_thickness': 'not_checked', 'self_intersection': 'not_checked',
                    'overhangs': 'not_checked', 'color_fidelity': 'not_checked',
-                   'slice': 'not_checked'},
+                   'slice': 'not_checked',
+                   'component_role': 'not_checked',
+                   'support_accessibility': 'not_checked'},
     }

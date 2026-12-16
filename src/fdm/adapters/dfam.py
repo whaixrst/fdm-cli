@@ -1,5 +1,4 @@
 """DFAM v0.6 adapter: typed Run artifacts -> bounded plan -> Blender -> recheck."""
-import json
 from pathlib import Path
 
 from ..adapters.base import EngineAdapter

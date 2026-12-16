@@ -4,7 +4,6 @@ Blender calls are replaced with a small deterministic fixture here. They are
 not evidence that the real Blender or a P3C printer was exercised.
 """
 import contextlib
-import copy
 import io
 import json
 import os

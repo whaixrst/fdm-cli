@@ -130,6 +130,45 @@ class PlanContract(unittest.TestCase):
         rejected = make_plan_v2(scan, file_sha(self.source), 'a' * 64, {}, {})
         self.assertEqual(rejected['decision'], 'manual_required')
 
+    def test_split_parts_must_each_remain_watertight(self):
+        before = mock_scan(self.source, split=True)
+        plan = make_plan_v2(
+            before, file_sha(self.source), 'a' * 64, {}, {
+                'allow_split_disconnected': True,
+                'acknowledge_multibody': True,
+            })
+        model = Path(self.tmp.name) / 'split.glb'
+        model.write_bytes(glb_fixture('g'))
+        after = mock_scan(model, after=True, split=True)
+        after['objects'] = [
+            {'object': str(index), 'faces': 12, 'components': 1,
+             'boundary_edges': 0, 'non_manifold_edges': 0}
+            for index in range(2)
+        ]
+        trace = {
+            'schema': EXECUTION_V2, 'output_sha256': file_sha(model),
+            'plan_sha256': 'b' * 64,
+            'operations_applied': ['split_disconnected'],
+            'material_slots_preserved': True,
+            'uv_layers_preserved': True,
+        }
+        good = verify_v2(before, after, trace, plan, file_sha(model), 'b' * 64)
+        self.assertTrue(good['operation_effective'], good['issues'])
+        after['objects'][1]['boundary_edges'] = 8
+        after['objects'][1]['non_manifold_edges'] = 8
+        after['summary']['boundary_edges'] = 8
+        after['summary']['non_manifold_edges'] = 8
+        result = verify_v2(before, after, trace, plan, file_sha(model), 'b' * 64)
+        self.assertFalse(result['operation_effective'])
+        self.assertIn('split_parts_not_closed_or_degenerate', result['issues'])
+        after['objects'][1]['boundary_edges'] = 0
+        after['objects'][1]['non_manifold_edges'] = 0
+        after['summary']['boundary_edges'] = 0
+        after['summary']['non_manifold_edges'] = 0
+        after['summary']['degenerate_faces'] = 2
+        result = verify_v2(before, after, trace, plan, file_sha(model), 'b' * 64)
+        self.assertFalse(result['operation_effective'])
+
     def test_verification_rejects_ineffective_or_uncolored_output(self):
         before = mock_scan(self.source)
         p = make_plan_v2(before, file_sha(self.source), 'a' * 64, {}, {

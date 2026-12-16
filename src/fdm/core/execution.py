@@ -12,7 +12,7 @@ from ..adapters.registry import run_adapter, get_adapter
 from ..validators.structure import check_stage
 from .v3 import is_v3, stage_order, stage_name, require_dependencies, check_outputs
 from .run_view import (print_stage_start, print_stage_done, plan_detail,
-                       print_plan, run_snapshot, print_report)
+                       print_plan, run_snapshot)
 S = C.STAGES
 
 
@@ -58,14 +58,21 @@ def execute(a,only=None):
             if kind == 'dfam' and c.get('operation') in ('manufacture', 'manufacture_v2'):
                 plan = plan_detail(r, m, pipe)
                 if plan and plan.get('decision') == 'manual_required':
-                    m['status'] = 'blocked'
+                    # Preserve the established CLI contract: requesting an
+                    # unsafe manufacture returns nonzero and records FAILED.
+                    # Planning itself remains a completed, useful stage.
+                    reason = ('Manufacture blocked by plan: ' +
+                              ', '.join(plan.get('blockers', [])))
+                    rec.update(status='failed', error=reason)
+                    m['status'] = 'failed'
                     save(r, m)
                     print('\nMANUAL GEOMETRY REVIEW REQUIRED')
                     print_plan(plan)
-                    print('Inspect: ' + str(plan.get('path', 'plan/manufacturing-plan.json')))
-                    print('Report: fdm report ' + a.project + ' --run ' + a.run)
-                    event('run.state', status='blocked', reason='manual_manufacturing_required')
-                    return
+                    print('  Inspect: ' + str(plan.get('path', 'plan/manufacturing-plan.json')))
+                    print('  Report: fdm report ' + a.project + ' --run ' + a.run)
+                    event('stage.failed', level='ERROR', stage=s,
+                          reason='manual_manufacturing_required')
+                    raise ValueError(reason)
             if kind=='skip':
                 if files(r/s):
                     raise ValueError('Skipped stage contains files: '+s)
@@ -113,12 +120,16 @@ def execute(a,only=None):
                 manual_plan = print_stage_done(s, r, m, pipe,
                                               round((time.monotonic()-started)*1000))
                 if manual_plan:
+                    print('\nSTOP: the manufacturing plan requires human review.')
+                    print('  Review: ' + str(r / s / 'manufacturing-plan.json'))
+                    print('  Next: fdm report ' + a.project + ' --run ' + a.run)
+                    if position - 1 < limit:
+                        # The caller requested later stages; reject that
+                        # request rather than report a successful full run.
+                        continue
                     m['status'] = 'blocked'
                     save(r, m)
                     event('run.state', status='blocked', reason='manual_manufacturing_required')
-                    print('\nSTOP: no approved automatic manufacturing operation for this model.')
-                    print('  Review: ' + str(r / s / 'manufacturing-plan.json'))
-                    print('  Next: fdm report ' + a.project + ' --run ' + a.run)
                     return
             except Exception as e:
                 print('\n[' + s.upper() + '] FAILED: ' + str(e))

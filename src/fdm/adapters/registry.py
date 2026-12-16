@@ -6,10 +6,11 @@ from .bambu.adapter import BambuAdapter
 from .command import CommandAdapter
 from .dfam import DFAMAdapter
 from .parts import PartsAdapter
+from .slicer_audit import SlicerAuditAdapter
 from ..core.runtime import config, ctx, expand
 from ..core.diagnostics import event, stage_scope
 
-ADAPTERS = {'comfy':ComfyUIAdapter(), 'blender':BlenderAdapter(), 'bambu':BambuAdapter(), 'command':CommandAdapter(), 'dfam':DFAMAdapter(), 'parts':PartsAdapter()}
+ADAPTERS = {'comfy':ComfyUIAdapter(), 'blender':BlenderAdapter(), 'bambu':BambuAdapter(), 'command':CommandAdapter(), 'dfam':DFAMAdapter(), 'parts':PartsAdapter(), 'slice-audit':SlicerAuditAdapter()}
 
 def get_adapter(kind):
     try:

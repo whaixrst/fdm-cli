@@ -1,0 +1,85 @@
+"""P2 actual toolpath evidence: synthetic valid 3MF vs malicious cases."""
+from pathlib import Path
+import tempfile
+import unittest
+import zipfile
+
+from fdm.slicing.audit import audit_3mf
+from fdm.adapters.slicer_audit import SlicerAuditAdapter
+from fdm.core.common import load
+from fdm.core.v3 import validate_pipeline
+from fdm.resources import __file__ as resources
+
+
+GCODE = ''';LAYER_CHANGE
+G1 Z0.2
+G1 X1.0 Y2.0 E0.30
+G1 X3.0 Y2.0
+;LAYER_CHANGE
+G1 Z0.4
+T0
+G1 X2.0 Y2.0 E0.10
+'''
+
+
+def make_3mf(path, gcode=GCODE):
+    with zipfile.ZipFile(path, 'w') as archive:
+        archive.writestr('[Content_Types].xml', '<Types/>')
+        archive.writestr('3D/3dmodel.model',
+                         '<model><resources><object id="1"><mesh><vertices>'
+                         '<vertex x="0" y="0" z="0"/>'
+                         '<vertex x="1" y="0" z="0"/>'
+                         '<vertex x="0" y="1" z="0"/>'
+                         '</vertices><triangles><triangle v1="0" v2="1" v3="2"/>'
+                         '</triangles></mesh></object></resources>'
+                         '<build><item objectid="1"/></build></model>')
+        archive.writestr('Metadata/plate_1.gcode', gcode)
+
+
+class ToolpathAudit(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.model = Path(self.temp.name) / 'sliced.3mf'
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_real_embedded_gcode_evidence(self):
+        make_3mf(self.model)
+        report = audit_3mf(self.model, 'a' * 64)
+        self.assertTrue(report['basic_toolpath_ok'])
+        self.assertGreaterEqual(report['extrusion_parameter_commands'], 2)
+        self.assertEqual(report['tool_ids_in_T_commands'], [0])
+        self.assertEqual(report['inferred_layer_count'], 2)
+        self.assertFalse(report['printability_verified'])
+        self.assertTrue(report['human_review_required'])
+
+    def test_empty_or_comment_only_toolpath_blocked(self):
+        for source in (';LAYER_CHANGE\n;G1 X1 E0.5\n',
+                       'G0 X1\nG1 X2\n', ''):
+            with self.subTest(gcode=source):
+                make_3mf(self.model, source)
+                with self.assertRaises(ValueError):
+                    audit_3mf(self.model, 'a' * 64)
+
+    def test_tool_and_layer_limits(self):
+        make_3mf(self.model, GCODE.replace('T0', 'T9'))
+        with self.assertRaisesRegex(ValueError, 'Tool ID'):
+            audit_3mf(self.model, 'a' * 64, max_tool=7)
+        make_3mf(self.model, GCODE.replace(';LAYER_CHANGE\n', ''))
+        report = audit_3mf(self.model, 'a' * 64, min_layer_count=3)
+        self.assertFalse(report['basic_toolpath_ok'])
+
+    def test_pipeline_adapter_contract(self):
+        root = Path(resources).parent
+        pipe = load(root / 'templates/workspace/workflows/pipelines/operators.v3.json')
+        validate_pipeline(pipe, 'reconstruction')
+        self.assertEqual(pipe['stages']['slice-audit']['kind'], 'slice-audit')
+        options = pipe['stages']['slice-audit']
+        SlicerAuditAdapter.validate_stage(options)
+        with self.assertRaises(ValueError):
+            SlicerAuditAdapter.validate_stage({**options, 'max_tool': -1})
+
+
+if __name__ == '__main__':
+    unittest.main()

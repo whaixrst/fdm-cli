@@ -79,6 +79,27 @@ class BlenderOperatorLive(unittest.TestCase):
             self.assertFalse(verified['printability_verified'])
             return initial, after, execution
 
+    def test_export_real_independent_part_and_material_mapping(self):
+        from fdm.parts.contracts import verify_manifest
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'source.glb'
+            part_dir = root / 'parts'
+            manifest_path = root / 'parts.json'
+            configuration = root / 'material-config.json'
+            configuration.write_text(json.dumps({
+                'material_map': {'Test_Color': 'pla-red'},
+                'filaments': {'pla-red': {'material': 'PLA', 'color_hex': '#C45A4B'}}
+            }))
+            self.run_blender(FIXTURE, 'sheet', source)
+            self.run_blender(ROOT / 'src/fdm/parts/blender_worker.py',
+                             source, part_dir, manifest_path, configuration)
+            manifest = verify_manifest(manifest_path)
+            self.assertEqual(len(manifest['parts']), 1)
+            self.assertTrue(manifest['all_materials_mapped'])
+            self.assertFalse(manifest['assembly_verified'])
+            self.assertTrue((part_dir / 'part-001.glb').is_file())
+
     def test_solidify_an_actual_open_sheet(self):
         before, after, trace = self.exercise('sheet', {
             'allow_solidify_open_sheet': True, 'wall_thickness_mm': 1.2,

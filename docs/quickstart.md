@@ -1,6 +1,6 @@
 # FDM CLI 使用指南
 
-这份指南针对 **v1.1.0 / Windows PowerShell**，先用一个现成 GLB 验证 DFAM，再选择接入 ComfyUI。当前不保证复杂模型自动改造成可打印成品，也不会自动向打印机发送任务。
+这份指南针对 **v1.1.1 / Windows PowerShell**，先用一个现成 GLB 验证 DFAM，再选择接入 ComfyUI。当前不保证复杂模型自动改造成可打印成品，也不会自动向打印机发送任务。
 
 ## 1. 安装 CLI
 
@@ -119,6 +119,23 @@ fdm status testing/demo
 fdm next testing/demo --run $RUN_ID
 fdm validate testing/demo --run $RUN_ID
 ```
+
+**正式 Review 与 Release（完成真实预览后再执行）：**
+
+```powershell
+# 先确认真实 sliced.3mf 的模型、支撑、耗材与颜色
+fdm resume testing/demo --run $RUN_ID --until review
+
+# 在审核记录里填写真实检查结果；以下文件名只是一个例子
+Set-Content -Path ./review.md -Encoding UTF8 -Value "已核对 Bambu 切片预览、颜色和支撑；记录实际结论"
+fdm import testing/demo --run $RUN_ID review "./review.md"
+fdm approve testing/demo --run $RUN_ID review --by owner --note "完成实际切片审核"
+
+fdm validate testing/demo --run $RUN_ID
+fdm release testing/demo --run $RUN_ID --version v1.0
+```
+
+只有 `fdm validate` 成功并且所有必要审核都通过，才允许 Release。**v1.1.1 还会重新核对当前切片文件和切片审计报告是否属于同一份产物**；使用旧 Run 的审计报告不能替代新版审计，必要时请新建 Run。
 
 ## 5. 进阶：让 ComfyUI 自动生成 `source.glb`
 

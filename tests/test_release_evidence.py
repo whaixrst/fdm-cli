@@ -15,6 +15,7 @@ from fdm.core.artifact import entries, sha
 from fdm.core.v3 import check_outputs, validate_pipeline
 from fdm.validators.gate import report
 from fdm.core.release import release, compare
+from fdm.core.execution import import_artifacts
 from fdm.core.agent_handoff import next_action
 from fdm.slicing.audit import audit_3mf
 
@@ -185,6 +186,16 @@ class ReleaseEvidence(unittest.TestCase):
         self.m['stages']['slice-audit']['manual_override'] = True
         outcome = report(self.r, self.m)
         self.assertFalse(outcome['ok'])
+
+    def test_cli_refuses_manually_imported_slice_audit(self):
+        args = SimpleNamespace(project='checks/test', run='one',
+                               stage='slice-audit',
+                               files=[str(self.r / 'slice-audit/slice-validation.json')])
+        with patch('fdm.core.execution.C.workspace', return_value=self.workspace), \
+                patch('fdm.core.execution.get',
+                      return_value=(self.workspace, self.p, self.r, self.m, self.pipe)):
+            with self.assertRaisesRegex(ValueError, 'cannot be imported manually'):
+                import_artifacts(args)
 
     def test_compare_supports_non_legacy_stage_ids(self):
         other = dict(self.m)

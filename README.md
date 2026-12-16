@@ -152,6 +152,8 @@ generate → analyze → plan → manufacture → verify
 
 ## 典型工作方式
 
+**已有单色 3MF → 多色 3MF（Recolor v1）**：使用 `fdm new <model> --route recolor`，基于已配准的透明参考图为原始网格分配原生 Bambu 面级颜色，保留几何并复用切片与审核。当前只支持单网格单实例、整面涂装，尚未完成自动配准和实机验收。参见 [Recolor 操作指南](docs/recolor.md)。
+
 **已有 GLB → DFAM**：导入模型，执行 Analyze / Plan；确认安全制造方案后继续 Manufacture / Verify。适合作为第一轮本机联调与几何算子验收。
 
 **参考图 → ComfyUI → DFAM**：注册 API Workflow 与输入/输出节点，将生成的 `source.glb` 接入同一制造流程。实际模型精度取决于工作流和模型本身，参见 [ComfyUI 集成](docs/p3-comfy-agent.md)。

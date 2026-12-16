@@ -17,7 +17,7 @@
 
 **目前建议先做：** 已有 GLB → `analyze` → `plan`，检查制造风险与可执行操作。遇到 `manual_required` 应停止自动处理，不能绕过门禁。
 
-**开始使用：** [Windows 快速开始](docs/quickstart.md) · [真实 ComfyUI 工作流接入](docs/p3-comfy-agent.md) · [详细命令](docs/fdm-workflow.md)
+**开始使用：** [Windows 快速开始](docs/quickstart.md) · [ComfyUI 接入](docs/p3-comfy-agent.md) · 命令帮助：`fdm --help`
 
 ## 二、整体架构
 

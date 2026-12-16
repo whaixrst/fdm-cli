@@ -12,7 +12,7 @@ from ..adapters.registry import run_adapter, get_adapter
 from ..validators.structure import check_stage
 from .v3 import is_v3, stage_order, stage_name, require_dependencies, check_outputs
 from .run_view import (print_stage_start, print_stage_done, plan_detail,
-                       print_plan, run_snapshot)
+                       print_plan, run_snapshot, print_progress_table)
 S = C.STAGES
 
 
@@ -41,6 +41,7 @@ def execute(a,only=None):
         print(f'FDM | {m["project"]} | Run {r.name}')
         print(f'Progress: {sum(m["stages"][n]["status"] in ("done", "approved", "skipped") for n in order)}/{len(order)} stages')
         print('Run directory: ' + str(r), flush=True)
+        print_progress_table(run_snapshot(r,m,pipe))
         for position, s in enumerate(order[:limit+1], 1):
             rec = m['stages'][s]
             c = pipe['stages'][s]
@@ -92,6 +93,7 @@ def execute(a,only=None):
                 print('  ' + c.get('description', 'Manual stage'))
                 print('  Import: fdm import ' + a.project + ' --run ' + a.run + ' ' + s + ' FILE')
                 print('  Report: fdm report ' + a.project + ' --run ' + a.run)
+                print_progress_table(run_snapshot(r,m,pipe))
                 return
             if status=='pending' and files(r/s):
                 raise ValueError('Untracked stage files; move them out and import explicitly: '+s)
@@ -122,7 +124,8 @@ def execute(a,only=None):
                 if manual_plan:
                     print('\nSTOP: the manufacturing plan requires human review.')
                     print('  Review: ' + str(r / s / 'manufacturing-plan.json'))
-                    print('  Next: fdm report ' + a.project + ' --run ' + a.run)
+                    print('  Next: fdm session ' + a.project)
+                    print_progress_table(run_snapshot(r,m,pipe))
                     if position - 1 < limit:
                         # The caller requested later stages; reject that
                         # request rather than report a successful full run.
@@ -147,6 +150,7 @@ def execute(a,only=None):
         print('  Completed: ' + str(run_snapshot(r, m, pipe)['completed']) +
               '/' + str(len(order)) + ' stages')
         print('  Report: fdm report ' + a.project + ' --run ' + a.run)
+        print_progress_table(run_snapshot(r,m,pipe))
 
 
 def import_artifacts(a):

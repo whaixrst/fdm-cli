@@ -23,6 +23,8 @@ def new(a):
     data.update(id=f'{series}/{name}', title=a.title or name, route=a.route)
     dump(p/'design.json', data)
     install_file('project', 'AGENTS.md', p/'AGENTS.md')
+    from .session import ensure
+    ensure(p)
     event('project.created',project_id=f'{series}/{name}',route=a.route)
     print(f'Created {series}/{name}: {p}')
 
@@ -49,6 +51,8 @@ def new_run(a):
         shutil.rmtree(r)
         raise
     bind_run(r)
+    from .session import record_new_run
+    record_new_run(p,r.name)
     event('run.created',route=a.route or design['route'])
     print(f'Run created: {r}')
     return r

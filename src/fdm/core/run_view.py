@@ -168,6 +168,22 @@ def print_analysis(analysis):
     print('  NOTE: Geometry screening is not proof of visual fidelity or printability.')
 
 
+def print_progress_table(data):
+    """Show every stage and highlight the effective current stage."""
+    current=data.get('current_stage')
+    print(f"\nSTAGES  {data['completed']}/{data['total']} completed | Current: {current or 'complete'}")
+    print('       STAGE                 STATE              OUTPUTS')
+    print('  ' + '-'*62)
+    for row in data['stages']:
+        mark='>>' if row['id']==current else '  '
+        state=STATUS.get(row['status'],str(row['status']).upper())
+        if row['id']==current and data.get('plan') and data['plan'].get('decision')=='manual_required':
+            state='MANUAL REQUIRED'
+        duration='  '+row['duration'] if row.get('duration') else ''
+        print(f"  {mark} {row['number']:02}/{data['total']:02}  {row['id']:<21} {state:<18} {len(row['artifacts'])}{duration}")
+    print('  ' + '-'*62)
+
+
 def print_report(data, next_step=None):
     print('\nFDM RUN REPORT')
     print('  Project: ' + str(data['project']))
@@ -175,15 +191,14 @@ def print_report(data, next_step=None):
     print(f"  Progress: {data['completed']}/{data['total']} stages | Run state: {data['status']}")
     print('  Current: ' + (str(data['current_stage']) if data['current_stage'] else 'All stages complete'))
     print('  Run files: ' + data['run_dir'])
-    print('  ' + '-' * 65)
+    print_progress_table(data)
+    print('\nSTAGE ARTIFACTS / ERRORS')
     for stage in data['stages']:
-        time_info = ('  ' + stage['duration']) if stage['duration'] else ''
-        print(f"  {stage['number']:02}/{data['total']:02}  {stage['id']:<18} {STATUS.get(stage['status'], stage['status'].upper())}{time_info}")
         for art in stage['artifacts']:
             validity = '' if art['valid'] else ' [CHANGED / MISSING]'
-            print('       -> ' + art['path'] + ' (' + bytes_text(art['bytes']) + ')' + validity)
+            print('  ' + art['path'] + ' (' + bytes_text(art['bytes']) + ')' + validity)
         if stage['error']:
-            print('       ERROR: ' + str(stage['error']))
+            print('  ' + stage['id'] + ': ERROR ' + str(stage['error']))
     if data['analysis']:
         print('\nANALYSIS')
         print_analysis(data['analysis'])

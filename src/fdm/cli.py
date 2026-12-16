@@ -51,6 +51,8 @@ def main(argv=None):
     from .core.workflow_commands import add_commands
     register(sp)
     add_commands(sp)
+    from .core.session import add_commands as session_commands
+    session_commands(sp)
     for parser in sp.choices.values():
         parser.add_argument('--verbose', action='store_true', default=argparse.SUPPRESS, help='Echo diagnostic events to stderr')
     args=ap.parse_args(argv)

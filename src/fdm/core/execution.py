@@ -11,6 +11,8 @@ from .diagnostics import event, error_fields
 from ..adapters.registry import run_adapter, get_adapter
 from ..validators.structure import check_stage
 from .v3 import is_v3, stage_order, stage_name, require_dependencies, check_outputs
+from .run_view import (print_stage_start, print_stage_done, plan_detail,
+                       print_plan, run_snapshot, print_report)
 S = C.STAGES
 
 
@@ -36,7 +38,10 @@ def execute(a,only=None):
         until = only or getattr(a,'until',None)
         order=stage_order(pipe)
         limit = order.index(stage_name(pipe,until)) if until else len(order)-1
-        for s in order[:limit+1]:
+        print(f'FDM | {m["project"]} | Run {r.name}')
+        print(f'Progress: {sum(m["stages"][n]["status"] in ("done", "approved", "skipped") for n in order)}/{len(order)} stages')
+        print('Run directory: ' + str(r), flush=True)
+        for position, s in enumerate(order[:limit+1], 1):
             rec = m['stages'][s]
             c = pipe['stages'][s]
             kind, status = c['kind'], rec['status']
@@ -48,6 +53,19 @@ def execute(a,only=None):
             if status=='skipped':
                 continue
             require_dependencies(r,m,pipe,s)
+            # A successfully executed planner may legitimately refuse automatic
+            # manufacturing. Treat this as an actionable stop, not a failed job.
+            if kind == 'dfam' and c.get('operation') in ('manufacture', 'manufacture_v2'):
+                plan = plan_detail(r, m, pipe)
+                if plan and plan.get('decision') == 'manual_required':
+                    m['status'] = 'blocked'
+                    save(r, m)
+                    print('\nMANUAL GEOMETRY REVIEW REQUIRED')
+                    print_plan(plan)
+                    print('Inspect: ' + str(plan.get('path', 'plan/manufacturing-plan.json')))
+                    print('Report: fdm report ' + a.project + ' --run ' + a.run)
+                    event('run.state', status='blocked', reason='manual_manufacturing_required')
+                    return
             if kind=='skip':
                 if files(r/s):
                     raise ValueError('Skipped stage contains files: '+s)
@@ -63,7 +81,10 @@ def execute(a,only=None):
                 save(r,m)
                 event('stage.blocked',stage=s,adapter=kind,action='import/approve')
                 event('run.state',status='blocked')
-                print(f'WAIT {s}: {c.get("description", "manual stage")}; fdm import / approve')
+                print(f'\n[{position:02}/{len(order):02}] {s.upper()} | WAITING FOR HUMAN REVIEW')
+                print('  ' + c.get('description', 'Manual stage'))
+                print('  Import: fdm import ' + a.project + ' --run ' + a.run + ' ' + s + ' FILE')
+                print('  Report: fdm report ' + a.project + ' --run ' + a.run)
                 return
             if status=='pending' and files(r/s):
                 raise ValueError('Untracked stage files; move them out and import explicitly: '+s)
@@ -72,6 +93,7 @@ def execute(a,only=None):
                     raise ValueError('External stage interrupted/failed; verify it stopped, then resume --retry or create new run')
                 _archive(r,s,rec)
                 save(r,m)
+            print_stage_start(s, position, len(order), kind)
             rec.update(status='running',started_at=now())
             m['status']='running'
             save(r,m)
@@ -88,8 +110,20 @@ def execute(a,only=None):
                 rec.pop('error',None)
                 save(r,m)
                 event('stage.completed',stage=s,adapter=kind,duration_ms=round((time.monotonic()-started)*1000),artifact_count=len(rec['artifacts']),artifact_bytes=sum(x['bytes'] for x in rec['artifacts']))
-                print('DONE '+s)
+                manual_plan = print_stage_done(s, r, m, pipe,
+                                              round((time.monotonic()-started)*1000))
+                if manual_plan:
+                    m['status'] = 'blocked'
+                    save(r, m)
+                    event('run.state', status='blocked', reason='manual_manufacturing_required')
+                    print('\nSTOP: no approved automatic manufacturing operation for this model.')
+                    print('  Review: ' + str(r / s / 'manufacturing-plan.json'))
+                    print('  Next: fdm report ' + a.project + ' --run ' + a.run)
+                    return
             except Exception as e:
+                print('\n[' + s.upper() + '] FAILED: ' + str(e))
+                print('  Run logs: ' + str(r / 'logs'))
+                print('  Inspect: fdm report ' + a.project + ' --run ' + a.run)
                 rec.update(status='failed',error=str(e))
                 m['status']='failed'
                 save(r,m)
@@ -98,7 +132,10 @@ def execute(a,only=None):
         m['status']='completed' if all(v['status'] in ('done','approved','skipped') for v in m['stages'].values()) else 'paused'
         save(r,m)
         event('run.state',status=m['status'])
-        print(m['status'])
+        print('\nRun status: ' + m['status'])
+        print('  Completed: ' + str(run_snapshot(r, m, pipe)['completed']) +
+              '/' + str(len(order)) + ' stages')
+        print('  Report: fdm report ' + a.project + ' --run ' + a.run)
 
 
 def import_artifacts(a):

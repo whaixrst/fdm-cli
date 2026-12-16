@@ -97,18 +97,23 @@ def comfy(w,r,s,c,cfg,m):
         rec['submission_uncertain']=False
         save(r,m)
         event('comfy.submit.accepted',stage=s,prompt_id=pid)
+        print('  ComfyUI: task accepted; waiting for inference (prompt=' + pid[:12] + '...)', flush=True)
     deadline=time.monotonic()+timeout
+    started_poll=time.monotonic()
     poll=0
     while time.monotonic()<deadline:
         poll+=1
         h=jreq(base,'/history/'+quote(pid,safe='')).get(pid)
         event('comfy.poll',level='DEBUG',stage=s,prompt_id=pid,attempt=poll,history_available=bool(h))
+        if poll % 10 == 0 and not h:
+            print(f'  ComfyUI: still running ({int(time.monotonic()-started_poll)}s elapsed; {poll} checks)', flush=True)
         if h:
             C.dump(r/('history.'+s+'.json'),h)
             st=h.get('status',{})
             if st.get('status_str')!='success' or not st.get('completed'):
                 raise ValueError('ComfyUI execution failed; inspect history; use new run')
             event('comfy.execution.completed',stage=s,prompt_id=pid,poll_count=poll)
+            print('  ComfyUI: inference completed; collecting model files...', flush=True)
             break
         time.sleep(2)
     else:

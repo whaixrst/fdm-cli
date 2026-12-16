@@ -66,5 +66,13 @@ def status(a):
         if runs:
             m=load(runs[0])
             print(f"  latest={m['id']}  status={m['status']}")
-            for s,v in m['stages'].items():
-                print(f"  {s}: {v['status']} ({len(v['artifacts'])} artifacts)")
+            from .run_view import run_snapshot, plan_detail, print_plan
+            pipe = load(runs[0].parent / 'pipeline.snapshot.json')
+            view = run_snapshot(runs[0].parent, m, pipe)
+            print(f"  Progress: {view['completed']}/{view['total']} stages")
+            for row in view['stages']:
+                print(f"  {row['number']:02}/{view['total']:02} {row['id']}: {row['status']} ({len(row['artifacts'])} artifacts)")
+            plan = plan_detail(runs[0].parent, m, pipe)
+            if plan and plan.get('decision') == 'manual_required':
+                print_plan(plan)
+            print('  Detailed report: fdm report ' + d['id'] + ' --run ' + m['id'])

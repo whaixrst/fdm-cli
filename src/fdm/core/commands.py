@@ -5,6 +5,7 @@ from .pipeline import pipeline
 from .execution import execute, import_artifacts, approve
 from .release import compare, release
 from .agent_handoff import next_action
+from .run_view import run_snapshot, print_report
 from ..validators.gate import validate
 S=C.STAGES
 
@@ -16,6 +17,17 @@ def plan(a):
     print(json.dumps({'project':a.project,'design':d,'pipeline':pipe},ensure_ascii=False,indent=2))
 def agent_next(args):
     print(json.dumps(next_action(args),ensure_ascii=False,indent=2))
+
+
+def report(args):
+    from .runtime import get
+    _, _, run, manifest, pipe = get(args)
+    data = run_snapshot(run, manifest, pipe)
+    next_step = next_action(args)
+    if args.json:
+        print(json.dumps({**data, 'next': next_step}, ensure_ascii=False, indent=2))
+    else:
+        print_report(data, next_step)
 
 
 def register(sp):
@@ -43,6 +55,8 @@ def register(sp):
     p.add_argument('--note',required=True)
     cmd('validate',validate,'Check hashes and artifact structure')
     cmd('next',agent_next,'Emit read-only next-stage action as machine-readable JSON')
+    p=cmd('report',report,'Show Run progress, artifacts, checks, blockers and log paths')
+    p.add_argument('--json',action='store_true',help='Return the complete Run report as JSON for Agents')
     p=cmd('compare',compare,'Compare two runs')
     p.add_argument('--other',required=True)
     p=cmd('release',release,'Publish immutable reviewed run')

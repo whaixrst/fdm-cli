@@ -88,6 +88,7 @@ class RunVisibility(unittest.TestCase):
         self.assertIn('no_safe_geometry_operator', output)
         self.assertIn('ACTION: Manual geometry review required', output)
         self.assertIn(str(self.run / 'logs'), output)
+        self.assertEqual(self.cmd('report', 'panda/huahua'), output)
 
     def test_report_json_is_machine_readable(self):
         value = json.loads(self.cmd('report', 'panda/huahua',

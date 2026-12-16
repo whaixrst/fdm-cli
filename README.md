@@ -35,7 +35,7 @@ flowchart TD
     SL -. "制造反馈" .-> DF
 ```
 
-图中是**目标生产链路**；v0.6 实际完成范围以第 2 节为准，不应把规划中的功能理解为已经可自动执行。
+图中是**目标生产链路**；当前 v0.7 实际完成范围以第 2 节为准，不应把规划中的功能理解为已经可自动执行。
 
 ## 2. 当前实现到哪一步
 
@@ -107,7 +107,7 @@ fdm smoke --blender
 
 ```powershell
 fdm new model --series demo
-Copy-Item workflows/pipelines/dfam.v3.json projects/demo/model/pipeline.json
+Copy-Item workflows/pipelines/manufacturability.v3.json projects/demo/model/pipeline.json
 fdm new-run demo/model
 ```
 
@@ -151,7 +151,7 @@ logs/
 
 **统一处理原则：** 先检测问题和目标尺寸 → 制定带约束的制造方案 → 选择通用几何操作 → 重新检测 → 切片验证。只有当模型特征明确、通用算子无法保持设计目标时，才引入受控的局部参数化重建；无法可靠完成时明确阻断。
 
-这些是下一阶段的**设计目标**，并非 v0.6 已实现的全部能力。接口和策略见[通用可制造性设计](docs/manufacturability.md)。
+这些是通用制造策略的**目标能力**，其中几何风险筛查与策略建议已在 v0.7 落地，自动加厚、拆件和重建仍未实现。接口和策略见[通用可制造性设计](docs/manufacturability.md)。
 
 ## 5. 工程与审核规则
 

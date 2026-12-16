@@ -53,6 +53,8 @@ def measure(objects, profile):
     mins = [float('inf')] * 3
     maxs = [float('-inf')] * 3
     for obj in objects:
+        if not len(obj.data.polygons):
+            continue
         low, high = _world_bounds(obj)
         for axis in range(3):
             mins[axis] = min(mins[axis], low[axis])

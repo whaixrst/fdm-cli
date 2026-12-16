@@ -148,5 +148,11 @@ def inspect_risks(scan, profile):
              'sample_count': wall['samples'],
              'method': 'partial, approximate opposing-surface ray sampling'},
             STRATEGIES['wall_thickness_candidate']))
-    # Sampled wall estimates are incomplete even when no suspicious distance is found.
+    # A scan with no opposing hits cannot establish even a partial wall proxy.
+    if (isinstance(wall, dict) and wall.get('samples', 0) > 0
+            and wall.get('opposing_hits') == 0):
+        result.append(_issue(
+            'incomplete_analysis', {'reason': 'no_opposing_surface_samples'},
+            STRATEGIES['incomplete_analysis'], confidence='unknown'))
+    # Sampled wall estimates remain incomplete even when no suspicious distance is found.
     return result

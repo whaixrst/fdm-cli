@@ -21,6 +21,13 @@ def agent_next(args):
 
 def report(args):
     from .runtime import get
+    if args.run is None:
+        workspace = C.workspace()
+        project = C.project(workspace, args.project)
+        runs = sorted((project / 'runs').glob('*/manifest.json'))
+        if not runs:
+            raise ValueError('No Runs found; create one with fdm new-run ' + args.project)
+        args.run = runs[-1].parent.name
     _, _, run, manifest, pipe = get(args)
     data = run_snapshot(run, manifest, pipe)
     next_step = next_action(args)
@@ -55,8 +62,11 @@ def register(sp):
     p.add_argument('--note',required=True)
     cmd('validate',validate,'Check hashes and artifact structure')
     cmd('next',agent_next,'Emit read-only next-stage action as machine-readable JSON')
-    p=cmd('report',report,'Show Run progress, artifacts, checks, blockers and log paths')
+    p=sp.add_parser('report',help='Show Run progress, artifacts, checks, blockers and log paths')
+    p.add_argument('project')
+    p.add_argument('--run',help='Run ID (defaults to the latest Run for the project)')
     p.add_argument('--json',action='store_true',help='Return the complete Run report as JSON for Agents')
+    p.set_defaults(fn=report)
     p=cmd('compare',compare,'Compare two runs')
     p.add_argument('--other',required=True)
     p=cmd('release',release,'Publish immutable reviewed run')

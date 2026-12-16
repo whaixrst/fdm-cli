@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 (proposed)
+
+- Introduce versioned, executable ManufacturingPlan v2 with source/analysis hashes, object-level targets, topology preconditions, operator parameters, and validation constraints.
+- Add explicitly opted-in Blender operators for independent open-sheet solidification and acknowledged disconnected-shell separation; nonconforming geometry fails closed.
+- Re-import output GLB, compare topology changes and UV/material slot counts, emit independent verification and block failed quality gates.
+- Preserve v0.6/v0.7 pipelines; add optional operators.v3 template, deterministic CLI regression and real Blender Headless acceptance CI.
+
+
 ## 0.7.0 (proposed)
 
 - Add generic, target-size-aware DFAM screening for independent shells, bbox-based thin-feature candidates, sampled opposing-surface distances and downfacing surfaces; estimates are not manufacturing certification.

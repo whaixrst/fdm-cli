@@ -6,16 +6,16 @@
 
 ## 一、当前进度
 
-**当前版本：v0.7.0。结论：编排底座基本完成；三段式生产链路尚未实现全自动闭环。**
+**当前开发版本：v0.8.0。结论：编排底座已具备；DFAM 开始支持严格受限的实际几何修改，但三段式生产链路仍未全自动闭环。**
 
 | 环节 | 已实现 | 未实现 / 当前缺口 |
 |---|---|---|
 | **FDM Core（编排）** | Project / Run、Pipeline v3、Typed Artifact、日志、哈希、审核、Release、失败控制 | 基于真实制造结果的多轮自动迭代 |
 | **① Model Generation（生成模型）** | ComfyUI Workflow 注册、输入绑定、执行 Adapter | 默认 DFAM Pipeline 仍需**人工导入** `source.glb`；未把图片→GLB 贯通 |
-| **② DFAM（制造工程化）** | Blender 网格拓扑检测；按目标尺寸筛查薄特征、悬垂、采样厚度；风险分类与策略建议；保守清理、导出及复检 | **核心缺口：** 不能自动完成局部加厚、拆件、结构重建、装配接口、语义分色及可靠的制造质量验证 |
+| **② DFAM（制造工程化）** | Blender 网格拓扑检测；按目标尺寸筛查薄特征、悬垂、采样厚度；风险分类与策略建议；保守清理、导出及复检 | **已新增：** 独立开放薄片的整体加厚、已确认多零件的连通壳拆分（需显式配置与复检）；**尚缺：** 任意局部加厚、结构重建、装配接口、语义分色及全面制造质量验证 |
 | **③ Slicing & Validation（切片验证）** | Bambu Studio CLI Adapter、基础 3MF 结构检查、人工审核 | 打印工程仍需人工准备；缺少真实切片质量和支撑/耗材反馈闭环 |
 
-**v0.7 实际流程：**
+**当前通用模板的实际流程（仍需人工源模型和打包）：**
 
 ```text
 人工导入 source.glb → Blender 检测 → 规则生成策略 → 保守清理 / 风险阻断
@@ -57,4 +57,4 @@ flowchart TB
 - **检测 ≠ 修复，修复 ≠ 验收。** 每次操作都应有位置、参数、前后指标和外观保真证据；不可靠就阻断并进入人工旁路。
 - **保留原件，分阶段交付。** 一个模型一个 Project，每次实验一个 Run，经验证与审核的结果才可 Release。
 
-**详细说明移出首页：** [快速开始](docs/quickstart.md) · [下一阶段代码实施计划](docs/implementation-plan.md) · [通用 DFAM 设计](docs/manufacturability.md) · [Pipeline v3](docs/pipeline-v3.md) · [运维排查](docs/maintenance.md) · [更新记录](CHANGELOG.md)。
+**详细说明移出首页：** [快速开始](docs/quickstart.md) · [v0.8 几何算子](docs/dfam-operators-v0.8.md) · [下一阶段代码实施计划](docs/implementation-plan.md) · [通用 DFAM 设计](docs/manufacturability.md) · [Pipeline v3](docs/pipeline-v3.md) · [运维排查](docs/maintenance.md) · [更新记录](CHANGELOG.md)。

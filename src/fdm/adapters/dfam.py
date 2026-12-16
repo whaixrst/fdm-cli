@@ -14,6 +14,10 @@ from ..dfam.contracts import (ANALYSIS, EXECUTION, file_sha, make_plan,
 
 
 class DFAMAdapter(EngineAdapter):
+    @staticmethod
+    def validate_stage(options):
+        validate_options(options)
+
     def _input(self, context, role):
         refs = [x for x in context.options.get('inputs', []) if x['role'] == role]
         if len(refs) != 1:

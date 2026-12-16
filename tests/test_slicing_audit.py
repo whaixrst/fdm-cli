@@ -18,7 +18,7 @@ G1 X3.0 Y2.0
 ;LAYER_CHANGE
 G1 Z0.4
 T0
-G1 X2.0 Y2.0 E0.10
+G01 X2.0 Y2.0 E0.40
 '''
 
 
@@ -61,6 +61,43 @@ class ToolpathAudit(unittest.TestCase):
                 make_3mf(self.model, source)
                 with self.assertRaises(ValueError):
                     audit_3mf(self.model, 'a' * 64)
+
+    def test_z_hop_does_not_create_printing_layer(self):
+        gcode = ('G90\nM82\nG1 Z0.2\nG1 X1 Y1 E0.2\n'
+                 'G0 Z0.7 ; z hop\nG0 Z0.2\nG1 X2 Y1 E0.4\n')
+        make_3mf(self.model, gcode)
+        report = audit_3mf(self.model, 'a' * 64)
+        self.assertFalse(report['basic_toolpath_ok'])
+        self.assertEqual(report['inferred_layer_count'], 1)
+        self.assertEqual(report['gcode_files'][0]['printing_z_mm'], [0.2])
+
+    def test_two_single_layer_plates_are_not_a_two_layer_print(self):
+        gcode = 'G1 Z0.2\nG1 X1 Y1 E0.3\n'
+        make_3mf(self.model, gcode)
+        with zipfile.ZipFile(self.model, 'a') as archive:
+            archive.writestr('Metadata/plate_2.gcode', gcode)
+        report = audit_3mf(self.model, 'a' * 64)
+        self.assertEqual(len(report['gcode_files']), 2)
+        self.assertEqual([p['printing_layers'] for p in report['gcode_files']], [1, 1])
+        self.assertFalse(report['basic_toolpath_ok'])
+
+    def test_retract_prime_and_no_xy_are_not_extrusion(self):
+        gcode = ('M82\nG1 Z0.2\nG1 E-1\nG1 E0\n'
+                 'G1 Z0.4\nG1 E-2\nG1 X1 Y1 E-3\n')
+        make_3mf(self.model, gcode)
+        report = audit_3mf(self.model, 'a' * 64)
+        self.assertEqual(report['extrusion_parameter_commands'], 0)
+        self.assertFalse(report['basic_toolpath_ok'])
+
+    def test_g01_and_relative_extrusion_m83(self):
+        gcode = ('M83\nG90\nG01 Z0.2\nG01 X1 Y1 E0.25\n'
+                 'G01 Z0.4\nG01 X2 Y1 E0.25\n')
+        make_3mf(self.model, gcode)
+        report = audit_3mf(self.model, 'a' * 64)
+        self.assertTrue(report['basic_toolpath_ok'])
+        self.assertEqual(report['extrusion_parameter_commands'], 2)
+        self.assertEqual(report['inferred_layer_count'], 2)
+        self.assertEqual(report['audit_policy']['min_layer_count'], 2)
 
     def test_tool_and_layer_limits(self):
         make_3mf(self.model, GCODE.replace('T0', 'T9'))

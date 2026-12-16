@@ -17,7 +17,25 @@ def compare(a):
         w,p,r,m,_=get(a)
         other=argparse.Namespace(project=a.project,run=a.other)
         _,_,q,n,_=get(other)
-        print(json.dumps({'left':m['id'],'right':n['id'],'design_equal':m['design_sha256']==n['design_sha256'],'pipeline_equal':m['pipeline_sha256']==n['pipeline_sha256'],'stages':{s:{'left_status':m['stages'][s]['status'],'right_status':n['stages'][s]['status'],'left_artifacts':m['stages'][s]['artifacts'],'right_artifacts':n['stages'][s]['artifacts'],'same':m['stages'][s]['artifacts']==n['stages'][s]['artifacts']} for s in S},'note':'Hash/size/status comparison; visual likeness not scored'},ensure_ascii=False,indent=2))
+        stages = list(dict.fromkeys((*m['stages'], *n['stages'])))
+        comparisons = {}
+        for stage in stages:
+            left, right = m['stages'].get(stage), n['stages'].get(stage)
+            comparisons[stage] = {
+                'left_status': left['status'] if left else 'not_present',
+                'right_status': right['status'] if right else 'not_present',
+                'left_artifacts': left['artifacts'] if left else [],
+                'right_artifacts': right['artifacts'] if right else [],
+                'same': (left is not None and right is not None
+                         and left['artifacts'] == right['artifacts']),
+            }
+        print(json.dumps({
+            'left': m['id'], 'right': n['id'],
+            'design_equal': m['design_sha256'] == n['design_sha256'],
+            'pipeline_equal': m['pipeline_sha256'] == n['pipeline_sha256'],
+            'stages': comparisons,
+            'note': 'Hash/size/status comparison; visual likeness not scored',
+        }, ensure_ascii=False, indent=2))
 
 
 def release(a):

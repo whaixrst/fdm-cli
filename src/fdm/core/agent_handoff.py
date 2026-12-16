@@ -39,4 +39,15 @@ def next_action(args):
             result.update(action='execute_pending_stage', requires_human=False,
                           reason='Ready for normal FDM CLI dependency and quality checks')
         break
+    else:
+        # The next action is advisory only. Do not encourage publication just
+        # because all stages are marked done/approved: evidence can be stale.
+        from ..validators.gate import report as validate_run
+        validation = validate_run(run, manifest)
+        if not validation['ok']:
+            result.update(action='inspect_invalid_evidence', requires_human=True,
+                          reason='Final validation blocked: ' + '; '.join(validation['issues'][:5]))
+        elif manifest['status'] != 'completed':
+            result.update(action='validate_run', requires_human=True,
+                          reason='All stages recorded; confirm Run state and final validation')
     return result

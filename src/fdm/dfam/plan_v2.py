@@ -215,10 +215,24 @@ def verify_v2(before, after, execution, plan, model_sha, plan_sha):
                     min(dims) + 1e-4 < required * 0.90):
                 issues.append('solidify_thickness_target_not_verified')
         elif kind == 'split_disconnected':
-            if (current.get('objects', 0) <= prior.get('objects', 0)
+            expected_count = op['expected']['separate_objects']
+            if (current.get('objects') != expected_count
                     or current.get('faces') != prior.get('faces')
                     or current.get('components') != prior.get('components')):
                 issues.append('split_did_not_preserve_faces_and_components')
+            # Counts alone are insufficient. Every exported mesh must still
+            # be an independent, closed and non-degenerate printable shell.
+            objects = after.get('objects')
+            if (not isinstance(objects, list) or len(objects) != expected_count
+                    or any(not isinstance(row, dict) or row.get('faces', 0) <= 0
+                           or row.get('components') != 1
+                           or row.get('boundary_edges') != 0
+                           or row.get('non_manifold_edges') != 0
+                           for row in objects)
+                    or current.get('boundary_edges') != 0
+                    or current.get('non_manifold_edges') != 0
+                    or current.get('degenerate_faces') != 0):
+                issues.append('split_parts_not_closed_or_degenerate')
     if not execution.get('material_slots_preserved', False):
         issues.append('material_slots_not_preserved')
     if not execution.get('uv_layers_preserved', False):

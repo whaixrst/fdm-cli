@@ -46,7 +46,10 @@ def _weld_render_seams(obj):
         bm.from_mesh(obj.data)
         before = len(bm.verts)
         extent = max(obj.dimensions)
-        tolerance = max(extent * 1e-9, 1e-12)
+        # glTF's float32 vertices can differ slightly after import/export,
+        # especially in Blender 4.3. Relative 1e-6 is still 0.0001 mm on a
+        # 100 mm model: recover rendering seams without remeshing features.
+        tolerance = max(extent * 1e-6, 1e-9)
         bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=tolerance)
         removed = before - len(bm.verts)
         if removed:

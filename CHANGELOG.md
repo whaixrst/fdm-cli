@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.1 (proposed — release evidence hardening)
+
+- Recompute sliced 3MF audit against the current published 3MF, parts manifest and frozen audit policy at validation and Release; reject manual substitution of independently generated slice reports.
+- Count actual positive-deposition printing layers independently for every G-code plate, including G01 and M82/M83; exclude Z-hops, layer comments and retractions.
+- Fail split-geometry verification if any exported piece is open, non-manifold or degenerate.
+- Fix Pipeline v3 Run comparison and require validation before Agent recommends Release.
+- Redesign README around a readable system architecture and two real CLI usage paths.
+- Add real Blender 4.3.2 CI regression. Reproduced and fixed GLB seam-vertex float precision losses in controlled sheet/multi-shell fixtures; Windows and Bambu Studio/P3C real-model acceptance remains pending.
+
+
 ## 1.1.0 (proposed, P3)
 
 - Bind exact single ComfyUI registered output node GLB to the DFAM typed `source.glb` artifact; reject ambiguous/missing output and preserve immutable reference snapshots.

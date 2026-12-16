@@ -106,6 +106,8 @@ def import_artifacts(a):
     with lock(w):
         w,p,r,m,pipe = get(a)
         s = stage_name(pipe,a.stage)
+        if is_v3(pipe) and pipe['stages'][s]['kind'] == 'slice-audit':
+            raise ValueError('Independent slice audit cannot be imported manually; re-run the stage')
         rec = m['stages'][s]
         require_dependencies(r,m,pipe,s)
         if rec['status'] not in ('pending','awaiting_review','failed') or pipe['stages'][s]['kind']=='skip':

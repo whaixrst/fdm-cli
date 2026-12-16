@@ -82,6 +82,7 @@ class RunVisibility(unittest.TestCase):
         self.assertIn('generate/source.glb', output)
         self.assertIn('analyze/analysis.json', output)
         self.assertIn('plan/manufacturing-plan.json', output)
+        self.assertNotIn('[CHANGED / MISSING]', output)
         self.assertIn('objects=2', output)
         self.assertIn('manual_required', output)
         self.assertIn('no_safe_geometry_operator', output)
@@ -103,15 +104,21 @@ class RunVisibility(unittest.TestCase):
         self.assertIn('manual_required', value)
         self.assertIn('fdm report panda/huahua --run', value)
 
-    def test_resume_stops_before_manufacture_without_marking_stage_failed(self):
-        output = self.cmd('resume', 'panda/huahua', '--run', self.run.name,
-                          '--until', 'verify')
-        self.assertIn('MANUAL GEOMETRY REVIEW REQUIRED', output)
-        self.assertIn('fdm report panda/huahua', output)
+    def test_resume_rejects_manufacture_but_preserves_plan(self):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            with self.assertRaises(SystemExit) as raised:
+                cli.main(['resume', 'panda/huahua', '--run', self.run.name,
+                          '--until', 'verify'])
+        self.assertNotEqual(raised.exception.code, 0)
+        self.assertIn('MANUAL GEOMETRY REVIEW REQUIRED', stdout.getvalue())
+        self.assertIn('fdm report panda/huahua', stdout.getvalue())
+        self.assertIn('Manufacture blocked by plan', stderr.getvalue())
         m = C.load(self.run / 'manifest.json')
-        self.assertEqual(m['status'], 'blocked')
-        self.assertEqual(m['stages']['manufacture']['status'], 'pending')
+        self.assertEqual(m['status'], 'failed')
+        self.assertEqual(m['stages']['manufacture']['status'], 'failed')
         self.assertEqual(m['stages']['plan']['status'], 'done')
+        self.assertFalse((self.run / 'manufacture/model.glb').exists())
         self.assertEqual(C.load(self.run / 'plan/manufacturing-plan.json')['decision'],
                          'manual_required')
 

@@ -6,7 +6,6 @@ execute external engines, or expose the workspace beyond loopback.
 """
 import hashlib
 import json
-import mimetypes
 import os
 import secrets
 import shutil
@@ -17,7 +16,6 @@ import zlib
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
-from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -252,6 +250,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def send_file(self, path, content_type, filename=None):
+        import re
+        self.send_response(200)
+        self.headers_common(content_type, path.stat().st_size)
+        if filename:
+            clean = re.sub(r'[^A-Za-z0-9._-]', '_', filename)
+            self.send_header('Content-Disposition', 'attachment; filename="' + clean + '"')
+        self.end_headers()
+        with path.open('rb') as stream:
+            shutil.copyfileobj(stream, self.wfile, length=1024 * 1024)
+
     def send_json(self, payload, status=200):
         self.send_bytes(json.dumps(payload, ensure_ascii=False).encode('utf-8'),
                         status=status)
@@ -288,7 +297,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 reject_link(source)
                 if not source.is_file():
                     raise ValueError('Reference view missing')
-                return self.send_bytes(source.read_bytes(), 'image/png')
+                return self.send_file(source, 'image/png')
             if path in ('/api/artifact', '/api/document'):
                 project = project_path(root, q['project'])
                 source = saved_artifact(project, q['run'], q['path'])
@@ -299,8 +308,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         raise ValueError('Report exceeds preview limit')
                     return self.send_json({'path': q['path'], 'text':
                                            source.read_text(encoding='utf-8')})
-                return self.send_bytes(source.read_bytes(), 'application/octet-stream',
-                                       filename=source.name)
+                return self.send_file(source, 'application/octet-stream',
+                                      filename=source.name)
             if path == '/api/logs':
                 project = project_path(root, q['project'])
                 return self.send_json(tail_log(project, q['run']))

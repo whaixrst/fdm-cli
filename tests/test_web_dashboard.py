@@ -1,6 +1,5 @@
 """Local browser dashboard tests: real HTTP, four PNG inputs and Run snapshot safety."""
 import contextlib
-import hashlib
 import json
 import os
 from pathlib import Path

@@ -75,7 +75,7 @@ class ToolpathAudit(unittest.TestCase):
         pipe = load(root / 'templates/workspace/workflows/pipelines/operators.v3.json')
         validate_pipeline(pipe, 'reconstruction')
         self.assertEqual(pipe['stages']['slice-audit']['kind'], 'slice-audit')
-        options = pipe['stages']['slice_audit']
+        options = pipe['stages']['slice-audit']
         SlicerAuditAdapter.validate_stage(options)
         with self.assertRaises(ValueError):
             SlicerAuditAdapter.validate_stage({**options, 'max_tool': -1})

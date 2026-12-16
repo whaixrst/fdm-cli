@@ -11,10 +11,13 @@ from pathlib import Path
 # Blender --python executes an isolated script, not the installed FDM Python env.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from manufacturing_scan import measure
+from operators import apply_operations, visual_attributes
+from plan_v2 import validate_plan_v2, EXECUTION_V2
 
 import bmesh
 import bpy
 from mathutils import Vector
+from operators import scene_meshes
 
 
 def digest(path):
@@ -25,15 +28,51 @@ def digest(path):
     return h.hexdigest()
 
 
+def _weld_render_seams(obj):
+    """Rejoin *coincident* GLB vertices split at UV/normal rendering seams.
+
+    No mesh across different objects is merged. POINT-domain color and morph
+    geometry are blocked because combining their vertex attributes may lose
+    meaning. UVs remain stored on face corners.
+    """
+    if obj.data.shape_keys:
+        raise ValueError('GLB morph targets require a specialized geometry importer')
+    if any(x.domain == 'POINT' for x in obj.data.color_attributes):
+        raise ValueError('GLB POINT vertex colors require a specialized seam-preserving importer')
+    if not obj.data.polygons:
+        return 0
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(obj.data)
+        before = len(bm.verts)
+        extent = max(obj.dimensions)
+        tolerance = max(extent * 1e-9, 1e-12)
+        bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=tolerance)
+        removed = before - len(bm.verts)
+        if removed:
+            bm.to_mesh(obj.data)
+            obj.data.update()
+        return removed
+    finally:
+        bm.free()
+
+
 def read_mesh(path):
     if not path.is_file() or path.suffix.lower() != '.glb':
         raise ValueError('DFAM v0.6 accepts existing GLB source files only')
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete(use_global=False)
-    bpy.ops.import_scene.gltf(filepath=str(path))
+    # glTF splits vertices across UV/normal seams for rendering. Recover
+    # connected geometry on import while Blender keeps loop-domain UVs.
+    # Without this, valid closed GLBs appear as non-manifold fragments.
+    bpy.ops.import_scene.gltf(filepath=str(path), merge_vertices=True)
     objects = [x for x in bpy.context.scene.objects if x.type == 'MESH']
     if not objects or not any(len(x.data.polygons) for x in objects):
         raise ValueError('GLB contains no nonempty mesh')
+    for obj in objects:
+        removed = _weld_render_seams(obj)
+        if removed:
+            print('FDM GLB seam weld:', obj.name, 'rejoined_vertices=', removed)
     return objects
 
 
@@ -156,6 +195,50 @@ def manufacture(objects, source, output, report, plan_file):
     })
 
 
+def execute_plan_v2(objects, source, output, report, plan_file):
+    plan = json.loads(plan_file.read_text(encoding='utf-8'))
+    validate_plan_v2(plan, digest(source))
+    if plan['decision'] != 'execute_reviewed':
+        raise ValueError('Plan v2 is blocked; no geometry change permitted')
+    source_report = inspect(objects, source)
+    appearance_before = visual_attributes(objects)
+    applied = apply_operations(plan)
+    if output.suffix.lower() != '.glb':
+        raise ValueError('Geometry operator output must be GLB')
+    bpy.ops.object.select_all(action='DESELECT')
+    # Export scene meshes without dropping material definitions.
+    for mesh in scene_meshes():
+        mesh.select_set(True)
+    bpy.ops.export_scene.gltf(filepath=str(output), export_format='GLB',
+                              use_selection=True)
+    if not output.is_file() or not output.stat().st_size:
+        raise ValueError('Blender did not write the manufactured mesh')
+    final_objects = read_mesh(output)
+    final_report = inspect(final_objects, output)
+    appearance_after = visual_attributes(final_objects)
+    # These checks catch obvious data loss, not semantic color differences.
+    write_json(report, {
+        'schema': EXECUTION_V2, 'source_sha256': digest(source),
+        'plan_sha256': digest(plan_file), 'output_sha256': digest(output),
+        'operations_applied': [item['kind'] for item in plan['operations']],
+        'operation_results': applied,
+        'before': source_report['summary'],
+        'after': final_report['summary'],
+        'material_slots_preserved': (
+            appearance_after['material_slots'] >= appearance_before['material_slots']),
+        'uv_layers_preserved': (
+            appearance_after['uv_layers'] >= appearance_before['uv_layers']),
+        'appearance_before': appearance_before,
+        'appearance_after': appearance_after,
+        'visual_similarity_verified': False,
+        'blender_version': bpy.app.version_string,
+        'limitations': [
+            'No semantic color-region validation', 'No exact minimum thickness',
+            'No actual support removal verification', 'No physical print',
+        ],
+    })
+
+
 def main():
     args = sys.argv[sys.argv.index('--') + 1:]
     if len(args) in (3, 4) and args[0] == 'analyze':
@@ -166,8 +249,12 @@ def main():
         _, source, output, report, plan = args
         source, output, report, plan = map(Path, (source, output, report, plan))
         manufacture(read_mesh(source), source, output, report, plan)
+    elif len(args) == 5 and args[0] == 'execute_plan_v2':
+        _, source, output, report, plan = args
+        source, output, report, plan = map(Path, (source, output, report, plan))
+        execute_plan_v2(read_mesh(source), source, output, report, plan)
     else:
-        raise ValueError('Usage: -- analyze SOURCE REPORT or -- manufacture SOURCE OUTPUT REPORT PLAN')
+        raise ValueError('Usage: -- analyze, manufacture, or execute_plan_v2')
 
 
 if __name__ == '__main__':

@@ -48,7 +48,9 @@ def main(argv=None):
     p.add_argument('--timeout',type=int,default=1800)
     p.set_defaults(fn=smoke)
     from .core.commands import register
+    from .core.workflow_commands import add_commands
     register(sp)
+    add_commands(sp)
     for parser in sp.choices.values():
         parser.add_argument('--verbose', action='store_true', default=argparse.SUPPRESS, help='Echo diagnostic events to stderr')
     args=ap.parse_args(argv)

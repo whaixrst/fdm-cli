@@ -74,3 +74,7 @@ core/diagnostics.py 负责一次 CLI invocation 的结构化事件、Run 关联�
 ## v0.3.3 运维
 
 core/log_policy.py 管理诊断分段、active 标记、历史外部日志和保留期清理；core/smoke.py 调用现有真实 Adapter，在 runtime/smoke 中保存验收报告而不进入生产 Run。详见 [运维与实机验收](maintenance.md)。
+
+## v0.4.0 工作流注册与契约
+
+`adapters/comfyui/registry.py` 负责版本、完整性、命名绑定和低级 Adapter 参数编译；`compatibility.py` 负责 `/object_info` 静态环境检查；`core/workflow_commands.py` 管理 CLI。Pipeline 在 new-run 固定工作流身份、原始 API JSON 与契约，运行时 Adapter 只使用该快照。注册式输入必须来自已跟踪的 Run 参考或先前阶段产物。首次提交前预检；已有 prompt_id 恢复不重复提交。Registry 与 adapter registry 职责不同。详见 [Workflow Registry](workflow-registry.md)。

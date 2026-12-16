@@ -1,0 +1,25 @@
+{
+  "schema": "fdm.comfy.contract.v1",
+  "description": "Example only: replace node IDs and fields after workflow inspect.",
+  "inputs": {
+    "front": {
+      "kind": "image",
+      "target": "12.inputs.image"
+    },
+    "seed": {
+      "kind": "value",
+      "target": "20.inputs.seed",
+      "type": "integer",
+      "default": 42
+    }
+  },
+  "outputs": {
+    "nodes": [
+      "99"
+    ],
+    "local_files": [],
+    "required_extensions": [
+      ".glb"
+    ]
+  }
+}

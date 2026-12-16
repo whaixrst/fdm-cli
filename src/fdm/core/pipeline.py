@@ -1,10 +1,11 @@
 """Pipeline templates, route resolution, and reproducible snapshots."""
 import shutil
 from . import common as C
-from .artifact import files, sha
+from .artifact import files, sha, reject_link
 from .runtime import location
 from .templates import template_json, install_file
 from ..adapters.base import ADAPTER_KINDS, timeout_seconds
+from ..adapters.comfyui.registry import compile_stage
 S=C.STAGES
 ALIASES={s.split("_",1)[1]:s for s in S}
 
@@ -28,6 +29,10 @@ def pipeline(w,p,route):
     f=p/'pipeline.json'
     f=f if f.exists() else w/'workflows/pipelines'/f'{route}.v2.json'
     d=C.load(f) if f.exists() else default_pipeline(route)
+    return validate_pipeline(w,d,route)
+
+
+def validate_pipeline(w,d,route):
     if not isinstance(d,dict) or d.get('schema')!='fdm.pipeline.v2' or d.get('route')!=route or not isinstance(d.get('stages'),dict) or set(d['stages'])!=set(S):
         raise ValueError('Pipeline schema/route/stages mismatch')
     for s,c in d['stages'].items():
@@ -35,6 +40,12 @@ def pipeline(w,p,route):
             raise ValueError('Unknown adapter: '+s)
         if 'timeout' in c:
             timeout_seconds(c)
+        if 'workflow_ref' in c:
+            if c['kind'] != 'comfy':
+                raise ValueError(s+' workflow_ref requires the comfy adapter')
+            c = compile_stage(w,c)
+        elif any(key in c for key in ('bindings','workflow_registry_sha256','workflow_registry')):
+            raise ValueError(s+' registry options require workflow_ref')
         for key in {'command':('argv',),'comfy':('workflow',),'blender':('input',),'bambu':('input',)}.get(c['kind'],()):
             if key not in c:
                 raise ValueError(s+' requires '+key)
@@ -62,12 +73,20 @@ def snapshot(w,p,r):
     d=pipeline(w,p,m['route'])
     for s,c in d['stages'].items():
         if c['kind']=='comfy':
+            if 'workflow_ref' in c:
+                c=compile_stage(w,c)
+                d['stages'][s]=c
             source=location(w,c['workflow'])
+            reject_link(source)
+            expected=c.get('workflow_sha256')
             dest=r/'workflow-sources'/(s+'.json')
             dest.parent.mkdir(exist_ok=True)
             shutil.copy2(source,dest)
+            digest=sha(dest)
+            if expected is not None and expected!=digest:
+                raise ValueError('Workflow changed during snapshot: '+s)
             c['workflow']='{run}/workflow-sources/'+s+'.json'
-            c['workflow_sha256']=sha(dest)
+            c['workflow_sha256']=digest
     C.dump(r/'pipeline.snapshot.json',d)
     refs=r/'inputs'
     refs.mkdir(exist_ok=True)

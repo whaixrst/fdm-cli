@@ -9,3 +9,4 @@
 - Distinguish geometry validity, likeness, palette fidelity, and slice feasibility. Human review is required before sending a print.
 - Run fdm plan, run, validate and release. Never approve on behalf of the user. Do not claim manual stages are automated.
 - Read skills/fdm/SKILL.md and docs/fdm-workflow.md for execution. Project rules add constraints; do not bypass workspace quality gates.
+- Prefer versioned ComfyUI workflows. Use `fdm workflow inspect/check/bind` with actual API graphs and contracts; never guess node IDs, use untracked reference images, or edit historical Run snapshots.

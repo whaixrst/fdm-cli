@@ -13,6 +13,32 @@ from ...core.diagnostics import event
 from ..base import EngineAdapter, timeout_seconds
 from .client import req, jreq, upload, not_sent
 from .workflow import patch
+from .compatibility import check_server
+
+def registered_uploads(w,r,s,c,m):
+    """Registered inputs are immutable reference snapshots or prior approved outputs."""
+    allowed = {item['path']: item['sha256'] for item in m.get('inputs', [])}
+    for previous in C.STAGES[:C.STAGES.index(s)]:
+        rec = m['stages'][previous]
+        if rec['status'] in ('done', 'approved'):
+            allowed.update({item['path']: item['sha256'] for item in rec['artifacts']})
+    result = {}
+    for target, value in c.get('uploads', {}).items():
+        candidate = location(w,value)
+        try:
+            rel = candidate.relative_to(r)
+        except ValueError:
+            # Normalize equivalent parent paths, but verify links using safe().
+            try:
+                rel = candidate.relative_to(r.resolve())
+            except ValueError:
+                raise ValueError('Registered image must be in Run inputs or earlier approved stages') from None
+        path = safe(r,rel)
+        if rel.as_posix() not in allowed or sha(path) != allowed[rel.as_posix()]:
+            raise ValueError('Registered image is not an unchanged snapshotted/approved artifact: '+rel.as_posix())
+        result[target] = path
+    return result
+
 
 def comfy(w,r,s,c,cfg,m):
     base=cfg['comfyui_url']
@@ -33,10 +59,20 @@ def comfy(w,r,s,c,cfg,m):
         if not d or not all(isinstance(n,dict) and 'class_type' in n and 'inputs' in n for n in d.values()):
             raise ValueError('ComfyUI requires API-format workflow JSON, not UI graph')
         event('comfy.workflow.loaded',stage=s,node_count=len(d),workflow_sha256=sha(source),patch_count=len(c.get('patches',{})),upload_count=len(c.get('uploads',{})))
+        registered=c.get('workflow_registry')
+        if registered:
+            inputs=registered_uploads(w,r,s,c,m)
+            report=check_server(base,d,registered['contract'],patches=c.get('patches',{}),uploads=c.get('uploads',{}))
+            C.dump(r/('preflight.'+s+'.json'),report)
+            event('comfy.preflight',stage=s,workflow_ref=registered['ref'],ok=report['ok'],issue_count=len(report['issues']),warning_count=len(report['warnings']))
+            if not report['ok']:
+                raise ValueError('ComfyUI workflow preflight failed: '+'; '.join(report['issues']))
+        else:
+            inputs={k:location(w,v) for k,v in c.get('uploads',{}).items()}
         for k,v in c.get('patches',{}).items():
             patch(d,k,v)
-        for k,v in c.get('uploads',{}).items():
-            patch(d,k,upload(base,location(w,v)))
+        for k,path in inputs.items():
+            patch(d,k,upload(base,path))
         C.dump(r/('prompt.'+s+'.json'),d)
         rec['submission_uncertain']=True
         save(r,m)
@@ -94,6 +130,11 @@ def comfy(w,r,s,c,cfg,m):
                 query={k:item[k] for k in ('filename','subfolder','type') if k in item}
                 key=(str(node),json.dumps(query,sort_keys=True))
                 outputs[key]=(str(node)+'-'+filename,query)
+    registered=c.get('workflow_registry')
+    if registered:
+        missing=[str(node) for node in nodes if not any(k[0]==str(node) for k in outputs)]
+        if missing:
+            raise ValueError('Registered output nodes returned no files: '+', '.join(missing))
     counts={}
     for name,_ in outputs.values():
         counts[name.casefold()]=counts.get(name.casefold(),0)+1
@@ -120,6 +161,11 @@ def comfy(w,r,s,c,cfg,m):
     if not planned:
         raise ValueError('ComfyUI returned no declared outputs')
     expected={dest for dest,_,_ in planned.values()}
+    if registered:
+        extensions={dest.suffix.lower() for dest in expected}
+        required=set(registered['contract']['outputs'].get('required_extensions',[]))
+        if required-extensions:
+            raise ValueError('Registered workflow missing required output extensions: '+', '.join(sorted(required-extensions)))
     if any(path not in expected for path in files(r/s)):
         raise ValueError('Untracked ComfyUI stage outputs; inspect them before resuming')
     for dest,src,query in planned.values():

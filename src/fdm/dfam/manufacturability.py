@@ -116,6 +116,9 @@ def inspect_risks(scan, profile):
         result.append(_issue(
             'incomplete_analysis', {'reason': 'overhang_evidence_missing'},
             STRATEGIES['incomplete_analysis'], confidence='unknown'))
+    elif (not math.isfinite(overhang['area_ratio']) or
+          not 0 <= overhang['area_ratio'] <= 1):
+        raise ValueError('Invalid estimated overhang area ratio')
     elif overhang['area_ratio'] > profile['max_downward_area_ratio']:
         result.append(_issue(
             'support_risk', {'downward_area_ratio': overhang['area_ratio'],
@@ -128,9 +131,16 @@ def inspect_risks(scan, profile):
         result.append(_issue(
             'incomplete_analysis', {'reason': 'sampled_thickness_evidence_missing'},
             STRATEGIES['incomplete_analysis'], confidence='unknown'))
-    elif (wall.get('min_opposing_surface_mm') is not None
-          and type(wall['min_opposing_surface_mm']) in (float, int)
-          and wall['min_opposing_surface_mm'] < profile['min_wall_mm']):
+    elif (wall['samples'] < 0 or type(wall.get('opposing_hits')) is not int or
+          not 0 <= wall['opposing_hits'] <= wall['samples']):
+        raise ValueError('Invalid sampled thickness counts')
+    elif (wall.get('min_opposing_surface_mm') is not None and (
+            type(wall['min_opposing_surface_mm']) not in (float, int)
+            or not math.isfinite(wall['min_opposing_surface_mm'])
+            or wall['min_opposing_surface_mm'] <= 0)):
+        raise ValueError('Invalid sampled opposing-surface distance')
+    elif (wall.get('min_opposing_surface_mm') is not None and
+          wall['min_opposing_surface_mm'] < profile['min_wall_mm']):
         result.append(_issue(
             'wall_thickness_candidate',
             {'min_opposing_surface_mm': wall['min_opposing_surface_mm'],

@@ -1,0 +1,42 @@
+"""Read-only, machine-readable Agent handoff for a Run.
+
+This command suggests the *next permitted workflow action*. It never approves,
+edits a Run, selects a filament, or submits a print.
+"""
+from .runtime import get
+from .v3 import stage_order
+
+
+def next_action(args):
+    _, _, run, manifest, pipe = get(args)
+    order = stage_order(pipe)
+    result = {
+        'schema': 'fdm.agent.next.v1', 'run_id': run.name,
+        'run_status': manifest['status'],
+        'stage': None, 'action': 'release_reviewed_run',
+        'requires_human': True, 'reason': 'All stages have completed',
+    }
+    for name in order:
+        record = manifest['stages'][name]
+        status = record['status']
+        if status in ('done', 'approved', 'skipped'):
+            continue
+        kind = pipe['stages'][name]['kind']
+        result['stage'] = name
+        if kind == 'manual' or status == 'awaiting_review':
+            result.update(action='human_import_and_approve', requires_human=True,
+                          reason='Manual evidence and explicit approval are required')
+        elif status == 'failed':
+            result.update(action='inspect_failed_stage', requires_human=True,
+                          reason=record.get('error', 'Check stage logs and archived artifacts'))
+        elif status == 'running' and record.get('submission_uncertain'):
+            result.update(action='inspect_ambiguous_submission', requires_human=True,
+                          reason='ComfyUI may have accepted a prior prompt; do not resubmit')
+        elif status == 'running':
+            result.update(action='inspect_or_resume_existing', requires_human=True,
+                          reason='Check process state before resuming an interrupted stage')
+        else:
+            result.update(action='execute_pending_stage', requires_human=False,
+                          reason='Ready for normal FDM CLI dependency and quality checks')
+        break
+    return result

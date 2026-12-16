@@ -14,6 +14,7 @@ from ..base import EngineAdapter, timeout_seconds
 from .client import req, jreq, upload, not_sent
 from .workflow import patch
 from .compatibility import check_server
+from .output_contract import validate_bindings, resolve_aliases
 
 def registered_uploads(w,r,s,c,m):
     """Registered inputs are immutable reference snapshots or prior approved outputs."""
@@ -136,6 +137,8 @@ def comfy(w,r,s,c,cfg,m):
         missing=[str(node) for node in nodes if not any(k[0]==str(node) for k in outputs)]
         if missing:
             raise ValueError('Registered output nodes returned no files: '+', '.join(missing))
+    mapping = validate_bindings(c, c.get('outputs'), nodes)
+    aliases = resolve_aliases(outputs, mapping)
     counts={}
     for name,_ in outputs.values():
         counts[name.casefold()]=counts.get(name.casefold(),0)+1
@@ -147,7 +150,9 @@ def comfy(w,r,s,c,cfg,m):
             raise ValueError('Output filename collision: '+name)
         planned[key]=(dest,source,query)
     for key,(name,query) in sorted(outputs.items()):
-        if counts[name.casefold()]>1:
+        if key in aliases:
+            name = aliases[key]
+        elif counts[name.casefold()]>1:
             p=Path(name)
             digest=hashlib.sha256(repr(key).encode()).hexdigest()[:16]
             name=p.stem+'-'+digest+p.suffix
@@ -184,6 +189,10 @@ def comfy(w,r,s,c,cfg,m):
 
 class ComfyUIAdapter(EngineAdapter):
     reusable_submission = True
+
+    @staticmethod
+    def validate_stage(options):
+        validate_bindings(options, options.get('outputs'))
 
     def execute(self, context):
         c=context

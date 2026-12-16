@@ -4,6 +4,7 @@ from . import common as C
 from .pipeline import pipeline
 from .execution import execute, import_artifacts, approve
 from .release import compare, release
+from .agent_handoff import next_action
 from ..validators.gate import validate
 S=C.STAGES
 
@@ -13,6 +14,10 @@ def plan(a):
     d=C.load(p/'design.json')
     pipe=pipeline(w,p,d['route'])
     print(json.dumps({'project':a.project,'design':d,'pipeline':pipe},ensure_ascii=False,indent=2))
+def agent_next(args):
+    print(json.dumps(next_action(args),ensure_ascii=False,indent=2))
+
+
 def register(sp):
     p=sp.add_parser('plan',help='Show design and resolved route plan')
     p.add_argument('project')
@@ -37,6 +42,7 @@ def register(sp):
     p.add_argument('--by',required=True)
     p.add_argument('--note',required=True)
     cmd('validate',validate,'Check hashes and artifact structure')
+    cmd('next',agent_next,'Emit read-only next-stage action as machine-readable JSON')
     p=cmd('compare',compare,'Compare two runs')
     p.add_argument('--other',required=True)
     p=cmd('release',release,'Publish immutable reviewed run')

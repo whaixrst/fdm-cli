@@ -1,10 +1,10 @@
-# 快速开始（v0.7，Windows / PowerShell）
+# FDM CLI 使用指南
 
-本页记录当前可运行的工程步骤。**这是一条手动导入源 GLB 的 DFAM 检测流程，不是完整的图片到打印自动化。**
+这份指南针对 **v1.1.0 / Windows PowerShell**，先用一个现成 GLB 验证 DFAM，再选择接入 ComfyUI。当前不保证复杂模型自动改造成可打印成品，也不会自动向打印机发送任务。
 
-## 安装与初始化
+## 1. 安装 CLI
 
-需要 Python 3.10+，建议独立于 ComfyUI 环境安装。
+需要 Python 3.10 或更高版本。建议独立安装，不与 ComfyUI 的 Python 环境混用。
 
 ```powershell
 git clone https://github.com/whaixrst/fdm-cli.git
@@ -13,46 +13,123 @@ py -3.12 -m pip install --user .
 fdm --version
 ```
 
-选择自己的工作目录（以下路径只是示例）：
+已有仓库时，在代码目录执行 `git pull`、重新安装，再查看 `fdm --version`。如果提示找不到 `fdm`，检查 Python Scripts 目录是否加入 PATH。
+
+## 2. 初始化工作空间并确认外部软件
+
+工作空间可以放在任意磁盘，无需和 ComfyUI 安装在同一位置。
 
 ```powershell
-mkdir D:\AI-3D
-cd D:\AI-3D
+mkdir D:\FDM-Workspace
+cd D:\FDM-Workspace
 fdm init
 Copy-Item config.local.example.json config.local.json
 ```
 
-根据本机情况填写 `config.local.json` 中的 `comfyui_url`、`blender_exe`、`bambu_studio_exe`，然后执行：
+修改 `config.local.json`。下面仅为**示例路径**，按本机实际安装位置填写：
+
+```json
+{
+  "comfyui_url": "http://127.0.0.1:8188",
+  "comfyui_dir": "D:/Apps/ComfyUI",
+  "blender_exe": "D:/Apps/Blender/blender.exe",
+  "bambu_studio_exe": "D:/Apps/Bambu Studio/bambu-studio.exe"
+}
+```
 
 ```powershell
 fdm doctor
 fdm smoke --blender
 ```
 
-## 运行通用 DFAM 分析
+`doctor` 用来核对路径和 ComfyUI 连接；`smoke --blender` 在隔离目录执行基本的真实 Blender 输入输出测试。**两者通过不等于模型具备打印质量。**
+
+## 3. 第一次运行：已有 GLB → 分析 → 制造方案
+
+这是当前最适合作为**第一轮本机验收**的路径，不依赖 Pixal3D 生成成功。
 
 ```powershell
-fdm new model --series demo
-Copy-Item workflows/pipelines/manufacturability.v3.json projects/demo/model/pipeline.json
-fdm new-run demo/model
+fdm new demo --series testing
+
+# 选择当前包含 DFAM、零件、切片审计的 v3 流水线
+Copy-Item workflows/pipelines/operators.v3.json `
+  projects/testing/demo/pipeline.json
+
+# 确认阶段配置，再创建不可变的 Run 快照
+fdm plan testing/demo
+fdm new-run testing/demo
 ```
 
-记录 `new-run` 输出的实际 `RUN_ID`。将实际待检查 GLB 的**副本**命名为 `source.glb`：
+从 `new-run` 输出路径中复制真实的运行目录名，赋给变量 `$RUN_ID`。下面的示例字符串**必须替换**：
 
 ```powershell
-fdm run demo/model --run <RUN_ID> --until generate
-fdm import demo/model --run <RUN_ID> generate "D:/models/source.glb"
-fdm approve demo/model --run <RUN_ID> generate --by owner --note "已审核源模型"
-fdm resume demo/model --run <RUN_ID> --until verify --verbose
+$RUN_ID = "这里填写 new-run 输出的运行 ID"
+
+# 源模型必须是有效的 GLB，文件名须为 source.glb
+# 可以把已有模型复制、重命名为 source.glb
+fdm run testing/demo --run $RUN_ID --until generate
+fdm import testing/demo --run $RUN_ID generate "D:/models/source.glb"
+fdm approve testing/demo --run $RUN_ID generate --by owner --note "已核对源模型"
+
+# 建议第一轮只运行检测和规划
+fdm resume testing/demo --run $RUN_ID --until plan --verbose
 ```
 
-结果位于对应 Run 中：
+看两个产物（位于 `projects/testing/demo/runs/<运行 ID>/`）：
 
-- `analyze/analysis.json`：网格与制造风险筛查。
-- `plan/manufacturing-plan.json`：制造问题与候选处理策略。
-- `manufacture/model.glb`、`manufacture/execution.json`：**只有允许执行保守清理时才存在**。
-- `verify/verification.json`：重新检查的结果。
+| 产物 | 用途 |
+| :--- | :--- |
+| `analyze/analysis.json` | 面数、连通组件、拓扑与近似制造风险检测 |
+| `plan/manufacturing-plan.json` | 允许执行的操作、前置条件、拒绝原因 |
 
-如果 `plan` 返回 `manual_required`，不可为了完成流水线而越过质量门禁。分析是否需要受控修改、人工旁路或创建新 Run。当前切片前还须人工准备合法的 Bambu 3MF 工程。
+如果计划为 `manual_required`，表示当前没有可以安全自动执行的通用算子，**不应继续自动制造**。对于符合约束、结果为 `execute_reviewed` 的样件，可继续：
 
-完整 CLI 帮助见 `fdm --help`；详细诊断见 [maintenance.md](maintenance.md)。
+```powershell
+fdm resume testing/demo --run $RUN_ID --until verify --verbose
+fdm status testing/demo
+fdm next testing/demo --run $RUN_ID
+```
+
+这一步产出 `manufacture/model.glb` 和 `verify/verification.json`。**真实 GLB 的外观、材质和颜色仍需人工复核。**
+
+## 4. 延伸到零件和切片
+
+如果希望继续执行 `parts → package → slice → slice-audit → review`，须在**创建 Run 之前**按实际模型修改 `pipeline.json`：
+
+- `parts.material_map`：源模型的真实 Blender 材质名 → 耗材 ID。模板中的 `Test_Color`、`pla-red` 只是示例，不会自动为角色语义分色。
+- `parts.filaments`：填入真实耗材材料种类及颜色参考；不要把示例写成已确认的打印材料。
+- `plan.operator_policy` 与 `analyze.manufacturability`：根据模型和打印目标调整；当前算子只支持受限的薄片加厚/已确认组件拆分。
+
+通过验证后，系统可以导出每个 Mesh 对象的 GLB 及 `parts.json`。`package` 仍需人工在 Bambu Studio 创建真实的 `model.3mf` 并导入、批准；之后才能执行 `slice` 和 `slice-audit`。最后人工审核后才允许 Release。
+
+如需要继续：
+
+```powershell
+fdm resume testing/demo --run $RUN_ID --until package
+# 上一步会在 package 人工关卡等待
+fdm import testing/demo --run $RUN_ID package "D:/models/model.3mf"
+fdm approve testing/demo --run $RUN_ID package --by owner --note "已检查 Bambu 工程"
+fdm resume testing/demo --run $RUN_ID --until slice-audit --verbose
+```
+
+运行中断时不要盲目 `--retry`。先看日志、确认 Blender/Bambu 等外部任务已经停止，再按提示恢复。检查项目与执行历史：
+
+```powershell
+fdm status testing/demo
+fdm next testing/demo --run $RUN_ID
+fdm validate testing/demo --run $RUN_ID
+```
+
+## 5. 进阶：让 ComfyUI 自动生成 `source.glb`
+
+当第三节的真实 Blender 与 DFAM 路径可以运行后，再接入模型生成：
+
+1. 在 ComfyUI 导出**API 格式** Workflow，用 `fdm workflow inspect "D:/workflow/pixal.api.json"` 查看真实节点 ID。
+2. 为 Workflow 编写与节点匹配的 Contract，运行 `fdm workflow register pixal3d@1.0.0 --api ... --contract ...`；再用 `fdm workflow check pixal3d@1.0.0 --offline` 检查注册。
+3. 将 `front.png`、`left.png`、`back.png`、`right.png` 放入模型项目的 `references/original/`；它们会在新建 Run 时进入输入快照。
+4. 将 `workflows/pipelines/auto-generation.v3.json` 复制到项目的 `pipeline.json`，按实际 Workflow 修改 `generate.workflow_ref`、四个 `bindings` 和 `output_bindings.source.glb.node`，**再执行 `fdm new-run`**。
+5. 运行 `fdm run <项目> --run <运行ID> --until generate`，确认生成的 `generate/source.glb` 确实是期望的模型，然后继续 DFAM。
+
+**提醒：** 模板里的输出节点 ID 只是占位示例，必须以你实际注册的 Workflow 为准。复杂模型即使成功生成 GLB，也不代表当前 DFAM 有能力自动完成所有修复。
+
+详细参考：[ComfyUI 与 Agent 接入](p3-comfy-agent.md) · [Workflow Registry](workflow-registry.md) · [故障诊断](maintenance.md)。

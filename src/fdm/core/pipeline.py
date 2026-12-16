@@ -15,20 +15,23 @@ def stage(s):
     if s not in S:
         raise ValueError('Unknown stage: '+s)
     return s
+def pipeline_filename(route):
+    return f'{route}.v3.json' if route == 'recolor' else f'{route}.v2.json'
+
 def default_pipeline(route):
     if route not in C.ROUTES:
         raise ValueError('Unknown route: '+route)
-    return template_json('workspace', f'workflows/pipelines/{route}.v2.json')
+    return template_json('workspace', 'workflows/pipelines/'+pipeline_filename(route))
 
 def install_templates(w):
-    names = [f'workflows/pipelines/{route}.v2.json' for route in C.ROUTES]
+    names = ['workflows/pipelines/'+pipeline_filename(route) for route in C.ROUTES]
     names += ['docs/fdm-workflow.md', 'workflows/comfyui/adapter.example.json', 'skills/fdm/SKILL.md']
     for name in names:
         install_file('workspace', name, w/name)
 
 def pipeline(w,p,route):
     f=p/'pipeline.json'
-    f=f if f.exists() else w/'workflows/pipelines'/f'{route}.v2.json'
+    f=f if f.exists() else w/'workflows/pipelines'/pipeline_filename(route)
     d=C.load(f) if f.exists() else default_pipeline(route)
     return validate_pipeline(w,d,route)
 

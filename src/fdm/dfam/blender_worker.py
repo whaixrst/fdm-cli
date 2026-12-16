@@ -8,6 +8,10 @@ import json
 import sys
 from pathlib import Path
 
+# Blender --python executes an isolated script, not the installed FDM Python env.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from manufacturing_scan import measure
+
 import bmesh
 import bpy
 from mathutils import Vector
@@ -49,7 +53,7 @@ def count_components(bm):
     return components
 
 
-def inspect(objects, source):
+def inspect(objects, source, profile=None):
     rows = []
     mins = [float('inf')] * 3
     maxs = [float('-inf')] * 3
@@ -82,7 +86,7 @@ def inspect(objects, source):
         'degenerate_faces', 'components')}
     summary['objects'] = len(rows)
     summary['dimensions_source_units'] = [round(maxs[i] - mins[i], 8) for i in range(3)]
-    return {
+    report = {
         'schema': 'fdm.dfam.analysis.v1',
         'source_sha256': digest(source),
         'summary': summary, 'objects': rows,
@@ -98,6 +102,9 @@ def inspect(objects, source):
             'physical_print': 'not_checked'
         }
     }
+    if profile is not None:
+        report['manufacturability'] = measure(objects, profile)
+    return report
 
 
 def write_json(path, value):
@@ -151,10 +158,10 @@ def manufacture(objects, source, output, report, plan_file):
 
 def main():
     args = sys.argv[sys.argv.index('--') + 1:]
-    if len(args) == 3 and args[0] == 'analyze':
-        _, source, output = args
-        source, output = Path(source), Path(output)
-        write_json(output, inspect(read_mesh(source), source))
+    if len(args) in (3, 4) and args[0] == 'analyze':
+        source, output = Path(args[1]), Path(args[2])
+        profile = json.loads(args[3]) if len(args) == 4 else None
+        write_json(output, inspect(read_mesh(source), source, profile))
     elif len(args) == 5 and args[0] == 'manufacture':
         _, source, output, report, plan = args
         source, output, report, plan = map(Path, (source, output, report, plan))

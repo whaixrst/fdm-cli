@@ -1,4 +1,5 @@
 """DFAM v0.6 adapter: typed Run artifacts -> bounded plan -> Blender -> recheck."""
+import json
 from pathlib import Path
 
 from ..adapters.base import EngineAdapter
@@ -7,6 +8,7 @@ from ..core.artifact import checked_artifacts, safe
 from ..core.diagnostics import event
 from ..core.process import log_command
 from ..core.runtime import location
+from ..dfam.manufacturability import profile_config
 from ..dfam.contracts import (ANALYSIS, EXECUTION, file_sha, make_plan,
                               make_verification, validate_options, validate_plan)
 
@@ -57,7 +59,11 @@ class DFAMAdapter(EngineAdapter):
         if action == 'analyze':
             source = self._input(context, 'source-mesh')
             dest = self._output(context, 'geometry-report')
-            self._blender(context, ['analyze', source, dest])
+            profile = profile_config(context.options.get('manufacturability'))
+            args = ['analyze', source, dest]
+            if profile is not None:
+                args.append(json.dumps(profile, sort_keys=True))
+            self._blender(context, args)
         elif action == 'plan':
             source = self._input(context, 'source-mesh')
             analysis = self._input(context, 'geometry-report')
@@ -99,7 +105,11 @@ class DFAMAdapter(EngineAdapter):
                     execution.get('source_sha256') != plan['source_sha256']):
                 raise ValueError('Manufactured mesh does not match execution provenance')
             scan = self._output(context, 'geometry-report')
-            self._blender(context, ['analyze', source, scan])
+            profile = profile_config(plan['policy'].get('manufacturability'))
+            args = ['analyze', source, scan]
+            if profile is not None:
+                args.append(json.dumps(profile, sort_keys=True))
+            self._blender(context, args)
             geometry = C.load(scan)
             if geometry.get('schema') != ANALYSIS:
                 raise ValueError('Invalid verification scan schema')

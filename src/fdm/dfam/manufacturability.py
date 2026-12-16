@@ -82,6 +82,10 @@ def inspect_risks(scan, profile):
     if not isinstance(components, list):
         raise ValueError('Missing manufacturing component metrics')
     result = []
+    if data.get('components_truncated'):
+        result.append(_issue(
+            'incomplete_analysis', {'reason': 'component_evidence_truncated'},
+            STRATEGIES['incomplete_analysis'], confidence='unknown'))
     if scan['summary']['components'] > 1:
         result.append(_issue(
             'multiple_shells',

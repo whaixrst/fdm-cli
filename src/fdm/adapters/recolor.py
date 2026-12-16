@@ -28,7 +28,9 @@ def _inputs(run, manifest, config):
 
 def _check_refs(run, manifest, plan):
     frozen = {x['path']: x['sha256'] for x in manifest.get('inputs', [])}
-    for view in plan.get('views', []):
+    if not isinstance(plan, dict) or not isinstance(plan.get('views'), list):
+        raise ValueError('Invalid recolor views plan')
+    for view in plan['views']:
         name = view['image']
         path = safe(run / 'inputs', name)
         if frozen.get(path.relative_to(run).as_posix()) != sha(path):
@@ -116,14 +118,19 @@ def verify_recolor_evidence(run, manifest, pipeline):
             raise ValueError('Recolor stage must execute independently: ' + stage)
     stage, config = audits[0]
     # Prevent auditing a different project or stale color evidence.
-    paint_stage = paints[0][0]
+    paint_stage, paint_config = paints[0]
     bindings = {x['role']: x['from_stage'] for x in config['inputs']}
     if bindings['bambu-project'] != paint_stage or bindings['color-report'] != paint_stage:
         raise ValueError('Audit must bind to the actual paint stage')
+    paint_bindings = {x['role']: x['from_stage'] for x in paint_config['inputs']}
+    if any(bindings[role] != parent for role, parent in paint_bindings.items()):
+        raise ValueError('Audit must use the original source and color plan')
     slice_config = pipeline['stages'][bindings['sliced-project']]
-    if slice_config.get('kind') != 'bambu' or not any(
+    if (slice_config.get('kind') != 'bambu'
+            or slice_config.get('input') != '{run}/' + paint_stage + '/model.3mf'
+            or not any(
             x['role'] == 'bambu-project' and x['from_stage'] == paint_stage
-            for x in slice_config.get('inputs', [])):
+            for x in slice_config.get('inputs', []))):
         raise ValueError('Slicing must consume the painted project')
     expected = _audit(run, manifest, config)
     if C.load(safe(run / stage, 'slice-validation.json')) != expected:

@@ -33,7 +33,10 @@ def read_mesh(path):
         raise ValueError('DFAM v0.6 accepts existing GLB source files only')
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete(use_global=False)
-    bpy.ops.import_scene.gltf(filepath=str(path))
+    # glTF splits vertices across UV/normal seams for rendering. Recover
+    # connected geometry on import while Blender keeps loop-domain UVs.
+    # Without this, valid closed GLBs appear as non-manifold fragments.
+    bpy.ops.import_scene.gltf(filepath=str(path), merge_vertices=True)
     objects = [x for x in bpy.context.scene.objects if x.type == 'MESH']
     if not objects or not any(len(x.data.polygons) for x in objects):
         raise ValueError('GLB contains no nonempty mesh')

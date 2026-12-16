@@ -10,6 +10,7 @@ from .artifact import checked_artifacts, safe, sha
 from ..adapters.base import ADAPTER_KINDS, timeout_seconds
 from ..validators.structure import check_file, check_stage
 from ..validators.quality import validate_gate, evaluate_gate
+from ..dfam.contracts import validate_options as validate_dfam_options
 
 
 def is_v3(pipe):
@@ -82,6 +83,8 @@ def validate_pipeline(d, route):
                 raise ValueError(s + ': missing adapter option ' + key)
         if 'timeout' in c:
             timeout_seconds(c)
+        if c['kind'] == 'dfam':
+            validate_dfam_options(c)
         if c['kind'] == 'skip':
             if not isinstance(c.get('reason'), str) or not c['reason'].strip():
                 raise ValueError(s + ': skip requires reason')

@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="456" viewBox="0 0 1280 456" role="img" aria-labelledby="title desc">
+<title id="title">FDM CLI — from reference image to print project</title>
+<desc id="desc">Four visual steps: reference image, ComfyUI model generation, Blender manufacturing, Bambu Studio slicing. FDM CLI manages and checks each step.</desc>
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#111F33"/><stop offset="1" stop-color="#0D1523"/></linearGradient>
+  <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#7CAFE9"/><stop offset="1" stop-color="#426CA5"/></linearGradient>
+  <linearGradient id="mint" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#6ED6B8"/><stop offset="1" stop-color="#2D997D"/></linearGradient>
+  <linearGradient id="orange" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#F7C77B"/><stop offset="1" stop-color="#C18B4B"/></linearGradient>
+  <filter id="shadow" x="-25%" y="-25%" width="150%" height="150%"><feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#02060E" flood-opacity=".22"/></filter>
+  <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r=".8" fill="#6083A4" opacity=".16"/></pattern>
+</defs>
+<rect width="1280" height="456" rx="22" fill="url(#bg)"/>
+<rect x="2" y="2" width="1276" height="452" rx="20" fill="none" stroke="#344256"/>
+<rect width="1280" height="456" rx="22" fill="url(#dots)"/>
+<text x="46" y="45" font-family="Inter,Segoe UI,Microsoft YaHei,sans-serif" font-size="13" font-weight="700" letter-spacing="2" fill="#7D91B1">FDM / WORKFLOW</text>
+<text x="1234" y="45" text-anchor="end" font-family="Inter,Segoe UI,sans-serif" font-size="13" fill="#7D91B1">IDEA  →  PRINT</text>
+<!-- cards -->
+<g filter="url(#shadow)">
+  <rect x="38" y="77" width="268" height="252" rx="20" fill="#1B2B40" stroke="#34475F"/>
+  <rect x="350" y="77" width="268" height="252" rx="20" fill="#1B2B40" stroke="#34475F"/>
+  <rect x="662" y="77" width="268" height="252" rx="20" fill="#1B2B40" stroke="#34475F"/>
+  <rect x="974" y="77" width="268" height="252" rx="20" fill="#1B2B40" stroke="#34475F"/>
+</g>
+<g font-family="Inter,Segoe UI,Microsoft YaHei,sans-serif">
+ <g font-size="12" font-weight="700" fill="#86A7CF">
+  <text x="58" y="107">01</text><text x="370" y="107">02</text><text x="682" y="107">03</text><text x="994" y="107">04</text>
+ </g>
+ <g font-weight="700" font-size="23" fill="#ECF4FF">
+  <text x="58" y="291">参考图片</text><text x="370" y="291">生成模型</text><text x="682" y="291">制造处理</text><text x="994" y="291">切片检查</text>
+ </g>
+ <g font-size="14" fill="#9FB0C6">
+  <text x="58" y="314">照片 / 四视图</text><text x="370" y="314">ComfyUI</text><text x="682" y="314">Blender · DFAM</text><text x="994" y="314">Bambu Studio</text>
+ </g>
+</g>
+<!-- step 1 illustration: panda reference on a photo sheet -->
+<g transform="translate(94 120)">
+ <rect x="-12" y="4" width="134" height="128" rx="12" fill="#23364D" stroke="#526A86"/>
+ <rect x="0" y="-5" width="134" height="128" rx="12" fill="#EEF2F5"/>
+ <rect x="9" y="4" width="116" height="109" rx="7" fill="#DFE9EB"/>
+ <ellipse cx="68" cy="88" rx="31" ry="23" fill="#F6F8F9"/>
+ <ellipse cx="43" cy="90" rx="12" ry="19" fill="#26394B"/>
+ <ellipse cx="93" cy="90" rx="12" ry="19" fill="#26394B"/>
+ <circle cx="45" cy="31" r="13" fill="#28384A"/>
+ <circle cx="91" cy="31" r="13" fill="#28384A"/>
+ <ellipse cx="68" cy="53" rx="42" ry="39" fill="#F8FAFA"/>
+ <ellipse cx="48" cy="52" rx="12" ry="17" transform="rotate(-18 48 52)" fill="#28384A"/>
+ <ellipse cx="88" cy="52" rx="12" ry="17" transform="rotate(18 88 52)" fill="#28384A"/>
+ <circle cx="51" cy="53" r="3" fill="#F6FAFC"/><circle cx="85" cy="53" r="3" fill="#F6FAFC"/>
+ <ellipse cx="68" cy="72" rx="8" ry="5" fill="#28384A"/>
+ <path d="M15 127 H117" stroke="#658098" stroke-width="2"/>
+ <path d="M15 133 H88" stroke="#658098" stroke-width="2" opacity=".6"/>
+</g>
+<!-- step 2 illustrative geometry -->
+<g transform="translate(436 138)">
+ <circle cx="48" cy="50" r="69" fill="#273B52" opacity=".7"/>
+ <path d="M44 -1 L100 31 V94 L44 125 L-12 94 V31 Z" fill="#406D9D" opacity=".96" stroke="#B7D8F4" stroke-width="2.3" stroke-linejoin="round"/>
+ <path d="M44 -1 V60 L-12 31 M44 60 L100 31 M44 60 V125" fill="none" stroke="#D1E7FA" stroke-width="2"/>
+ <path d="M44 60 L100 31 V94 L44 125" fill="#2F567E" opacity=".6"/>
+ <circle cx="44" cy="60" r="6" fill="#E5F6FE"/>
+ <g stroke="#8CC2EF" stroke-width="1.2" opacity=".8">
+  <path d="M-30 21 H-18 M-24 15 V27"/>
+  <path d="M106 110 H118 M112 104 V116"/>
+  <path d="M95 -11 H107 M101 -17 V-5"/>
+ </g>
+</g>
+<!-- step 3 manufacture: layered rounded part -->
+<g transform="translate(737 132)">
+ <path d="M-4 52 L57 18 L119 50 L57 85 Z" fill="#88DAC3" stroke="#C0FFEA" stroke-width="2"/>
+ <path d="M-4 52 V95 L57 128 V85 Z" fill="#348F80" stroke="#99E8CD" stroke-width="2"/>
+ <path d="M57 85 L119 50 V95 L57 128 Z" fill="#2F776F" stroke="#99E8CD" stroke-width="2"/>
+ <path d="M-4 69 L57 104 L119 68 M-4 83 L57 117 L119 82" fill="none" stroke="#B4F0DD" stroke-width="1.7" opacity=".6"/>
+ <path d="M55 -1 L55 12 M48 5 H62 M-20 105 H-6 M-13 98 V112" stroke="#84D7B7" stroke-width="2.5" stroke-linecap="round"/>
+ <path d="M89 -7 L120 -7 M120 -7 V20" stroke="#77CEB3" stroke-width="1.5" stroke-dasharray="4 5"/>
+</g>
+<!-- step 4 printer with visible model -->
+<g transform="translate(1030 130)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+ <rect x="1" y="0" width="159" height="129" rx="13" fill="#243447" stroke="#B5C5D7" stroke-width="2.5"/>
+ <rect x="13" y="12" width="135" height="91" rx="7" fill="#152437" stroke="#627D95" stroke-width="2"/>
+ <path d="M22 92 H140 M31 92 V27 M129 92 V27" stroke="#7290A6" stroke-width="2"/>
+ <path d="M37 39 H126 M81 39 V55" stroke="#A4C3D7" stroke-width="3"/>
+ <path d="M67 48 H95 L91 61 H71 Z" fill="#F0B56A" stroke="#F8D298" stroke-width="1"/>
+ <path d="M81 61 V67" stroke="#F4BE76" stroke-width="2"/>
+ <path d="M52 87 L81 73 L110 87 L81 100 Z" fill="#DF9F54" stroke="#FFE0A9" stroke-width="2"/>
+ <path d="M52 87 V91 L81 106 L110 91 V87" fill="#C88F51" stroke="#FFE0A9" stroke-width="1.4"/>
+ <rect x="23" y="112" width="78" height="6" rx="3" fill="#61778D" stroke="none"/>
+ <circle cx="139" cy="115" r="4" fill="#79D0B5" stroke="none"/>
+</g>
+<!-- connectors -->
+<g stroke="#7791AD" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+ <path d="M315 190 H340 M334 184 L340 190 L334 196"/>
+ <path d="M627 190 H652 M646 184 L652 190 L646 196"/>
+ <path d="M939 190 H964 M958 184 L964 190 L958 196"/>
+</g>
+<!-- orchestration rail -->
+<rect x="38" y="357" width="1204" height="68" rx="15" fill="#111C2C" stroke="#334357"/>
+<rect x="55" y="373" width="142" height="36" rx="10" fill="#324862"/>
+<text x="126" y="397" text-anchor="middle" font-family="Inter,Segoe UI,sans-serif" font-size="16" font-weight="700" fill="#E7F4FF">FDM CLI</text>
+<g font-family="Inter,Segoe UI,Microsoft YaHei,sans-serif" font-size="14" fill="#B2C3D4">
+ <text x="233" y="395">项目与版本</text>
+ <circle cx="347" cy="390" r="3" fill="#6785A4"/>
+ <text x="371" y="395">任务日志</text>
+ <circle cx="469" cy="390" r="3" fill="#6785A4"/>
+ <text x="491" y="395">产物记录</text>
+ <circle cx="591" cy="390" r="3" fill="#6785A4"/>
+ <text x="614" y="395">质量检查</text>
+ <circle cx="717" cy="390" r="3" fill="#6785A4"/>
+ <text x="739" y="395">人工审核</text>
+</g>
+<rect x="1053" y="371" width="170" height="40" rx="12" fill="#1E483F" stroke="#3D8D7B"/>
+<text x="1138" y="396" text-anchor="middle" font-family="Inter,Segoe UI,Microsoft YaHei,sans-serif" font-size="14" font-weight="700" fill="#9EE5CA">保留每一步证据</text>
+</svg>

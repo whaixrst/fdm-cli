@@ -1,5 +1,4 @@
 """P2 actual toolpath evidence: synthetic valid 3MF vs malicious cases."""
-import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -75,7 +74,7 @@ class ToolpathAudit(unittest.TestCase):
         root = Path(resources).parent
         pipe = load(root / 'templates/workspace/workflows/pipelines/operators.v3.json')
         validate_pipeline(pipe, 'reconstruction')
-        self.assertEqual(pipe['stages']['slice_audit']['kind'], 'slice-audit')
+        self.assertEqual(pipe['stages']['slice-audit']['kind'], 'slice-audit')
         options = pipe['stages']['slice_audit']
         SlicerAuditAdapter.validate_stage(options)
         with self.assertRaises(ValueError):

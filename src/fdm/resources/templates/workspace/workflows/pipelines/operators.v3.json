@@ -252,7 +252,7 @@
     "review": {
       "kind": "manual",
       "depends_on": [
-        "slice_audit"
+        "slice-audit"
       ],
       "description": "Human review of real slicer preview, appearance, color and supports",
       "inputs": [
@@ -261,7 +261,7 @@
           "role": "sliced-project"
         },
         {
-          "from_stage": "slice_audit",
+          "from_stage": "slice-audit",
           "role": "slice-report"
         }
       ],
@@ -316,7 +316,7 @@
       ],
       "description": "Export independent GLB mesh objects. Replace example filament/material map with verified assignments before new-run."
     },
-    "slice_audit": {
+    "slice-audit": {
       "kind": "slice-audit",
       "depends_on": [
         "slice",

@@ -9,6 +9,7 @@ from uuid import uuid4
 from ...core import common as C
 from ...core.artifact import reject_link, safe, sha
 from ...core.runtime import now
+from .output_contract import validate_bindings
 
 ROOT = 'workflows/comfyui/registry'
 SCHEMA = 'fdm.comfy.contract.v1'
@@ -233,6 +234,7 @@ def compile_stage(root, options):
             patches[target] = value
     result = {k: v for k, v in options.items() if k not in ('workflow_ref', 'bindings', 'workflow_registry_sha256')}
     outputs = rec['contract']['outputs']
+    validate_bindings(options, options.get('outputs'), outputs.get('nodes', []))
     result.update(workflow=str(rec['directory']/'api.json'), uploads=uploads, patches=patches,
                   output_nodes=outputs.get('nodes', []), local_outputs=outputs.get('local_files', []),
                   workflow_sha256=rec['metadata']['hashes']['api.json'],

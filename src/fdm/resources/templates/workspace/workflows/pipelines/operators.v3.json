@@ -252,13 +252,17 @@
     "review": {
       "kind": "manual",
       "depends_on": [
-        "slice"
+        "slice-audit"
       ],
       "description": "Human review of real slicer preview, appearance, color and supports",
       "inputs": [
         {
           "from_stage": "slice",
           "role": "sliced-project"
+        },
+        {
+          "from_stage": "slice-audit",
+          "role": "slice-report"
         }
       ],
       "outputs": [
@@ -311,6 +315,42 @@
         }
       ],
       "description": "Export independent GLB mesh objects. Replace example filament/material map with verified assignments before new-run."
+    },
+    "slice-audit": {
+      "kind": "slice-audit",
+      "depends_on": [
+        "slice",
+        "parts"
+      ],
+      "inputs": [
+        {
+          "from_stage": "slice",
+          "role": "sliced-project"
+        },
+        {
+          "from_stage": "parts",
+          "role": "parts-manifest"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "slice-validation.json",
+          "role": "slice-report",
+          "format": "json",
+          "units": "unitless"
+        }
+      ],
+      "max_tool": 7,
+      "min_layer_count": 2,
+      "quality_gates": [
+        {
+          "kind": "json_equals",
+          "role": "slice-report",
+          "field": "basic_toolpath_ok",
+          "value": true
+        }
+      ],
+      "description": "Audit extrusion/layer evidence directly from the Bambu-sliced 3MF. Support and filament mapping still need manual review."
     }
   }
 }

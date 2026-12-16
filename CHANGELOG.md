@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.1.0 (proposed, P3)
+
+- Bind exact single ComfyUI registered output node GLB to the DFAM typed `source.glb` artifact; reject ambiguous/missing output and preserve immutable reference snapshots.
+- Add an opt-in four-view `auto-generation.v3.json` template requiring actual local Workflow Registry setup.
+- Add read-only `fdm next` JSON Agent handoff with explicit manual and failure boundaries.
+- HTTP integration test covers ComfyUI image upload -> GLB -> DFAM analysis; real model generation, slicer and physical print acceptance remain outside CI.
+
+
+## 1.0.0 (proposed, P2)
+
+- Read bounded, real G-code from sliced 3MF archives and produce provenance-bound layer, motion, extrusion and tool-selection evidence.
+- Add a separate slice-audit stage and quality gate; physical printability, AMS mapping and support removability remain unverified and require human review.
+- Keep P1 part/material evidence in the same immutable Run before slice auditing.
+
+
 ## 0.9.0 (proposed, P1)
 
 - Export independent GLB mesh objects with parts manifest, explicit PLA/PETG/TPU filament profile mapping, and per-part SHA256 evidence.

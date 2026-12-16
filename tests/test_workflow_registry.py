@@ -256,6 +256,71 @@ class WorkflowRegistry(unittest.TestCase):
             self.assertEqual(cli.load(r/'manifest.json')['stages']['02_geometry']['status'],'done')
             self.assertEqual((r/'02_geometry/99-triangle.glb').read_bytes(),triangle_glb())
 
+    def test_v3_generate_source_glb_then_dfam_analysis(self):
+        from fdm.adapters.dfam import DFAMAdapter
+        from fdm.resources import __file__ as resources
+        self.register()
+        template=cli.load(Path(resources).parent /
+            'templates/workspace/workflows/pipelines/operators.v3.json')
+        template['route']='parametric'
+        template['stages']['generate']={
+            'kind':'comfy', 'depends_on':[],
+            'workflow_ref':'pixal-test@1.0.0',
+            'bindings':{'front':'{inputs}/original/front.png'},
+            'output_bindings':{'source.glb':{'node':'99'}},
+            'outputs':[{'path':'source.glb','role':'source-mesh',
+                        'format':'glb','units':'unitless'}],
+            'timeout':30
+        }
+        cli.dump(self.project/'pipeline.json',template)
+        r=self.new_run()
+        state={'requests':[],'catalog':copy.deepcopy(CATALOG),'filename':'triangle.glb'}
+        before=json.loads(self.cmd('next','test/cube','--run',r.name)[0])
+        self.assertEqual(before['stage'],'generate')
+        self.assertEqual(before['action'],'execute_pending_stage')
+        self.assertFalse(before['requires_human'])
+        def fake_blender(context,args):
+            self.assertEqual(args[0],'analyze')
+            self.assertEqual(args[1],r/'generate/source.glb')
+            cli.dump(args[2],{'schema':'fdm.dfam.analysis.v1',
+                               'source_sha256':__import__('hashlib').sha256(
+                                   (r/'generate/source.glb').read_bytes()).hexdigest(),
+                               'summary':{'objects':1,'vertices':3,'faces':1,
+                                          'components':1,'boundary_edges':3,
+                                          'non_manifold_edges':3,'degenerate_faces':0}})
+        with fake_comfy(state) as url:
+            cli.dump(self.root/'config.local.json',{'comfyui_url':url})
+            with patch.object(DFAMAdapter,'_blender',side_effect=fake_blender):
+                self.cmd('run','test/cube','--run',r.name,'--until','analyze')
+        self.assertTrue(state['upload_seen'])
+        self.assertEqual((r/'generate/source.glb').read_bytes(),triangle_glb())
+        manifest=cli.load(r/'manifest.json')
+        self.assertEqual(manifest['stages']['generate']['status'],'done')
+        self.assertEqual(manifest['stages']['analyze']['status'],'done')
+        self.assertEqual(manifest['stages']['generate']['typed_artifacts'][0]['role'],
+                         'source-mesh')
+        self.assertEqual(state['requests'].count(('POST','/prompt')),1)
+        next_step=json.loads(self.cmd('next','test/cube','--run',r.name)[0])
+        self.assertEqual(next_step['stage'],'plan')
+        self.assertEqual(next_step['action'],'execute_pending_stage')
+
+    def test_output_mapping_is_fail_closed(self):
+        from fdm.adapters.comfyui.output_contract import (
+            validate_bindings, resolve_aliases)
+        spec={'output_bindings':{'source.glb':{'node':'99'}}}
+        outputs=[{'path':'source.glb'}]
+        self.assertEqual(validate_bindings(spec,outputs,['99']),{'source.glb':'99'})
+        with self.assertRaises(ValueError):
+            validate_bindings(spec,outputs,['7'])
+        with self.assertRaises(ValueError):
+            validate_bindings({'output_bindings':{'../bad.glb':{'node':'99'}}},
+                              outputs,['99'])
+        with self.assertRaisesRegex(ValueError,'exactly one'):
+            resolve_aliases({('99','a'):('99-first.glb',{}),
+                             ('99','b'):('99-second.glb',{})},{'source.glb':'99'})
+        with self.assertRaisesRegex(ValueError,'exactly one'):
+            resolve_aliases({('99','a'):('99-image.png',{})},{'source.glb':'99'})
+
     def test_preflight_failure_does_not_submit(self):
         self.register()
         self.bind()

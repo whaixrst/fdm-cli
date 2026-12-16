@@ -51,7 +51,12 @@ class BlenderOperatorLive(unittest.TestCase):
             self.run_blender(WORKER, 'analyze', source, scan, json.dumps(PROFILE))
             initial = json.loads(scan.read_text(encoding='utf-8'))
             plan = make_plan_v2(initial, source_hash, file_sha(scan), {}, policy)
-            self.assertEqual(plan['decision'], 'execute_reviewed', plan['blockers'])
+            self.assertEqual(
+                plan['decision'], 'execute_reviewed',
+                json.dumps({'plan': plan, 'source_summary': initial['summary'],
+                            'object_rows': initial.get('objects'),
+                            'shell_rows': initial.get('manufacturability', {}).get('components')},
+                           indent=2))
             plan_file.write_text(json.dumps(plan), encoding='utf-8')
             self.run_blender(WORKER, 'execute_plan_v2', source, out,
                              execution_file, plan_file)
@@ -60,7 +65,14 @@ class BlenderOperatorLive(unittest.TestCase):
             execution = json.loads(execution_file.read_text(encoding='utf-8'))
             verified = verify_v2(initial, after, execution, plan,
                                  file_sha(out), file_sha(plan_file))
-            self.assertTrue(verified['operation_effective'], verified['issues'])
+            self.assertTrue(
+                verified['operation_effective'],
+                json.dumps({'issues': verified['issues'], 'before': initial['summary'],
+                            'after': after['summary'], 'operations': execution.get('operation_results'),
+                            'material_slots': (execution.get('appearance_before'),
+                                               execution.get('appearance_after')),
+                            'dimensions': after.get('manufacturability', {}).get('dimensions_mm')},
+                           indent=2))
             self.assertTrue(execution['material_slots_preserved'])
             self.assertTrue(execution['uv_layers_preserved'])
             self.assertEqual(source_hash, file_sha(source))

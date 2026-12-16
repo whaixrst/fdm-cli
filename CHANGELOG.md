@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0 (proposed, P2)
+
+- Read bounded, real G-code from sliced 3MF archives and produce provenance-bound layer, motion, extrusion and tool-selection evidence.
+- Add a separate slice-audit stage and quality gate; physical printability, AMS mapping and support removability remain unverified and require human review.
+- Keep P1 part/material evidence in the same immutable Run before slice auditing.
+
+
 ## 0.9.0 (proposed, P1)
 
 - Export independent GLB mesh objects with parts manifest, explicit PLA/PETG/TPU filament profile mapping, and per-part SHA256 evidence.

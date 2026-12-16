@@ -3,8 +3,6 @@
 The structured JSON output is a read-only projection of saved Run records.
 Artifact existence and hashes are checked for display; this is NOT fdm validate.
 """
-from pathlib import Path
-
 from . import common as C
 from .artifact import safe, sha
 from .v3 import stage_order, is_v3
@@ -104,9 +102,10 @@ def run_snapshot(run, manifest, pipe):
             rel = art.get('path')
             if not isinstance(rel, str):
                 continue
-            path = safe(run / stage, rel)
+            # Artifact manifest paths are relative to the Run root, not to stage.
+            path = safe(run, rel)
             valid = path.is_file() and path.stat().st_size == art.get('bytes') and sha(path) == art.get('sha256')
-            artifacts.append({'path': f'{stage}/{rel}', 'bytes': art.get('bytes'),
+            artifacts.append({'path': rel, 'bytes': art.get('bytes'),
                               'valid': valid})
         stages.append({'number': i, 'id': stage, 'status': status, 'artifacts': artifacts,
                        'error': rec.get('error'), 'approval': rec.get('approval')})
@@ -185,7 +184,7 @@ def print_stage_done(stage, run, manifest, pipe, duration_ms):
     rec = manifest['stages'][stage]
     print(f'[{stage.upper()}] DONE | {duration_ms / 1000:.1f}s')
     for artifact in rec.get('artifacts', []):
-        print('  OUTPUT: ' + str(run / stage / artifact['path']) +
+        print('  OUTPUT: ' + str(run / artifact['path']) +
               ' (' + bytes_text(artifact.get('bytes')) + ')')
     if stage == 'analyze':
         print_analysis(analysis_detail(run, manifest, pipe))

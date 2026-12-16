@@ -3,6 +3,8 @@
 The structured JSON output is a read-only projection of saved Run records.
 Artifact existence and hashes are checked for display; this is NOT fdm validate.
 """
+from datetime import datetime
+
 from . import common as C
 from .artifact import safe, sha
 from .v3 import stage_order, is_v3
@@ -18,6 +20,17 @@ STATUS = {
     'pending': 'PENDING', 'running': 'RUNNING', 'awaiting_review': 'REVIEW',
     'done': 'DONE', 'approved': 'APPROVED', 'failed': 'FAILED', 'skipped': 'SKIPPED',
 }
+
+
+def duration_text(rec):
+    start, finish = rec.get('started_at'), rec.get('finished_at')
+    if not (isinstance(start, str) and isinstance(finish, str)):
+        return None
+    try:
+        secs = (datetime.fromisoformat(finish) - datetime.fromisoformat(start)).total_seconds()
+    except ValueError:
+        return None
+    return f'{secs:.1f}s' if secs >= 0 else None
 
 
 def bytes_text(value):
@@ -108,14 +121,20 @@ def run_snapshot(run, manifest, pipe):
             artifacts.append({'path': rel, 'bytes': art.get('bytes'),
                               'valid': valid})
         stages.append({'number': i, 'id': stage, 'status': status, 'artifacts': artifacts,
+                       'duration': duration_text(rec),
                        'error': rec.get('error'), 'approval': rec.get('approval')})
+    plan = plan_detail(run, manifest, pipe)
+    current = (plan['stage'] if plan and plan.get('decision') == 'manual_required'
+               else next((s['id'] for s in stages
+                          if s['status'] not in ('done', 'approved', 'skipped')), None))
     return {
         'schema': 'fdm.run.report.v1',
         'run_id': manifest['id'], 'project': manifest.get('project'),
         'run_dir': str(run), 'status': manifest.get('status'),
         'completed': completed, 'total': len(order),
+        'current_stage': current,
         'stages': stages, 'analysis': analysis_detail(run, manifest, pipe),
-        'plan': plan_detail(run, manifest, pipe),
+        'plan': plan,
         'log_dir': str(run / 'logs'),
         'limits': 'Display summary; use fdm validate for validation, and inspect actual geometry/slicer preview.',
     }
@@ -154,10 +173,12 @@ def print_report(data, next_step=None):
     print('  Project: ' + str(data['project']))
     print('  Run: ' + data['run_id'])
     print(f"  Progress: {data['completed']}/{data['total']} stages | Run state: {data['status']}")
+    print('  Current: ' + (str(data['current_stage']) if data['current_stage'] else 'All stages complete'))
     print('  Run files: ' + data['run_dir'])
     print('  ' + '-' * 65)
     for stage in data['stages']:
-        print(f"  {stage['number']:02}/{data['total']:02}  {stage['id']:<18} {STATUS.get(stage['status'], stage['status'].upper())}")
+        time_info = ('  ' + stage['duration']) if stage['duration'] else ''
+        print(f"  {stage['number']:02}/{data['total']:02}  {stage['id']:<18} {STATUS.get(stage['status'], stage['status'].upper())}{time_info}")
         for art in stage['artifacts']:
             validity = '' if art['valid'] else ' [CHANGED / MISSING]'
             print('       -> ' + art['path'] + ' (' + bytes_text(art['bytes']) + ')' + validity)

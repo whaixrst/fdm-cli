@@ -173,10 +173,14 @@ class ReleaseEvidence(unittest.TestCase):
 
     def test_audit_policy_and_manual_substitution_are_not_trusted(self):
         self.pipe['stages']['slice-audit']['min_layer_count'] = 3
+        # The validator loads the pinned pipeline *from disk*, not this
+        # in-memory dict. Simulate a new policy snapshot with stale evidence.
+        C.dump(self.r / 'pipeline.snapshot.json', self.pipe)
         outcome = report(self.r, self.m)
         self.assertFalse(outcome['ok'])
         self.assertTrue(any('Slice audit provenance:' in x for x in outcome['issues']))
         self.pipe['stages']['slice-audit']['min_layer_count'] = 2
+        C.dump(self.r / 'pipeline.snapshot.json', self.pipe)
         self.m['stages']['slice-audit']['status'] = 'approved'
         self.m['stages']['slice-audit']['manual_override'] = True
         outcome = report(self.r, self.m)

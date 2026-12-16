@@ -2,7 +2,7 @@
 import re
 from pathlib import PurePosixPath
 
-from ..core.artifact import safe, sha
+from ..core.artifact import safe
 from ..validators.structure import check_file
 
 SCHEMA = 'fdm.parts.v1'

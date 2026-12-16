@@ -9,10 +9,10 @@ import math
 import re
 import zipfile
 from collections import Counter
-from pathlib import Path
 from xml.dom import minidom
 
 from .core.artifact import safe, sha
+from .core.diagnostics import event
 from .validators.structure import check_file
 
 SETTINGS = 'Metadata/project_settings.config'
@@ -47,15 +47,18 @@ def _xml(data):
 
 def _load(source):
     """Restrict v1 to a single mesh and one build item; no pre-sliced projects."""
-    result = check_file(source, package=True)
-    if not result['ok']:
-        raise ValueError('Invalid Bambu project: ' + result['detail'])
     with zipfile.ZipFile(source) as z:
         infos = z.infolist()
         if sum(i.file_size for i in infos) > MAX_BYTES:
             raise ValueError('Project exceeds recolor size limit')
         if any(i.filename.lower().endswith(('.gcode', '.gcode.md5')) for i in infos):
             raise ValueError('Save an unsliced Bambu project before recoloring')
+        for i in infos:
+            if i.filename.lower().endswith(('.model', '.xml', 'model_settings.config')):
+                _xml(z.read(i))
+        result = check_file(source, package=True)
+        if not result['ok']:
+            raise ValueError('Invalid Bambu project: ' + result['detail'])
         settings = json.loads(z.read(SETTINGS))
         colors = settings.get('filament_colour')
         if (not isinstance(colors, list) or not 2 <= len(colors) <= 8
@@ -175,6 +178,8 @@ def project_views(source, plan, inputs):
     refs = np.asarray(refs, dtype=np.int32)
     seen, hashes = set(), {}
     for view in views:
+        if not isinstance(view, dict):
+            raise ValueError('Each view must be an object')
         direction = view.get('direction')
         if direction not in DIRECTIONS or direction in seen:
             raise ValueError('Invalid or duplicate view direction')
@@ -231,6 +236,7 @@ def project_views(source, plan, inputs):
             raise ValueError('Invalid max_rgb_distance')
         accepted = dist[np.arange(len(rgb)), nearest] <= max_dist ** 2
         np.add.at(votes, (owner[mask][accepted], nearest[accepted]), 1)
+        event('recolor.view.projected', direction=direction, visible_pixels=int(mask.sum()), accepted_pixels=int(accepted.sum()))
     total = votes.sum(axis=1)
     winners = votes.argmax(axis=1)
     confidence = votes.max(axis=1) / np.maximum(total, 1)
@@ -251,7 +257,9 @@ def project_views(source, plan, inputs):
 def run_recolor(source, plan_file, inputs, out_dir):
     plan = json.loads(plan_file.read_text(encoding='utf-8'))
     slots, coverage = project_views(source, plan, inputs)
+    event('recolor.coverage', unresolved_faces=coverage['unresolved_faces'], unseen_faces=coverage['unseen_faces'], face_count=len(slots))
     if None in slots:
+        (out_dir / 'coverage.json').write_text(json.dumps(coverage, indent=2)+'\n', encoding='utf-8')
         raise ValueError(f"{coverage['unresolved_faces']} unresolved facets; add aligned views or explicitly approve an unresolved_slot in a new Run")
     report = compile_paint(source, out_dir / 'model.3mf', slots)
     report['slot_face_counts'] = {str(k): v for k, v in report['slot_face_counts'].items()}

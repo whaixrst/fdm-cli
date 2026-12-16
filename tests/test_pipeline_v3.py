@@ -80,7 +80,7 @@ class PipelineV3(unittest.TestCase):
         return sorted((self.project / 'runs').iterdir())[-1]
 
     def approve_source(self, run):
-        source = self.root / 'input.json'
+        source = self.root / 'source.json'
         source.write_text('{"name":"source"}', encoding='utf-8')
         self.cmd('run', 'testing/sample', '--run', run.name, '--until', 'generate')
         self.cmd('import', 'testing/sample', '--run', run.name, 'generate', str(source))

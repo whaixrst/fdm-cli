@@ -58,6 +58,8 @@
             </div>
           </div>
 
+          <div id="sessionWarnings" class="hint warning is-hidden" role="status"></div>
+
           <div class="summary-strip">
             <div class="summary-metric"><span>执行进度</span><strong id="progressText">0 / 0</strong></div>
             <div class="summary-metric"><span>当前阶段</span><strong id="currentStageName">—</strong></div>
@@ -65,6 +67,11 @@
             <div class="summary-metric"><span>下一步</span><strong id="nextAction">—</strong></div>
           </div>
           <div class="progress-rail" id="progressRail" aria-label="流程进度"></div>
+
+          <section id="referencePanel" class="details-card reference-panel" aria-label="参考素材">
+            <div class="section-heading"><h2>参考素材</h2><small>REFERENCES</small></div>
+            <div id="referenceDetails"></div>
+          </section>
 
           <div class="work-grid">
             <section class="stage-column" aria-label="生产阶段">

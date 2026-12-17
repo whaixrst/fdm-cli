@@ -6,7 +6,10 @@ from pathlib import Path
 import struct
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import unittest
+from unittest.mock import patch
+from uuid import uuid4
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -15,18 +18,20 @@ import zlib
 from fdm import cli
 from fdm.core import common as C
 from fdm.core.artifact import entries
+from fdm.core import pipeline, session
+from fdm.adapters.comfyui.registry import register
 from fdm.web.server import (DashboardHandler, ThreadingHTTPServer, png_metadata,
                             refs, saved_artifact)
 
 
-def make_png(width=128, height=128):
+def make_png(width=128, height=128, *, alpha=False):
     def chunk(name, body):
         crc = zlib.crc32(name + body)
         return struct.pack('>I', len(body)) + name + body + struct.pack('>I', crc)
-    rgba = b'\x44\x9a\xa5'
+    rgba = b'\x44\x9a\xa5' + (b'\x00' if alpha else b'')
     data = (b'\x00' + rgba * width) * height
     return (b'\x89PNG\r\n\x1a\n'
-            + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+            + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 6 if alpha else 2, 0, 0, 0))
             + chunk(b'IDAT', zlib.compress(data))
             + chunk(b'IEND', b''))
 
@@ -145,6 +150,17 @@ class WebDashboard(unittest.TestCase):
         code, body, _ = self.request('/api/reference?project=panda%2Fhuahua&view=front')
         self.assertEqual(code, 200)
         self.assertEqual(body, updated)
+        self.post_json('/api/new-run', {'project': 'panda/huahua'})
+        self.post_json('/api/select-run', {'project': 'panda/huahua', 'run': run_id})
+        code, session_body, _ = self.request('/api/session?project=panda%2Fhuahua')
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(session_body)['run_references']['items'][0]['path'], 'original/back.png')
+        frozen = '/api/reference?' + urlencode({'project': 'panda/huahua', 'run': run_id,
+                                               'path': 'original/front.png'})
+        self.assertEqual(self.request(frozen)[:2], (200, png))
+        self.assertEqual(self.request(frozen, updated, content_type='image/png')[0], 400)
+        snapshot.write_bytes(updated)
+        self.assertEqual(self.request(frozen)[0], 400)
 
     def test_real_v3_ten_stage_run_uses_uploaded_views(self):
         from fdm.resources import __file__ as resources
@@ -168,14 +184,35 @@ class WebDashboard(unittest.TestCase):
             (self.project / 'runs' / created['run_id'] /
              'inputs/original/front.png').read_bytes(), png)
 
-    def test_comfy_pipeline_requires_consistent_four_views_before_new_run(self):
+    def configure_comfy(self, names):
         from fdm.resources import __file__ as resources
         template = (Path(resources).parent /
                     'templates/workspace/workflows/pipelines/auto-generation.v3.json')
-        C.dump(self.project / 'pipeline.json', C.load(template))
+        graph = {'372': {'class_type': 'FixtureSave', 'inputs': {}}}
+        contract = {'schema': 'fdm.comfy.contract.v1', 'inputs': {}, 'outputs': {'nodes': ['372']}}
+        for name in names:
+            graph[name] = {'class_type': 'LoadImage', 'inputs': {'image': 'fixture.png'}}
+            contract['inputs'][name] = {'kind': 'image', 'target': name + '.inputs.image'}
+        api = self.root / 'graph.json'
+        spec = self.root / 'contract.json'
+        C.dump(api, graph)
+        C.dump(spec, contract)
+        register(self.root, 'pixal3d@1.0.0', api, spec)
+        plan = C.load(template)
+        if names == ('front',):
+            plan['stages']['generate']['bindings'] = {'front': '{inputs}/custom/contact.png'}
+            plan['stages']['generate'].pop('equal_size_refs', None)
+        C.dump(self.project / 'pipeline.json', plan)
+
+    def test_comfy_pipeline_requires_only_declared_matching_views_before_new_run(self):
+        self.configure_comfy(('front', 'left', 'back', 'right'))
         code, err = self.post_json('/api/new-run', {'project': 'panda/huahua'})
         self.assertEqual(code, 400)
-        self.assertIn('four equal-sized PNG', err['error'])
+        self.assertIn('original/front.png', err['error'])
+        with contextlib.redirect_stderr(__import__('io').StringIO()) as stderr:
+            with self.assertRaises(SystemExit):
+                cli.main(['new-run', 'panda/huahua'])
+        self.assertIn(err['error'], stderr.getvalue())
         for side in ('front', 'left', 'back'):
             self.request('/api/reference?' + urlencode(
                 {'project': 'panda/huahua', 'view': side}),
@@ -184,7 +221,82 @@ class WebDashboard(unittest.TestCase):
                      make_png(160, 160), content_type='image/png')
         code, err = self.post_json('/api/new-run', {'project': 'panda/huahua'})
         self.assertEqual(code, 400)
-        self.assertIn('four equal-sized PNG', err['error'])
+        self.assertIn('same pixel dimensions', err['error'])
+
+    def test_single_view_custom_binding_and_recolor_inputs(self):
+        self.configure_comfy(('front',))
+        code, body, _ = self.request('/api/session?project=panda%2Fhuahua')
+        self.assertEqual(code, 200)
+        data = json.loads(body)
+        self.assertEqual([x['path'] for x in data['references']['items'] if x['required']],
+                         ['custom/contact.png'])
+        custom = '/api/reference?' + urlencode({'project': 'panda/huahua', 'path': 'custom/contact.png'})
+        self.assertEqual(self.request(custom, make_png(), content_type='image/png')[0], 200)
+        self.assertEqual(self.post_json('/api/new-run', {'project': 'panda/huahua'})[0], 200)
+        with contextlib.redirect_stdout(__import__('io').StringIO()):
+            cli.main(['new', 'ace', '--series', 'ultraman', '--route', 'recolor'])
+        top = '/api/reference?' + urlencode({'project': 'ultraman/ace', 'path': 'views/top.png'})
+        self.assertEqual(self.request(top, make_png(), content_type='image/png')[0], 400)
+        self.assertEqual(self.request(top, make_png(alpha=True), content_type='image/png')[0], 200)
+        code, rc = self.post_json('/api/new-run', {'project': 'ultraman/ace'})
+        self.assertEqual(code, 200, rc)
+        self.assertEqual(self.request(top + '&run=' + rc['run_id'])[0], 200)
+
+    def test_post_commit_session_read_failure_returns_saved_run_id(self):
+        payload = {'project': 'panda/huahua', 'request_id': uuid4().hex}
+        with patch.object(DashboardHandler, 'session_view', side_effect=OSError('readback failed')):
+            code, result = self.post_json('/api/new-run', payload)
+        self.assertEqual(code, 200)
+        self.assertIn('warning', result)
+        self.assertEqual(self.post_json('/api/new-run', payload)[1]['run_id'], result['run_id'])
+        self.assertEqual(len(session.runs(self.project)), 1)
+
+    def test_run_poll_does_not_hash_large_artifacts_or_invoke_final_validation(self):
+        _, data = self.post_json('/api/new-run', {'project': 'panda/huahua'})
+        run = self.project / 'runs' / data['run_id']
+        artifact = run / '01_views/generated.txt'
+        artifact.write_bytes(b'large-output-test')
+        manifest = C.load(run / 'manifest.json')
+        manifest['status'] = 'completed'
+        for row in manifest['stages'].values():
+            row['status'] = 'done'
+        manifest['stages']['01_views']['artifacts'] = entries(run, '01_views')
+        C.dump(run / 'manifest.json', manifest)
+        with patch('fdm.core.run_view.sha', side_effect=AssertionError('unexpected file hash')), \
+                patch('fdm.validators.gate.report', side_effect=AssertionError('unexpected deep validation')):
+            code, body, _ = self.request('/api/session?project=panda%2Fhuahua')
+        self.assertEqual(code, 200)
+        result = json.loads(body)['session']
+        self.assertIsNone(result['progress']['stages'][0]['artifacts'][0]['valid'])
+        self.assertEqual(result['next']['action'], 'validate_run')
+
+    def test_run_creation_serializes_with_upload_and_replays_request(self):
+        original = pipeline.snapshot
+        copying = threading.Event()
+        release = threading.Event()
+        payload = {'project': 'panda/huahua', 'request_id': uuid4().hex}
+        url = '/api/reference?project=panda%2Fhuahua&view=front'
+        self.assertEqual(self.request(url, make_png(), content_type='image/png')[0], 200)
+
+        def pause(*args, **kwargs):
+            original(*args, **kwargs)
+            copying.set()
+            if not release.wait(timeout=5):
+                raise OSError('test timeout')
+
+        with patch.object(pipeline, 'snapshot', pause), ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(self.post_json, '/api/new-run', payload)
+            try:
+                self.assertTrue(copying.wait(timeout=4))
+                self.assertEqual(session.runs(self.project), [])
+                self.assertEqual(self.request(url, make_png(160, 160), content_type='image/png')[0], 409)
+                self.assertEqual(self.post_json('/api/new-run', payload)[0], 409)
+            finally:
+                release.set()
+            code, first = pending.result(timeout=6)
+        self.assertEqual(code, 200)
+        self.assertEqual(self.post_json('/api/new-run', payload)[1]['run_id'], first['run_id'])
+        self.assertEqual(len(session.runs(self.project)), 1)
 
     def test_run_selection_and_reported_artifact_download(self):
         self.post_json('/api/new-run', {'project': 'panda/huahua'})

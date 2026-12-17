@@ -4,6 +4,7 @@ An audit is deterministic evidence, not a printability certificate. Crucially
 a Z-hop, layer marker, retract or a different plate cannot create a valid layer.
 """
 import hashlib
+import json
 import math
 import re
 import zipfile
@@ -14,6 +15,18 @@ from ..validators.structure import check_file
 SCHEMA = 'fdm.slice.audit.v2'
 MAX_GCODE_BYTES = 256 * 1024 * 1024
 MAX_ARCHIVE_MEMBERS = 256
+MAX_SETTINGS_BYTES = 8 * 1024 * 1024
+PROJECT_SETTINGS = 'Metadata/project_settings.config'
+# Observed in Studio 02.09.02.62 with these profiles. Recognize the controls
+# only in their declared machine blocks, not as arbitrary out-of-range tools.
+BAMBU_CONTROL_PROFILES = frozenset(('Bambu Lab A1', 'Bambu Lab N1'))
+BAMBU_BLOCKS = {
+    '; EXECUTABLE_BLOCK_START': (None, 'start'),
+    '; MACHINE_START_GCODE_END': ('start', 'model'),
+    '; MACHINE_END_GCODE_START': ('model', 'end'),
+    '; EXECUTABLE_BLOCK_END': ('end', 'closed'),
+}
+BAMBU_CONTROLS = {'start': 1000, 'end': 255}
 # G01 / G00 are valid G-code spellings; do not treat G010 as G1.
 MOTION = re.compile(r'^G0*([0123])(?=\s|$)', re.I)
 TOOL = re.compile(r'^T(\d+)(?=\s|$)', re.I)
@@ -31,7 +44,7 @@ def _params(code):
     return values
 
 
-def _plate(stream, max_bytes, max_tool):
+def _plate(stream, max_bytes, max_tool, bambu_profile=False):
     """Track G0/G1/G2/G3, M82/M83, G90/G91 and G92 per plate.
 
     Only positive E delta coupled with XY movement at a known Z is extrusion.
@@ -45,6 +58,8 @@ def _plate(stream, max_bytes, max_tool):
     tool = 0
     extrusion_positions = {0: 0.0}
     tools = set()
+    controls = set()
+    block = None
     deposited = set()
     comment_layers = 0
     bytes_read = 0
@@ -59,6 +74,11 @@ def _plate(stream, max_bytes, max_tool):
         digest.update(raw)
         line = raw.decode('ascii', errors='replace').strip()
         if line.startswith(';'):
+            if bambu_profile and line in BAMBU_BLOCKS:
+                previous, current = BAMBU_BLOCKS[line]
+                if block != previous:
+                    raise ValueError('Unexpected Bambu machine block boundary')
+                block = current
             comment_layers += bool(LAYER.match(line))
             support_comment |= 'support' in line.lower()
             continue
@@ -78,9 +98,13 @@ def _plate(stream, max_bytes, max_tool):
             continue
         selection = TOOL.match(upper)
         if selection:
-            tool = int(selection.group(1))
-            if tool > max_tool:
+            selected = int(selection.group(1))
+            if bambu_profile and selected == BAMBU_CONTROLS.get(block):
+                controls.add(selected)
+                continue
+            if selected > max_tool:
                 raise ValueError('Tool ID exceeds configured maximum')
+            tool = selected
             tools.add(tool)
             extrusion_positions.setdefault(tool, 0.0)
             continue
@@ -125,11 +149,14 @@ def _plate(stream, max_bytes, max_tool):
             newval = params['E'] if e_absolute else previous + params['E']
             positive_e = newval - previous > 1e-7
             extrusion_positions[tool] = newval
-        if motion.group(1) in ('1', '2', '3') and moved_xy and positive_e:
+        if (block in (None, 'model') and motion.group(1) in ('1', '2', '3')
+                and moved_xy and positive_e):
             positive_moves += 1
             if z_position is not None:
                 deposited.add(round(z_position, 3))
-    return {
+    if block not in (None, 'closed'):
+        raise ValueError('Incomplete Bambu machine block boundaries')
+    metrics = {
         'bytes': bytes_read, 'sha256': digest.hexdigest(),
         'motion_commands': moves,
         'extrusion_parameter_commands': positive_moves,
@@ -140,6 +167,22 @@ def _plate(stream, max_bytes, max_tool):
         'tool_ids_in_T_commands': sorted(tools),
         'comment_mentions_support': support_comment,
     }
+    if block == 'closed':
+        metrics['machine_control_t_commands'] = sorted(controls)
+    return metrics
+
+
+def _supports_bambu_controls(archive):
+    members = set(archive.namelist())
+    if not {PROJECT_SETTINGS, 'Metadata/model_settings.config'} <= members:
+        return False
+    if archive.getinfo(PROJECT_SETTINGS).file_size > MAX_SETTINGS_BYTES:
+        raise ValueError('Oversized Bambu project settings')
+    settings = json.loads(archive.read(PROJECT_SETTINGS))
+    if not isinstance(settings, dict):
+        raise ValueError('Invalid Bambu project settings')
+    model = settings.get('printer_model')
+    return isinstance(model, str) and model in BAMBU_CONTROL_PROFILES
 
 
 def audit_3mf(path, expected_parts_sha, max_tool=15, min_layer_count=2):
@@ -157,13 +200,14 @@ def audit_3mf(path, expected_parts_sha, max_tool=15, min_layer_count=2):
         members = archive.infolist()
         if len(members) > MAX_ARCHIVE_MEMBERS:
             raise ValueError('Sliced 3MF contains too many entries')
+        bambu_profile = _supports_bambu_controls(archive)
         for member in members:
             if not member.filename.lower().endswith('.gcode'):
                 continue
             if member.file_size > MAX_GCODE_BYTES or member.file_size <= 0:
                 raise ValueError('Oversized or empty embedded G-code')
             with archive.open(member) as stream:
-                metrics = _plate(stream, MAX_GCODE_BYTES, max_tool)
+                metrics = _plate(stream, MAX_GCODE_BYTES, max_tool, bambu_profile)
             files.append({'member': member.filename, **metrics})
             tools.update(metrics['tool_ids_in_T_commands'])
             support_comment |= metrics['comment_mentions_support']

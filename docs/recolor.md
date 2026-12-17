@@ -23,7 +23,6 @@
 在源码目录安装（已有 workspace 不需要删除或覆盖）：
 
 ~~~powershell
-git checkout feature/recolor-3mf
 py -3.12 -m pip install --user ".[recolor]"
 cd D:\FDM-Workspace
 fdm init
@@ -31,7 +30,7 @@ fdm new ace --series ultraman --route recolor
 ~~~
 
 把对齐后的 front.png、back.png、left.png、right.png 等复制到
-projects/ultraman/ace/references/views/，然后创建 Run（参考图随 Run 快照冻结）。
+projects/ultraman/ace/references/views/，然后创建 Run（参考图随 Run 快照冻结）。也可以在 Web 的「项目待用参考图」中上传六个方向的 RGBA PNG；网页不执行配准、不填写耗材槽或未决面策略。
 
 ~~~powershell
 fdm new-run ultraman/ace

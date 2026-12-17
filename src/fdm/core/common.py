@@ -1,5 +1,6 @@
 """Shared constants and filesystem primitives; no CLI or engine dependencies."""
 import json
+import os
 import re
 from pathlib import Path
 from uuid import uuid4
@@ -10,8 +11,25 @@ def dump(p, obj):
     p.parent.mkdir(parents=True, exist_ok=True)
     # Atomic replacement within the same directory.
     tmp = p.with_name(p.name + '.' + uuid4().hex + '.tmp')
-    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
-    tmp.replace(p)
+    try:
+        tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+        tmp.replace(p)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def create_json_exclusive(p, obj):
+    """Publish initial JSON only if absent, without exposing partial bytes."""
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + '.' + uuid4().hex + '.tmp')
+    try:
+        tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        try:
+            os.link(tmp, p)
+        except FileExistsError:
+            pass
+    finally:
+        tmp.unlink(missing_ok=True)
 
 def load(p):
     return json.loads(p.read_text(encoding='utf-8'))

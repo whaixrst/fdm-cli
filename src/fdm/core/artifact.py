@@ -67,6 +67,28 @@ def checked_artifacts(r,s,values):
         raise ValueError('Artifacts changed after import/completion: '+s+'; create a new run')
 
 
+def resolve_input(run, manifest, bindings, role):
+    """Resolve a unique typed input and record the exact verified bytes."""
+    matches = [binding for binding in bindings if binding['role'] == role]
+    if len(matches) != 1:
+        raise ValueError('Expected one declared input for role: ' + role)
+    stage = matches[0]['from_stage']
+    record = manifest['stages'][stage]
+    if record['status'] not in ('done', 'approved'):
+        raise ValueError('Input stage incomplete: ' + stage)
+    matches = [item for item in record.get('typed_artifacts', []) if item['role'] == role]
+    if len(matches) != 1:
+        raise ValueError('Expected one saved artifact for role: ' + role)
+    item = matches[0]
+    path = safe(safe(run, stage), item['path'])
+    proof = {'from_stage': stage, 'role': role, 'path': path.relative_to(run).as_posix(),
+             'sha256': item['sha256'], 'bytes': item['bytes']}
+    if (not path.is_file() or path.stat().st_size != proof['bytes'] or sha(path) != proof['sha256']
+            or {key: proof[key] for key in ('path', 'sha256', 'bytes')} not in record['artifacts']):
+        raise ValueError('Input artifact is missing or changed: ' + role)
+    return path, proof
+
+
 def require_previous(r,m,s):
     for k in S[:S.index(s)]:
         v=m['stages'][k]

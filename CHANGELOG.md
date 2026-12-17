@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Create Runs atomically through one CLI/Web writer; recover committed Runs after Session write/readback errors and safely retry using a creation request ID.
+- Separate editable project references from immutable Run snapshots in the Web dashboard; stage bindings define required inputs and Recolor has separate RGBA slots.
+- Keep dashboard polling lightweight and hash-check artifacts on access; full CLI validation is unchanged.
+- Recognize observed Bambu A1/N1 machine-block control commands without counting them as material tools or letting machine-block extrusion satisfy the layer gate.
+- Bind v3 Bambu execution to a verified typed input/output pair and require its receipt for validation and Release. Older runs remain readable; re-slice in a new Run to obtain a receipt.
+- Keep Release delivery packages free of frozen reference/workflow files by default. Opt into an offline-verifiable package with `release --include-evidence` and check it with `verify-release`.
+- Fix template tests for the Recolor v3 route and restore lint.
+
 ## 1.3.0 (proposed — offline web workbench)
 
 - `fdm web`: loopback-only, responsive local dashboard with real Pipeline stages, project/Run switching, artifact inspection and recent logs.

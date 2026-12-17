@@ -28,6 +28,7 @@ def _archive(r,s,rec):
     rec.pop('typed_artifacts',None)
     rec.pop('manual_override',None)
     rec.pop('imported_at',None)
+    rec.pop('slicer_receipt',None)
     event('stage.archived',stage=s,archive=archive.relative_to(r).as_posix())
 
 
@@ -158,11 +159,15 @@ def import_artifacts(a):
     with lock(w):
         w,p,r,m,pipe = get(a)
         s = stage_name(pipe,a.stage)
-        if is_v3(pipe) and pipe['stages'][s]['kind'] in ('slice-audit', 'recolor'):
-            raise ValueError('Independent audit or recolor stage cannot be imported manually; re-run the stage')
+        kind = pipe['stages'][s]['kind']
+        if is_v3(pipe):
+            if kind in ('slice-audit', 'recolor'):
+                raise ValueError('Independent audit or recolor stage cannot be imported manually; re-run the stage')
+            if kind == 'bambu':
+                raise ValueError('A v3 Bambu stage must execute the slicer; use an explicit manual stage in a new Run for external slicing')
         rec = m['stages'][s]
         require_dependencies(r,m,pipe,s)
-        if rec['status'] not in ('pending','awaiting_review','failed') or pipe['stages'][s]['kind']=='skip':
+        if rec['status'] not in ('pending','awaiting_review','failed') or kind=='skip':
             raise ValueError('Stage immutable, skipped or running; create new run')
         if rec.get('prompt_id') or rec.get('submission_uncertain'):
             raise ValueError('Comfy job may still exist; inspect and create new run before manual override')
@@ -189,7 +194,7 @@ def import_artifacts(a):
                 save(r,m)
             for v in paths:
                 shutil.copy2(Path(tmp)/v.name,safe(r/s,v.name))
-        rec.update(status='awaiting_review',artifacts=entries(r,s),manual_override=pipe['stages'][s]['kind']!='manual',imported_at=now())
+        rec.update(status='awaiting_review',artifacts=entries(r,s),manual_override=kind!='manual',imported_at=now())
         rec.pop('error',None)
         m['status']='blocked'
         save(r,m)
@@ -203,6 +208,8 @@ def approve(a):
         w,p,r,m,pipe = get(a)
         s = stage_name(pipe,a.stage)
         rec = m['stages'][s]
+        if is_v3(pipe) and pipe['stages'][s]['kind'] == 'bambu':
+            raise ValueError('A v3 Bambu stage must execute the slicer; use a new Run')
         require_dependencies(r,m,pipe,s)
         if rec['status']!='awaiting_review' or pipe['stages'][s]['kind']=='skip':
             raise ValueError('Approval requires awaiting_review; use fdm import first')

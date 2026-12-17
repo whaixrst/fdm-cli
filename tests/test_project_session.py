@@ -3,13 +3,16 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+from uuid import uuid4
 
 from fdm import cli
-from fdm.core import common as C
+from fdm.core import common as C, pipeline, runtime, session
 
 
 def fixture():
@@ -141,6 +144,78 @@ class ProjectSession(unittest.TestCase):
         result = json.loads(self.cmd('session', 'ultraman/ace', '--json'))
         self.assertEqual(result['notes'][-1]['text'], 'red and silver')
         self.assertNotEqual(result['session_dir'], self.run_data()['session_dir'])
+
+    def test_creation_lock_and_incomplete_snapshot_is_invisible(self):
+        with runtime.lock(self.root), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as failure:
+                self.cmd('new-run', 'panda/huahua')
+            self.assertEqual(failure.exception.code, 1)
+        self.assertEqual(self.run_data()['run_count'], 0)
+
+        original = pipeline.snapshot
+        def interrupted(*args, **kwargs):
+            original(*args, **kwargs)
+            self.assertEqual(session.runs(self.project), [])
+            raise KeyboardInterrupt()
+
+        with patch.object(pipeline, 'snapshot', interrupted):
+            with self.assertRaises(SystemExit) as failure:
+                self.cmd('new-run', 'panda/huahua')
+            self.assertEqual(failure.exception.code, 130)
+        self.assertFalse(list((self.project / 'runs').iterdir()))
+        self.assertFalse((self.root / 'runtime/fdm.lock').exists())
+
+    def test_committed_create_and_manifest_survive_session_projection_failure(self):
+        self.cmd('new-run', 'panda/huahua')
+        previous = self.run_data()['active_run']
+        with patch.object(session, 'record_new_run', side_effect=OSError('session disk error')):
+            self.assertIn('Run created:', self.cmd('new-run', 'panda/huahua'))
+        data = self.run_data()
+        self.assertEqual(data['run_count'], 2)
+        self.assertNotEqual(data['active_run'], previous)
+        run = data['active_run']
+        with patch.object(session, 'append_event', side_effect=OSError('history disk error')):
+            self.cmd('run', 'panda/huahua', '--run', run, '--until', 'generate')
+        self.assertEqual(self.run_data()['progress']['stages'][0]['status'], 'awaiting_review')
+        self.cmd('session', 'panda/huahua', '--use', previous)
+        self.cmd('run', 'panda/huahua', '--run', run, '--until', 'generate')
+        self.assertEqual(self.run_data()['active_run'], previous)
+
+    def test_hard_stop_after_manifest_before_rename_leaves_no_visible_run(self):
+        request_id = uuid4().hex
+        code = '''
+import os
+import sys
+from fdm import cli
+from fdm.core import pipeline
+snapshot = pipeline.snapshot
+def stop(*args, **kwargs):
+    snapshot(*args, **kwargs)
+    os._exit(77)
+pipeline.snapshot = stop
+cli.main(['new-run', 'panda/huahua', '--request-id', sys.argv[1]])
+'''
+        stopped = subprocess.run([sys.executable, '-c', code, request_id], cwd=self.root,
+                                 capture_output=True, timeout=10)
+        self.assertEqual(stopped.returncode, 77, stopped.stderr)
+        self.assertEqual(self.run_data()['run_count'], 0)
+        abandoned = list((self.project / 'runs/.staging').glob('*/manifest.json'))
+        self.assertEqual(len(abandoned), 1)
+        self.assertTrue((self.root / 'runtime/fdm.lock').is_file())
+        # The test owns the dead child and can safely remove its stale lock.
+        (self.root / 'runtime/fdm.lock').unlink()
+        self.cmd('new-run', 'panda/huahua', '--request-id', request_id)
+        self.cmd('new-run', 'panda/huahua', '--request-id', request_id)
+        self.assertEqual(self.run_data()['run_count'], 1)
+
+    def test_torn_history_is_not_the_run_state_and_new_notes_are_readable(self):
+        self.cmd('new-run', 'panda/huahua')
+        self.cmd('session', 'panda/huahua', '--note', 'first note')
+        with (self.project / 'session/history.jsonl').open('ab') as stream:
+            stream.write(b'{"type":"note","text":"\xe4')
+        self.assertEqual(self.run_data()['notes'][-1]['text'], 'first note')
+        self.cmd('session', 'panda/huahua', '--note', 'next note')
+        self.assertEqual([row['text'] for row in self.run_data()['notes']], ['first note', 'next note'])
 
     def test_session_does_not_approve_or_override_human_stages(self):
         self.cmd('session', 'panda/huahua', '--new-run')

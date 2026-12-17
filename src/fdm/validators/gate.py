@@ -6,6 +6,7 @@ from ..core.artifact import checked_artifacts, files
 from .structure import check_stage
 from ..core.v3 import is_v3, verify_saved_outputs
 from ..slicing.evidence import verify_slice_evidence
+from ..slicing.provenance import verify_bambu_receipts
 from ..adapters.recolor import verify_recolor_evidence
 from ..core.diagnostics import event
 S=C.STAGES
@@ -15,6 +16,10 @@ def report(r,m):
     checks={}
     pipe=C.load(r/'pipeline.snapshot.json')
     v3=is_v3(pipe)
+    expected = set(pipe['stages']) if v3 else set(S)
+    if set(m['stages']) != expected:
+        return {'run': m['id'], 'ok': False,
+                'issues': ['Run stage inventory does not match the frozen Pipeline'], 'checks': {}}
     for s,v in m['stages'].items():
         if v['status']=='skipped':
             try:
@@ -38,6 +43,10 @@ def report(r,m):
         except (ValueError,OSError) as e:
             issues.append(s+': '+str(e))
     if v3:
+        try:
+            checks['bambu_execution'] = verify_bambu_receipts(r, m, pipe)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            issues.append('Bambu execution provenance: ' + str(exc))
         try:
             checks['slice_evidence'] = verify_slice_evidence(r, m, pipe)
         except (ValueError, OSError, KeyError, TypeError) as exc:

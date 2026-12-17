@@ -4,6 +4,7 @@ from . import common as C
 from .artifact import files, sha, reject_link
 from .runtime import location
 from .templates import template_json, install_file
+from .references import validate_frozen_references
 from ..adapters.base import ADAPTER_KINDS, timeout_seconds
 from .v3 import is_v3, validate_pipeline as validate_v3
 from ..adapters.comfyui.registry import compile_stage
@@ -29,19 +30,31 @@ def install_templates(w):
     for name in names:
         install_file('workspace', name, w/name)
 
-def pipeline(w,p,route):
+def pipeline(w,p,route, *, resolve_comfy=False):
     f=p/'pipeline.json'
     f=f if f.exists() else w/'workflows/pipelines'/pipeline_filename(route)
     d=C.load(f) if f.exists() else default_pipeline(route)
-    return validate_pipeline(w,d,route)
+    return validate_pipeline(w,d,route, resolve_comfy=resolve_comfy)
 
 
-def validate_pipeline(w,d,route):
+def resolved_pipeline(w, p, route):
+    return pipeline(w, p, route, resolve_comfy=True)
+
+
+def equal_size_option(config):
+    if 'equal_size_refs' in config and (config['kind'] != 'comfy' or type(config['equal_size_refs']) is not bool):
+        raise ValueError('equal_size_refs is a boolean ComfyUI stage option')
+
+
+def validate_pipeline(w,d,route, *, resolve_comfy=False):
     if isinstance(d,dict) and is_v3(d):
         result=validate_v3(d,route)
         for name,c in result['stages'].items():
+            equal_size_option(c)
             if c['kind']=='comfy' and 'workflow_ref' in c:
-                compile_stage(w,c)
+                compiled = compile_stage(w,c)
+                if resolve_comfy:
+                    result['stages'][name] = compiled
         return result
     if route == 'recolor':
         raise ValueError('Recolor requires Pipeline v3')
@@ -50,12 +63,15 @@ def validate_pipeline(w,d,route):
     for s,c in d['stages'].items():
         if not isinstance(c,dict) or not isinstance(c.get('kind'),str) or c['kind'] not in ADAPTER_KINDS:
             raise ValueError('Unknown adapter: '+s)
+        equal_size_option(c)
         if 'timeout' in c:
             timeout_seconds(c)
         if 'workflow_ref' in c:
             if c['kind'] != 'comfy':
                 raise ValueError(s+' workflow_ref requires the comfy adapter')
             c = compile_stage(w,c)
+            if resolve_comfy:
+                d['stages'][s] = c
         elif any(key in c for key in ('bindings','workflow_registry_sha256','workflow_registry')):
             raise ValueError(s+' registry options require workflow_ref')
         for key in {'command':('argv',),'comfy':('workflow',),'blender':('input',),'bambu':('input',)}.get(c['kind'],()):
@@ -80,14 +96,11 @@ def validate_pipeline(w,d,route):
         raise ValueError('Final review must be manual')
     return d
 
-def snapshot(w,p,r):
-    m=C.load(r/'manifest.json')
-    d=pipeline(w,p,m['route'])
+def snapshot(w, p, r, *, pipe=None, manifest=None):
+    m = manifest if manifest is not None else C.load(r/'manifest.json')
+    d = pipe if pipe is not None else resolved_pipeline(w, p, m['route'])
     for s,c in d['stages'].items():
         if c['kind']=='comfy':
-            if 'workflow_ref' in c:
-                c=compile_stage(w,c)
-                d['stages'][s]=c
             source=location(w,c['workflow'])
             reject_link(source)
             expected=c.get('workflow_sha256')
@@ -106,6 +119,7 @@ def snapshot(w,p,r):
         dest=refs/x.relative_to(p/'references')
         dest.parent.mkdir(parents=True,exist_ok=True)
         shutil.copy2(x,dest)
+    validate_frozen_references(d, refs)
     m['inputs']=[{'path':x.relative_to(r).as_posix(),'sha256':sha(x)} for x in files(refs)]
     m['pipeline_sha256']=sha(r/'pipeline.snapshot.json')
     C.dump(r/'manifest.json',m)

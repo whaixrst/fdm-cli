@@ -19,7 +19,9 @@ class Templates(unittest.TestCase):
                 self.assertEqual((root/name).read_text(encoding='utf-8'), templates.template_text('workspace', name))
             self.assertEqual(cli.load(root/'workspace.json')['name'], 'workspace')
             for route in cli.ROUTES:
-                self.assertEqual(cli.load(root/f'workflows/pipelines/{route}.v2.json'), pipeline.default_pipeline(route))
+                installed = cli.load(root / 'workflows/pipelines' / pipeline.pipeline_filename(route))
+                self.assertEqual(installed, pipeline.default_pipeline(route))
+                self.assertEqual(installed['schema'], 'fdm.pipeline.v3' if route == 'recolor' else 'fdm.pipeline.v2')
             (root/'AGENTS.md').write_text('custom rules', encoding='utf-8')
             (root/'skills/fdm/SKILL.md').write_text('custom skill', encoding='utf-8')
             (root/'config.local.json').write_text('{}', encoding='utf-8')

@@ -63,6 +63,14 @@ validation, and release the system rechecks their bytes and declared quality
 rules. Completed stages are not overwritten; use a new Run for changed
 plans, geometry, or upstream work.
 
+The `bambu` adapter takes exactly one typed `bambu-project` 3MF and emits one
+`sliced-project` 3MF. Optional legacy `input` and `output` fields may repeat
+the declared paths but cannot select a different file. Completed Bambu stages
+record the actual input/output digests in `slicer_receipt`; a historical v3 run
+without that receipt is still readable, but needs a new run to validate/release.
+To review a slice made externally, use a stage explicitly declared `manual`;
+it does not acquire a Bambu execution receipt. The v2 adapter is unchanged.
+
 ## Quality gates (v0.5)
 
 A stage's `quality_gates` can contain:

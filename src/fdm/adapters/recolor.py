@@ -130,11 +130,8 @@ def verify_recolor_evidence(run, manifest, pipeline):
     if any(bindings[role] != parent for role, parent in paint_bindings.items()):
         raise ValueError('Audit must use the original source and color plan')
     slice_config = pipeline['stages'][bindings['sliced-project']]
-    if (slice_config.get('kind') != 'bambu'
-            or slice_config.get('input') != '{run}/' + paint_stage + '/model.3mf'
-            or not any(
-            x['role'] == 'bambu-project' and x['from_stage'] == paint_stage
-            for x in slice_config.get('inputs', []))):
+    if (slice_config.get('kind') != 'bambu' or slice_config.get('inputs') != [
+            {'role': 'bambu-project', 'from_stage': paint_stage}]):
         raise ValueError('Slicing must consume the painted project')
     expected = _audit(run, manifest, config)
     if C.load(safe(run / stage, 'slice-validation.json')) != expected:

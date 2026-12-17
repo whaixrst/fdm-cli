@@ -1,6 +1,6 @@
 # FDM CLI · 技术架构
 
-**适用版本：v1.1.1 · Pipeline v3**
+**适用范围：本地 Workbench · Pipeline v3 与旧 v2 兼容**
 
 本文定义系统边界、业务模块职责、阶段契约和执行约束，并标注当前实现与目标能力之间的差异。与使用操作相关的命令参见 [Quickstart](quickstart.md)；历史 v0.3 架构说明保存在 [history/architecture-v0.3.md](history/architecture-v0.3.md)。
 
@@ -20,7 +20,7 @@ FDM CLI 面向 **AI 生成的三维视觉模型向 FDM 制造工程的转换**�
 
 ### Web UI · 表现层适配器
 
-`fdm web` 提供仅监听本机的轻量级 HTTP 服务，负责项目/运行进度展示、报告与产物预览、四视图输入及显式新建 Run。它复用现有 Project、Session、Run 与 Artifact Core，不复制执行状态机或审核门禁，详见 [Web 工作台](web-ui.md)。
+`fdm web` 提供仅监听本机的轻量级 HTTP 服务，负责项目/运行进度展示、报告与产物预览、项目参考图输入及显式新建 Run。它与 CLI 共享 Run 创建和输入规则，不复制执行状态机或审核门禁，详见 [Web 工作台](web-ui.md)。
 
 ## 2. 系统上下文与边界
 
@@ -94,7 +94,7 @@ FDM CLI 面向 **AI 生成的三维视觉模型向 FDM 制造工程的转换**�
 
 ## 4. Pipeline v3 与阶段契约
 
-默认制造模板位于 `src/fdm/resources/templates/workspace/workflows/pipelines/operators.v3.json`。Pipeline 是有向无环依赖图（DAG）；阶段按 `depends_on` 的拓扑次序执行，不依赖 JSON 书写顺序。
+推荐的 v3 制造模板是 `workflows/pipelines/operators.v3.json`，在 `fdm init` 后显式复制到项目的 `pipeline.json` 即可启用。没有项目 Pipeline 时，`recolor` 默认为 v3；`reconstruction`、`parametric`、`hybrid` 仍默认使用各自的 v2 模板。Pipeline v3 是有向无环依赖图（DAG）；阶段按 `depends_on` 的拓扑次序执行，不依赖 JSON 书写顺序。
 
 | Stage | Adapter / 模式 | 前置产物 | 声明输出 | 执行门禁 |
 | --- | --- | --- | --- | --- |
@@ -140,6 +140,8 @@ FDM CLI 面向 **AI 生成的三维视觉模型向 FDM 制造工程的转换**�
 ### 4.2 Run 生命周期与人工审批
 
 一个模型对应一个 Project；每次尝试生成独立 Run。`fdm new-run` 保存 `design.snapshot.json`、`pipeline.snapshot.json` 和阶段初始状态；注册式 ComfyUI Workflow 还会在相应阶段保存可复核的工作流输入。运行时检查快照哈希，避免执行过程中隐式修改既定流程。
+
+CLI 和 Web 在同一工作空间写入锁内冻结 Pipeline 与参考素材。先在 `runs/.staging/` 完成快照和 Manifest，再在同一文件系统内重命名发表；列表不会读到半成品。Manifest 完成后，Session/历史更新失败不回滚 Run，Session 可从已提交的目录重新发现 Run。Web 轮询使用状态摘要，不替代 CLI 的 `validate` / `release` 深检。
 
 | 状态 | 含义 | 下一步处理 |
 | --- | --- | --- |

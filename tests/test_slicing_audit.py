@@ -1,4 +1,5 @@
 """P2 actual toolpath evidence: synthetic valid 3MF vs malicious cases."""
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -22,7 +23,7 @@ G01 X2.0 Y2.0 E0.40
 '''
 
 
-def make_3mf(path, gcode=GCODE):
+def make_3mf(path, gcode=GCODE, printer=None):
     with zipfile.ZipFile(path, 'w') as archive:
         archive.writestr('[Content_Types].xml', '<Types/>')
         archive.writestr('3D/3dmodel.model',
@@ -34,6 +35,9 @@ def make_3mf(path, gcode=GCODE):
                          '</triangles></mesh></object></resources>'
                          '<build><item objectid="1"/></build></model>')
         archive.writestr('Metadata/plate_1.gcode', gcode)
+        if printer:
+            archive.writestr('Metadata/project_settings.config', json.dumps({'printer_model': printer}))
+            archive.writestr('Metadata/model_settings.config', '<config/>')
 
 
 class ToolpathAudit(unittest.TestCase):
@@ -106,6 +110,43 @@ class ToolpathAudit(unittest.TestCase):
         make_3mf(self.model, GCODE.replace(';LAYER_CHANGE\n', ''))
         report = audit_3mf(self.model, 'a' * 64, min_layer_count=3)
         self.assertFalse(report['basic_toolpath_ok'])
+
+    def test_bambu_control_commands_do_not_count_as_tools_or_model_layers(self):
+        # Minimal synthetic reduction of the machine boundaries observed in
+        # actual Studio 02.09.02.62 exports; not a manufactured artifact.
+        start = ('; EXECUTABLE_BLOCK_START\nG90\nM83\nT0\nT1000\n'
+                 'G1 Z0.1\nG1 X1 E0.3\n; MACHINE_START_GCODE_END\n')
+        body = 'G1 Z0.2\nG1 X2 E0.3\n'
+        end = '; MACHINE_END_GCODE_START\nT255\nG1 Z0.5\nG1 X4 E0.3\n; EXECUTABLE_BLOCK_END\n'
+        for printer in ('Bambu Lab A1', 'Bambu Lab N1'):
+            with self.subTest(printer=printer):
+                make_3mf(self.model, start + body + end, printer)
+                report = audit_3mf(self.model, 'a' * 64, max_tool=7)
+                self.assertFalse(report['basic_toolpath_ok'])
+                self.assertEqual(report['gcode_files'][0]['printing_z_mm'], [0.2])
+                self.assertEqual(report['tool_ids_in_T_commands'], [0])
+                self.assertEqual(report['gcode_files'][0]['machine_control_t_commands'], [255, 1000])
+                make_3mf(self.model, start + body + 'G1 Z0.4\nG1 X3 E0.3\n' + end, printer)
+                self.assertTrue(audit_3mf(self.model, 'a' * 64, max_tool=7)['basic_toolpath_ok'])
+
+    def test_bambu_control_allowlist_fails_closed(self):
+        start = '; EXECUTABLE_BLOCK_START\nT1000\n; MACHINE_START_GCODE_END\n'
+        end = '; MACHINE_END_GCODE_START\nT255\n; EXECUTABLE_BLOCK_END\n'
+        for printer, code in (
+            (None, start + GCODE + end),
+            ('Bambu Lab Unknown', start + GCODE + end),
+            ('Bambu Lab A1', start.replace('T1000', 'T1001') + GCODE + end),
+            ('Bambu Lab A1', start.replace('T1000', 'T255') + GCODE + end),
+            ('Bambu Lab A1', start + GCODE + end.replace('T255', 'T1000')),
+            ('Bambu Lab A1', start + GCODE.replace('T0', 'T255') + end),
+            ('Bambu Lab A1', start + GCODE.replace('T0', 'T1000') + end),
+            ('Bambu Lab A1', start + GCODE.replace('T0', 'T8') + end),
+            ('Bambu Lab A1', start + GCODE + end.replace('; EXECUTABLE_BLOCK_END\n', '')),
+        ):
+            with self.subTest(printer=printer, code=code):
+                make_3mf(self.model, code, printer)
+                with self.assertRaises(ValueError):
+                    audit_3mf(self.model, 'a' * 64, max_tool=7)
 
     def test_pipeline_adapter_contract(self):
         root = Path(resources).parent

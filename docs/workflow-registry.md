@@ -124,6 +124,8 @@ import / approve 仅是实际人工审核的操作示例；如果需要四视图
 
 项目 pipeline.json 保存 workflow_ref、workflow_registry_sha256、bindings、timeout。new-run 将它转换成旧 Adapter 可用的 uploads、patches、output_nodes、local_outputs，同时保存 workflow_registry 身份与契约和原始 API JSON 快照。旧 Run 不会随 Registry 或项目变更而改变；注册目录被篡改将阻止新的 Run。
 
+新建时，CLI 和 Web 都检查明确绑定到 `{inputs}/...`（或 `{run}/inputs/...`）的参考文件已进入冻结快照；绑定到之前阶段的产物继续在执行时校验。没有通用的“四张图”限制。确实要求同尺寸 PNG 的 ComfyUI 阶段可显式设置 `equal_size_refs: true`，该选项只约束它绑定到冻结素材的图片；随附的 `auto-generation.v3.json` 已设置。已有项目模板不会被覆盖，按实际工作流手动合并该选项。
+
 新任务提交前会校验输入来源和 API 快照，再执行 /object_info 检查并保存 preflight.<stage>.json。检查失败不会上传图片或提交任务；修复服务环境后可 resume。如果已有 prompt_id，resume 使用原有任务，不重复预检或提交。产物不满足契约会使阶段失败，不允许绕过阶段审核。已有任务提交不确定时仍遵循 v0.3.2 防重复提交规则。
 
 ## 5. 验收边界

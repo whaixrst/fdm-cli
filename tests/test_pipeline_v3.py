@@ -8,9 +8,13 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+import zipfile
 
 from fdm import cli
+from fdm.core.artifact import sha
 from fdm.core.v3 import stage_order, validate_pipeline
+from test_slicing_audit import make_3mf
 
 
 def fixture_pipeline(passing=True):
@@ -115,6 +119,77 @@ class PipelineV3(unittest.TestCase):
         self.cmd('resume', 'testing/sample', '--run', r.name, '--until', 'analyze')
         (r / 'analyze/report.json').write_text('{"ok": false}', encoding='utf-8')
         self.cmd('resume', 'testing/sample', '--run', r.name, '--until', 'analyze', fail=True)
+
+    def bambu_fixture(self):
+        template = self.root / 'workflows/pipelines/operators.v3.json'
+        pipe = cli.load(template)
+        pipe['stages'] = {k: pipe['stages'][k] for k in ('package', 'slice', 'review')}
+        package, sliced, review = (pipe['stages'][k] for k in ('package', 'slice', 'review'))
+        package.update(depends_on=[], inputs=[])
+        review.update(depends_on=['slice'], inputs=[{'from_stage': 'slice', 'role': 'sliced-project'}])
+        return pipe, sliced
+
+    def test_bambu_stage_rejects_separate_path_or_ambiguous_role(self):
+        for edit in (
+            lambda c: c.update(input='{workspace}/some-other-model.3mf'),
+            lambda c: c.update(output='wrong.3mf'),
+            lambda c: c.update(inputs=c['inputs'] * 2),
+        ):
+            with self.subTest(edit=edit):
+                pipe, sliced = self.bambu_fixture()
+                edit(sliced)
+                cli.dump(self.path, pipe)
+                self.cmd('new-run', 'testing/sample', fail=True)
+
+    def test_bambu_stage_uses_typed_input_and_requires_receipt(self):
+        pipe, sliced = self.bambu_fixture()
+        del sliced['input']
+        cli.dump(self.path, pipe)
+        cli.dump(self.root / 'config.local.json', {'bambu_studio_exe': 'bambu-studio'})
+        r = self.new_run()
+        src = self.root / 'model.3mf'
+        make_3mf(src)
+        with zipfile.ZipFile(src, 'a') as archive:
+            archive.writestr('Metadata/project_settings.config', '{}')
+            archive.writestr('Metadata/model_settings.config', '<config/>')
+        args = ('testing/sample', '--run', r.name)
+        self.cmd('import', *args, 'package', str(src))
+        self.cmd('approve', *args, 'package', '--by', 'tester', '--note', 'Fixture only')
+        with patch('fdm.adapters.bambu.adapter.log_command',
+                   side_effect=lambda argv, *_: make_3mf(Path(argv[-2]))) as engine:
+            self.cmd('resume', *args, '--until', 'slice')
+        self.assertEqual(Path(engine.call_args.args[0][-1]), r / 'package/model.3mf')
+        m = cli.load(r / 'manifest.json')
+        record = m['stages']['slice']
+        self.assertEqual(record['slicer_receipt']['input']['sha256'], sha(src))
+        self.assertEqual(record['slicer_receipt']['output']['sha256'], sha(r / 'slice/sliced.3mf'))
+        review = self.root / 'review.md'
+        review.write_text('Synthetic test-review input', encoding='utf-8')
+        self.cmd('import', *args, 'review', str(review))
+        self.cmd('approve', *args, 'review', '--by', 'tester', '--note', 'Fixture only')
+        self.cmd('validate', *args)
+        m = cli.load(r / 'manifest.json')
+        receipt = m['stages']['slice'].pop('slicer_receipt')
+        cli.dump(r / 'manifest.json', m)
+        self.cmd('report', *args)  # Historical runs remain inspectable.
+        self.cmd('validate', *args, fail=True)
+        receipt['input']['sha256'] = '0' * 64
+        m['stages']['slice']['slicer_receipt'] = receipt
+        cli.dump(r / 'manifest.json', m)
+        self.cmd('validate', *args, fail=True)
+        self.cmd('release', *args, '--version', 'v1.0', fail=True)
+
+    def test_bambu_stage_needs_execution_instead_of_manual_override(self):
+        pipe, _ = self.bambu_fixture()
+        cli.dump(self.path, pipe)
+        r = self.new_run()
+        src = self.root / 'sliced.3mf'
+        make_3mf(src)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            with self.assertRaises(SystemExit) as failure:
+                cli.main(['import', 'testing/sample', '--run', r.name, 'slice', str(src)])
+        self.assertEqual(failure.exception.code, 1)
+        self.assertIn('must execute the slicer', err.getvalue())
 
     def test_transitive_input_tamper_blocks_review(self):
         pipeline = fixture_pipeline()

@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import shutil
 import struct
 import tempfile
 import unittest
@@ -15,6 +16,7 @@ from fdm.core.artifact import entries, sha
 from fdm.core.v3 import check_outputs, validate_pipeline
 from fdm.validators.gate import report
 from fdm.core.release import release, compare
+from fdm import cli
 from fdm.core.execution import import_artifacts
 from fdm.core.agent_handoff import next_action
 from fdm.slicing.audit import audit_3mf
@@ -138,17 +140,85 @@ class ReleaseEvidence(unittest.TestCase):
     def tearDown(self):
         self.t.cleanup()
 
-    def _release(self):
-        args = SimpleNamespace(version='v1.0')
+    def _release(self, include_evidence=False):
+        args = SimpleNamespace(version='v1.0', include_evidence=include_evidence)
         with patch('fdm.core.release.C.workspace', return_value=self.workspace), \
                 patch('fdm.core.release.get',
                       return_value=(self.workspace, self.p, self.r, self.m, self.pipe)):
             release(args)
+        return self.p / 'releases/v1.0'
 
     def test_current_valid_slice_can_release_after_human_review(self):
         self.assertTrue(report(self.r, self.m)['ok'])
         self._release()
         self.assertTrue((self.p / 'releases/v1.0/slice/sliced.3mf').is_file())
+
+    def _add_frozen_inputs(self):
+        reference = 'inputs/original/front.png'
+        path = self.r / reference
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'private reference fixture')
+        workflow = 'workflow-sources/generate.json'
+        C.dump(self.r / workflow, {'10': {'class_type': 'Fixture', 'inputs': {}}})
+        digest = sha(self.r / workflow)
+        # Simulate a source run with an extra complete registered Comfy stage.
+        c = {'kind': 'comfy', 'depends_on': [], 'workflow': '{run}/' + workflow,
+             'workflow_sha256': digest,
+             'outputs': [{'path': 'source.glb', 'role': 'source-mesh', 'format': 'glb', 'units': 'unitless'}]}
+        self.pipe['stages']['generate'] = c
+        self.pipe['stages']['parts']['depends_on'] = ['generate']
+        (self.r / 'generate').mkdir()
+        (self.r / 'generate/source.glb').write_bytes(_glb())
+        self.m['stages']['generate'] = {'status': 'done', 'artifacts': entries(self.r, 'generate'),
+                                       'typed_artifacts': check_outputs(self.r, 'generate', c)}
+        C.dump(self.r / 'pipeline.snapshot.json', self.pipe)
+        self.m['pipeline_sha256'] = sha(self.r / 'pipeline.snapshot.json')
+        self.m['inputs'] = [{'path': reference, 'sha256': sha(path)}]
+        C.dump(self.r / 'manifest.json', self.m)
+        return reference, workflow
+
+    def test_delivery_release_declares_omitted_inputs(self):
+        reference, workflow = self._add_frozen_inputs()
+        dest = self._release()
+        metadata = C.load(dest / 'release.json')
+        self.assertEqual(metadata['mode'], 'delivery')
+        self.assertFalse(metadata['independently_verifiable'])
+        self.assertEqual({item['path'] for item in metadata['omitted_evidence']}, {reference, workflow})
+        self.assertFalse((dest / reference).exists())
+        self.assertFalse((dest / workflow).exists())
+        self.assertFalse((self.r / 'release.json').exists())
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit):
+                cli.main(['verify-release', str(dest)])
+        self.assertIn('Not a complete evidence release', stderr.getvalue())
+
+    def test_evidence_release_verifies_without_original_run_and_detects_changes(self):
+        reference, workflow = self._add_frozen_inputs()
+        dest = self._release(include_evidence=True)
+        exported = self.workspace / 'standalone'
+        shutil.move(dest, exported)
+        shutil.rmtree(self.r)
+        for name in (reference, workflow):
+            self.assertTrue((exported / name).is_file())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(['verify-release', str(exported)]), 0)
+        for relative in (workflow, reference, 'slice/sliced.3mf'):
+            with self.subTest(file=relative):
+                file = exported / relative
+                original = file.read_bytes()
+                file.write_bytes(b'{}')
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as failure:
+                        cli.main(['verify-release', str(exported)])
+                self.assertEqual(failure.exception.code, 1)
+                file.write_bytes(original)
+
+    def test_release_rejects_changed_frozen_workflow(self):
+        _, workflow = self._add_frozen_inputs()
+        (self.r / workflow).write_text('{}', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            self._release(include_evidence=True)
+        self.assertEqual(list((self.p / 'releases').iterdir()), [])
 
     def test_old_audit_cannot_certify_new_sliced_3mf(self):
         # A genuine new sliced file is approved with fresh SHA/bytes; the audit

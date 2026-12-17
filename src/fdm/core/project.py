@@ -1,13 +1,16 @@
 """Project and run creation, status queries."""
-import hashlib
 import shutil
+import re
 from datetime import datetime, timezone
 from uuid import uuid4
 from .common import slug, workspace, project, dump, load
+from .artifact import safe, sha
+from .runtime import lock, now
 from .templates import template_text, template_json, install_file
 from .diagnostics import bind_run, event
 
 PROJECT_AGENT = template_text('project', 'AGENTS.md')
+REQUEST_ID = re.compile(r'[0-9a-f]{32}')
 
 def new(a):
     w=workspace()
@@ -29,33 +32,63 @@ def new(a):
     print(f'Created {series}/{name}: {p}')
 
 def new_run(a):
-    w=workspace()
-    p=project(w,a.project)
-    design=load(p/'design.json')
-    from .pipeline import pipeline
-    from .v3 import is_v3, stage_order
-    route=a.route or design['route']
-    pipe=pipeline(w,p,route)
-    names=stage_order(pipe)
-    stamp=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')+'-'+uuid4().hex[:8]
-    r=p/'runs'/stamp
-    r.mkdir(parents=True)
-    for stage in names:
-        (r/stage).mkdir()
-    shutil.copy2(p/'design.json',r/'design.snapshot.json')
-    dump(r/'manifest.json',{'schema':'fdm.run.v2' if is_v3(pipe) else 'fdm.run.v1','id':stamp,'project':a.project,'route':route,'status':'created','created_at':datetime.now(timezone.utc).isoformat(),'design_sha256':hashlib.sha256((r/'design.snapshot.json').read_bytes()).hexdigest(),'stages':{s:{'status':'pending','artifacts':[]} for s in names}})
-    from .pipeline import snapshot
-    try:
-        snapshot(w,p,r)
-    except Exception:
-        shutil.rmtree(r)
-        raise
+    r = create_run(workspace(), a.project, a.route, request_id=getattr(a, 'request_id', None))
     bind_run(r)
-    from .session import record_new_run
-    record_new_run(p,r.name)
-    event('run.created',route=a.route or design['route'])
     print(f'Run created: {r}')
     return r
+
+
+def create_run(w, ident, route=None, *, request_id=None):
+    """Freeze once under the same writer lock used by reference uploads."""
+    from .pipeline import resolved_pipeline, snapshot
+    from .session import project_update, record_new_run, runs
+    from .v3 import is_v3, stage_order
+
+    if request_id is not None and (not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id)):
+        raise ValueError('Request ID must be 32 lowercase hexadecimal characters')
+    with lock(w):
+        p = safe(w, project(w, ident).relative_to(w))
+        if request_id:
+            for path in reversed(runs(p)):
+                old = load(path)
+                if old.get('creation_request_id') == request_id:
+                    if old.get('requested_route') != route:
+                        raise ValueError('Request ID already used with a different route')
+                    return path.parent
+        parent = safe(p, 'runs')
+        parent.mkdir(exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '-' + uuid4().hex[:8]
+        r = safe(parent, stamp)
+        # Below runs/ for same-volume atomic rename, but never one of the
+        # directly addressable Run directories, even after process death.
+        staging = safe(parent, '.staging/' + stamp)
+        staging.mkdir(parents=True)
+        try:
+            design_path = staging / 'design.snapshot.json'
+            shutil.copy2(safe(p, 'design.json'), design_path)
+            selected = route or load(design_path)['route']
+            pipe = resolved_pipeline(w, p, selected)
+            names = stage_order(pipe)
+            for stage in names:
+                safe(staging, stage).mkdir()
+            manifest = {'schema': 'fdm.run.v2' if is_v3(pipe) else 'fdm.run.v1',
+                        'id': stamp, 'project': ident, 'route': selected, 'status': 'created',
+                        'created_at': now(), 'design_sha256': sha(design_path),
+                        'stages': {s: {'status': 'pending', 'artifacts': []} for s in names}}
+            if request_id:
+                manifest.update(creation_request_id=request_id, requested_route=route)
+            snapshot(w, p, staging, pipe=pipe, manifest=manifest)
+            staging.rename(r)
+        finally:
+            if staging.exists():
+                shutil.rmtree(staging)
+            try:
+                staging.parent.rmdir()
+            except OSError:
+                pass  # Preserve abandoned staging directories after a hard stop.
+        project_update(record_new_run, p, r.name)
+        event('run.created', route=selected, run_id=r.name)
+        return r
 
 def status(a):
     w=workspace()
@@ -65,12 +98,12 @@ def status(a):
         return
     for p in items:
         d=load(p/'design.json')
-        runs=sorted((p/'runs').glob('*/manifest.json'),reverse=True)
-        print(f"{d['id']}  route={d['route']}  runs={len(runs)}")
-        if runs:
-            from .session import ensure
-            selected = ensure(p).get('active_run')
-            chosen = p / 'runs' / selected / 'manifest.json' if selected else runs[0]
+        from .session import ensure, runs
+        found = runs(p)
+        print(f"{d['id']}  route={d['route']}  runs={len(found)}")
+        if found:
+            selected = ensure(p, found=found).get('active_run')
+            chosen = p / 'runs' / selected / 'manifest.json' if selected else found[-1]
             if not chosen.is_file():
                 raise ValueError('Project session points to a missing Run')
             m=load(chosen)

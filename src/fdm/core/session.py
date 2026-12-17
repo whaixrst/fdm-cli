@@ -1,12 +1,14 @@
 """Persistent project session (Run history + decisions, not an LLM chat transcript)."""
 import json
 import os
+import sys
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from . import common as C
 from .artifact import safe
-from .runtime import lock
+from .diagnostics import event, error_fields
+from .runtime import load_run, lock, read_run
 from .v3 import stage_order
 
 SCHEMA = 'fdm.project.session.v1'
@@ -22,108 +24,176 @@ def paths(project):
 
 
 def runs(project):
-    return sorted((project / 'runs').glob('*/manifest.json'))
+    folder = safe(project, 'runs')
+    return sorted(path for path in folder.glob('*/manifest.json')
+                  if not path.parent.name.startswith('.') and safe(folder, path.relative_to(folder)).is_file())
 
 
-def ensure(project):
-    folder, path, _ = paths(project)
-    if path.is_file():
+def ensure(project, *, found=None, persist=True):
+    found = runs(project) if found is None else found
+    newest = found[-1].parent.name if found else None
+    ids = {item.parent.name for item in found}
+    ident = C.load(safe(project, 'design.json'))['id']
+    _, path, _ = paths(project)
+    fresh = not path.is_file()
+    if not fresh:
         record = C.load(path)
-        if (record.get('schema') != SCHEMA or
-                record.get('project') != C.load(project / 'design.json')['id'] or
-                not isinstance(record.get('active_run'), (type(None), str))):
+        if (not isinstance(record, dict) or record.get('schema') != SCHEMA or record.get('project') != ident
+                or not isinstance(record.get('active_run'), (type(None), str))
+                or not isinstance(record.get('latest_run'), (type(None), str))):
             raise ValueError('Invalid project session; cannot overwrite')
-        return record
-    folder.mkdir(exist_ok=True)
-    found = runs(project)
-    record = {'schema': SCHEMA,
-              'project': C.load(project / 'design.json')['id'],
-              'active_run': found[-1].parent.name if found else None,
-              'created_at': now(), 'updated_at': now()}
-    C.dump(path, record)
+    else:
+        record = {'schema': SCHEMA, 'project': ident, 'active_run': newest,
+                  'latest_run': newest, 'created_at': now(), 'updated_at': now()}
+    # If a Run committed before its Session pointer, discover it from disk.
+    # latest_run is a watermark; unlike the active pointer, it does not move
+    # when a user explicitly selects an older Run.
+    watermark = record.get('latest_run')
+    new_commit = bool(newest and 'latest_run' in record and (not watermark or newest > watermark))
+    if newest and 'latest_run' not in record and record['active_run'] in ids and newest != record['active_run']:
+        # Older Session v1 has no watermark. Keep its explicit selection if
+        # it was made after the newest Run was created.
+        created = C.load(found[-1]).get('created_at')
+        selected_at = record.get('updated_at')
+        new_commit = isinstance(created, str) and isinstance(selected_at, str) and created > selected_at
+    if record['active_run'] not in ids or new_commit:
+        record['active_run'] = newest
+    record['latest_run'] = newest
+    if fresh and persist:
+        # Exclusive bootstrap: a lock-free reader may discover a legacy
+        # project, but it must never overwrite a concurrent writer's choice.
+        from .common import create_json_exclusive
+        project_update(create_json_exclusive, path, record)
     return record
 
 
 def append_event(project, kind, **data):
     _, _, filename = paths(project)
     filename.parent.mkdir(exist_ok=True)
-    with filename.open('a', encoding='utf-8') as stream:
-        stream.write(json.dumps({'at': now(), 'type': kind, **data},
-                                ensure_ascii=False) + '\n')
+    with filename.open('a+b') as stream:
+        stream.seek(0, os.SEEK_END)
+        if stream.tell():
+            stream.seek(-1, os.SEEK_END)
+            if stream.read(1) != b'\n':
+                stream.write(b'\n')  # Keep a torn final record isolated.
+        stream.write((json.dumps({'at': now(), 'type': kind, **data}, ensure_ascii=False) + '\n').encode('utf-8'))
         stream.flush()
         os.fsync(stream.fileno())
 
 
-def events(project):
+def events(project, *, limit_bytes=None):
     _, _, filename = paths(project)
     if not filename.is_file():
         return []
-    with filename.open(encoding='utf-8') as stream:
-        return [json.loads(line) for line in stream if line.strip()]
+    result = []
+    with filename.open('rb') as stream:
+        if limit_bytes:
+            end = stream.seek(0, os.SEEK_END)
+            start = max(0, end - limit_bytes)
+            stream.seek(start)
+            data = stream.read(end - start)
+            if start:
+                data = data.partition(b'\n')[2]
+            lines = data.splitlines(keepends=True)
+        else:
+            lines = stream
+        for line in lines:
+            if not line.endswith(b'\n'):
+                continue  # May be observed while appending or after interruption.
+            try:
+                row = json.loads(line)
+            except (ValueError, UnicodeError):
+                continue
+            if isinstance(row, dict):
+                result.append(row)
+    return result
+
+
+def project_update(fn, *args, **kwargs):
+    """A derived Session/history write cannot reverse a committed operation."""
+    try:
+        return fn(*args, **kwargs)
+    except (ValueError, OSError, KeyError) as exc:
+        event('session.projection_failed', level='WARNING', operation=getattr(fn, '__name__', type(fn).__name__),
+              **error_fields(exc))
+        print('Warning: Session/history update failed; committed Run or input data was not rolled back.', file=sys.stderr)
 
 
 def select_run(project, run_id):
-    state = ensure(project)
-    path = safe(project / 'runs', run_id)
-    if (path.parent.resolve() != (project / 'runs').resolve()
-            or not (path / 'manifest.json').is_file()):
-        raise ValueError('Run does not exist in this project: ' + run_id)
-    if state['active_run'] != run_id:
-        state['active_run'] = run_id
-        state['updated_at'] = now()
-        C.dump(paths(project)[1], state)
-        append_event(project, 'run_selected', run_id=run_id)
+    read_run(project, run_id)
+    state = ensure(project, persist=False)
+    state['active_run'] = run_id
+    state['updated_at'] = now()
+    C.dump(paths(project)[1], state)
+    project_update(append_event, project, 'run_selected', run_id=run_id)
     return state
 
 
 def record_new_run(project, run_id):
-    ensure(project)
     select_run(project, run_id)
     append_event(project, 'run_created', run_id=run_id)
 
 
 def record_run_state(run, manifest):
     project = run.parent.parent
-    ensure(project)
-    select_run(project, run.name)
     append_event(project, 'run_state', run_id=run.name,
                  status=manifest.get('status'),
                  stages={name: x.get('status') for name, x in manifest['stages'].items()})
 
 
-def view(project):
+def view(project, *, root=None, summary=False):
     from .run_view import run_snapshot
-    from .agent_handoff import next_action
-    from .runtime import get
-    state = ensure(project)
+    from .agent_handoff import action_for_run
     found = runs(project)
+    problems = []
+    try:
+        state = ensure(project, found=found, persist=not summary)
+    except (ValueError, OSError) as exc:
+        if not summary:
+            raise
+        # Read the committed inventory even if the editable Session pointer
+        # is damaged. Do not quietly overwrite the user's pointer or notes.
+        state = {'project': C.load(safe(project, 'design.json'))['id'],
+                 'active_run': found[-1].parent.name if found else None}
+        problems.append(str(exc))
     result = {'schema': SCHEMA, 'project': state['project'],
               'session_dir': str(paths(project)[0]),
               'active_run': state['active_run'], 'run_count': len(found),
               'runs': [], 'progress': None, 'next': None,
               'notes': [], 'history_path': str(paths(project)[2])}
-    for item in reversed(found):
+    for item in reversed(found[-100:] if summary else found):
         manifest = C.load(item)
         result['runs'].append({'id': item.parent.name,
                                'status': manifest.get('status')})
-    history = events(project)
+    history = events(project, limit_bytes=512 * 1024 if summary else None)
     result['notes'] = [{'at': h['at'], 'text': h['text']}
-                       for h in history if h['type'] == 'note'][-20:]
+                       for h in history if h.get('type') == 'note' and 'text' in h and 'at' in h][-20:]
     result['history_count'] = len(history)
     if state['active_run']:
-        if not (project / 'runs' / state['active_run'] / 'manifest.json').is_file():
-            raise ValueError('Active Run missing; select an existing Run')
-        args = SimpleNamespace(project=state['project'], run=state['active_run'])
-        _, _, run, manifest, pipe = get(args)
-        result['progress'] = run_snapshot(run, manifest, pipe)
-        result['next'] = next_action(args)
+        # Explicit selection can point outside the recent Web window.
+        try:
+            run, manifest, pipe = load_run(project, state['active_run'], verify_inputs=not summary)
+            if summary and not any(item['id'] == run.name for item in result['runs']):
+                result['runs'].append({'id': run.name, 'status': manifest.get('status')})
+            result['progress'] = run_snapshot(run, manifest, pipe, verify_artifacts=not summary)
+            result['next'] = action_for_run(run, manifest, pipe, validate_completed=not summary)
+        except (ValueError, KeyError, OSError) as exc:
+            if not summary:
+                raise
+            problems.append(str(exc))
     else:
         from .pipeline import pipeline
         design = C.load(project / 'design.json')
-        pipe = pipeline(C.workspace(), project, design['route'])
-        order = stage_order(pipe)
+        try:
+            pipe = pipeline(root if root is not None else C.workspace(), project, design['route'])
+            order = stage_order(pipe)
+        except (ValueError, KeyError, OSError) as exc:
+            if not summary:
+                raise
+            problems.append(str(exc))
+            order = []
         result['progress'] = {'completed': 0, 'total': len(order),
-                              'status': 'not_started', 'current_stage': order[0],
+                              'status': 'not_started', 'current_stage': order[0] if order else None,
                               'stages': [{'number': idx, 'id': stage, 'status': 'pending',
                                           'artifacts': [], 'duration': None, 'error': None}
                                          for idx, stage in enumerate(order, 1)],
@@ -131,6 +201,13 @@ def view(project):
                               'run_dir': '(not created)', 'log_dir': '(not created)'}
         result['next'] = {'action': 'create_run', 'requires_human': False,
                           'reason': 'fdm session ' + state['project'] + ' --new-run'}
+    if result['progress'] is None:
+        result['progress'] = {'completed': 0, 'total': 0, 'status': 'unavailable',
+                              'current_stage': None, 'stages': [], 'analysis': None, 'plan': None}
+        result['next'] = {'action': 'inspect_invalid_evidence', 'requires_human': True,
+                          'reason': problems[-1]}
+    if problems:
+        result['warnings'] = problems
     return result
 
 
@@ -182,6 +259,12 @@ def command(args):
         raise ValueError('--json is a read-only display option')
     if args.new_run:
         new_run(SimpleNamespace(project=args.project, route=None))
+        # Preserve the normal stage summary, but don't report a committed
+        # creation as unsuccessful if the derived view cannot be rebuilt.
+        data = project_update(view, project)
+        if data is not None:
+            print_session(data)
+        return
     elif args.use:
         with lock(w):
             select_run(project, args.use)

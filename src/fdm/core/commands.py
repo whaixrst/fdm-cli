@@ -3,8 +3,8 @@ import json
 from . import common as C
 from .pipeline import pipeline
 from .execution import execute, import_artifacts, approve
-from .release import compare, release
-from .agent_handoff import next_action
+from .release import compare, release, verify_release
+from .agent_handoff import next_action, action_for_run
 from .run_view import run_snapshot, print_report
 from ..validators.gate import validate
 S=C.STAGES
@@ -32,7 +32,7 @@ def report(args):
         args.run = state['active_run']
     _, _, run, manifest, pipe = get(args)
     data = run_snapshot(run, manifest, pipe)
-    next_step = next_action(args)
+    next_step = action_for_run(run, manifest, pipe)
     if args.json:
         print(json.dumps({**data, 'next': next_step}, ensure_ascii=False, indent=2))
     else:
@@ -73,3 +73,8 @@ def register(sp):
     p.add_argument('--other',required=True)
     p=cmd('release',release,'Publish immutable reviewed run')
     p.add_argument('--version',required=True)
+    p.add_argument('--include-evidence', action='store_true',
+                   help='Include original Run inputs and frozen workflows for independent verification')
+    p = sp.add_parser('verify-release', help='Verify a complete evidence Release without the original workspace')
+    p.add_argument('path', help='Release directory created with --include-evidence')
+    p.set_defaults(fn=verify_release)

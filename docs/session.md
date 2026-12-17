@@ -42,6 +42,10 @@ fdm session panda/huahua --use <RUN_ID>
 
 旧 Project 不需要重新初始化；首次调用 `fdm session` 会从原有 `runs/` 恢复已存在的 Run，并创建项目会话记录。
 
+CLI、Web 新建 Run 与 Web 上传参考图使用同一工作空间写锁。快照未完成的 Run 不会出现在列表。遇到忙锁请等正在运行的操作结束；硬退出若留下锁和 `runs/.staging/` 下的目录，先确认 CLI、Web 写入和外部引擎已结束，再按锁错误提示人工清理。硬退出后的 staging 文件不会参与恢复或发布，勿将其移入正式 Run 目录。
+
+Web 会用同一个请求 ID 重试未确认的新建操作；脚本也可显式传 `fdm new-run PROJECT --request-id <32位小写十六进制ID>`。只在重试同一次创建时复用该 ID；新尝试用新 ID。锁只覆盖 CLI/Web 管理的写入，直接编辑配置或复制图片应等当前写操作结束。
+
 ## 终端的阶段进度
 
 `fdm session` 和 `fdm run / resume` 都显示**该 Pipeline 的全部 Stage**，不是只输出当前正在执行的 Stage。输出中 `>>` 标记当前阶段，状态分为：
@@ -77,7 +81,7 @@ projects/panda/huahua/
     └── <RUN-2>/ ...
 ```
 
-Manifest 是阶段状态的事实来源。Session 会保留运行过程，但不会把用户手写备注当成制造审核，也不会因重启 CLI 就丢失模型文件。切换 Run 只改变会话指针，不修改任何历史 Run 的产物。
+Manifest 是阶段状态的事实来源。Session 或追加历史写入失败时，已提交的 Run/阶段仍保留，列表可重新发现已提交的 Run；历史可能留有缺口。切换 Run 只改变会话指针；对另一个 Run 显式使用 `--run` 执行不会抢占浏览器或 Session 的选择。笔记不等同于制造审核。
 
 ## 与大模型配合
 

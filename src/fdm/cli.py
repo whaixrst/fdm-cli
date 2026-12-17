@@ -28,6 +28,7 @@ def main(argv=None):
     p=sp.add_parser('new-run',help='Create a versioned run and design snapshot')
     p.add_argument('project')
     p.add_argument('--route',choices=ROUTES)
+    p.add_argument('--request-id', help='Reuse the same 32-character hex ID to retry a Run creation safely')
     p.set_defaults(fn=new_run)
     p=sp.add_parser('status',help='List projects and latest run')
     p.add_argument('project',nargs='?')

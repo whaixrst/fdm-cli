@@ -198,15 +198,15 @@ def project_views(source, plan, inputs):
         if (not isinstance(box, list) or len(box) != 4
                 or any(type(v) not in (float, int) or not math.isfinite(v) for v in box)):
             raise ValueError('View box needs four finite pixel coordinates')
-        l, t, r, b = box
-        if not (0 <= l < r <= w and 0 <= t < b <= h):
+        left, top, right, bottom = box
+        if not (0 <= left < right <= w and 0 <= top < bottom <= h):
             raise ValueError('View box outside reference image')
         (u, us), (v, vs), (d, ds) = DIRECTIONS[direction]
         xy = vertices[:, [u, v]] * [us, -vs]
         lo, hi = xy.min(axis=0), xy.max(axis=0)
         if np.any(hi <= lo):
             raise ValueError('Degenerate projected mesh')
-        xy = (xy - lo) / (hi - lo) * [r-l, b-t] + [l, t]
+        xy = (xy - lo) / (hi - lo) * [right - left, bottom - top] + [left, top]
         depth = vertices[:, d] * ds
         zbuf = np.full((h, w), -np.inf)
         owner = np.full((h, w), -1, dtype=np.int32)

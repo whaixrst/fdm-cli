@@ -1,6 +1,6 @@
 """Offline, loopback-only FDM dashboard.
 
-Read-only Run introspection plus explicit user actions: upload four reference PNGs,
+Read-only Run introspection plus explicit user actions: upload project reference PNGs,
 switch the active Run or create a new Run. Does not bypass CLI approval gates,
 execute external engines, or expose the workspace beyond loopback.
 """
@@ -9,102 +9,150 @@ import json
 import os
 import secrets
 import shutil
-import struct
 import uuid
 import webbrowser
-import zlib
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
+from pathlib import PurePosixPath
 
 from ..core import common as C
 from ..core.artifact import reject_link, safe, sha
-from ..core.runtime import lock
-from ..core.session import append_event, ensure, select_run, view
-from ..core.project import new_run
+from ..core.runtime import WorkspaceLocked, lock, read_run
+from ..core.session import append_event, ensure, project_update, select_run, view
+from ..core.project import create_run
+from ..core.pipeline import resolved_pipeline
+from ..core.references import (MAX_UPLOAD_BYTES, RECOLOR_VIEWS, VIEWS, image_requirements,
+                               png_header, png_metadata, reference_name)
 
-
-VIEWS = ('front', 'left', 'back', 'right')
-MAX_UPLOAD_BYTES = 32 * 1024 * 1024
+REFERENCE_IMAGES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+                    '.webp': 'image/webp', '.gif': 'image/gif'}
 MAX_JSON_PREVIEW = 2 * 1024 * 1024
 MAX_LOG_TAIL = 512 * 1024
 
 
-def png_metadata(payload):
-    """Validate PNG framing, CRC and usable dimensions without image libraries."""
-    if (not payload.startswith(b'\x89PNG\r\n\x1a\n') or
-            len(payload) < 45 or len(payload) > MAX_UPLOAD_BYTES):
-        raise ValueError('Only PNG images up to 32 MiB are supported')
-    pos, chunks, found_idat, found_end = 8, 0, False, False
-    width, height = None, None
-    while pos < len(payload):
-        if pos + 12 > len(payload):
-            raise ValueError('Truncated PNG chunk')
-        length = struct.unpack('>I', payload[pos:pos + 4])[0]
-        kind = payload[pos + 4:pos + 8]
-        end = pos + 12 + length
-        if end > len(payload):
-            raise ValueError('Truncated PNG data')
-        crc = struct.unpack('>I', payload[pos + 8 + length:end])[0]
-        if zlib.crc32(payload[pos + 4:pos + 8 + length]) != crc:
-            raise ValueError('PNG chunk checksum mismatch')
-        if chunks == 0:
-            if kind != b'IHDR' or length != 13:
-                raise ValueError('Invalid PNG header')
-            width, height = struct.unpack('>II', payload[pos + 8:pos + 16])
-            if not 64 <= width <= 8192 or not 64 <= height <= 8192:
-                raise ValueError('Image dimensions must be between 64 and 8192 pixels')
-        if kind == b'IDAT':
-            found_idat = True
-        if kind == b'IEND':
-            if length or end != len(payload):
-                raise ValueError('Invalid PNG ending')
-            found_end = True
-            break
-        pos = end
-        chunks += 1
-        if chunks > 20000:
-            raise ValueError('Too many PNG chunks')
-    if not found_idat or not found_end:
-        raise ValueError('Incomplete PNG image')
-    return {'width': width, 'height': height, 'bytes': len(payload)}
+def _reference_card(path, name, *, required=False, digest=None, recolor=False):
+    record = {'path': name, 'required': required, 'exists': False}
+    try:
+        with path.open('rb') as stream:
+            header = stream.read(33)
+            stat = os.fstat(stream.fileno())
+        record.update(exists=True, bytes=stat.st_size, sha256=digest,
+                      revision=f'{stat.st_mtime_ns}:{stat.st_size}')
+        if path.suffix.lower() == '.png':
+            record.update(png_header(header))
+            if recolor:
+                _recolor_image(record)
+    except FileNotFoundError:
+        if digest:
+            record['invalid'] = 'Frozen reference is missing'
+    except (ValueError, OSError) as exc:
+        record['invalid'] = str(exc)
+    return record
 
 
-def refs(project):
-    result = {}
-    folder = safe(project, 'references/original')
-    for side in VIEWS:
-        p = safe(folder, side + '.png')
-        if p.is_file():
-            reject_link(p)
-            try:
-                head = p.read_bytes()
-                details = png_metadata(head)
-                details['sha256'] = hashlib.sha256(head).hexdigest()
-                details['exists'] = True
-            except (OSError, ValueError) as exc:
-                details = {'exists': True, 'invalid': str(exc)}
-        else:
-            details = {'exists': False}
-        result[side] = details
-    dims = {(v['width'], v['height']) for v in result.values()
-            if v.get('exists') and not v.get('invalid')}
-    return {'views': result, 'complete': all(v.get('exists') and not v.get('invalid')
-                                            for v in result.values()),
-            'consistent': len(dims) <= 1,
-            'warning': 'Four views must use the same pixel dimensions'
-            if len(dims) > 1 else None}
+def _recolor_image(details):
+    if not details.get('rgba') or max(details['width'], details['height']) > 2048:
+        raise ValueError('Recolor needs an RGBA PNG at up to 2048 pixels per side')
+
+
+def _project_reference_specs(project, root=None):
+    route = C.load(safe(project, 'design.json'))['route']
+    requirements, issues = {}, []
+    if root is not None:
+        try:
+            pipe = resolved_pipeline(root, project, route)
+            for item in image_requirements(pipe):
+                requirements.setdefault(item['path'], []).append(item['name'])
+        except (ValueError, KeyError, OSError) as exc:
+            issues.append(str(exc))
+    group, views = ('views', RECOLOR_VIEWS) if route == 'recolor' else ('original', VIEWS)
+    names = list(requirements) if requirements and route != 'recolor' else [f'{group}/{side}.png' for side in views]
+    names = list(dict.fromkeys((*names, *requirements)))
+    return route, names, requirements, issues
+
+
+def refs(project, root=None):
+    """Project references are lightweight metadata; image bytes are fetched on demand."""
+    route, names, requirements, issues = _project_reference_specs(project, root)
+    items = []
+    for name in names:
+        path = safe(project, 'references/' + name)
+        item = _reference_card(path, name, required=name in requirements,
+                               recolor=route == 'recolor' and name.startswith('views/'))
+        item['bindings'] = requirements.get(name, [])
+        items.append(item)
+    # Retain the original four-view fields for existing loopback API clients.
+    views = {side: _reference_card(safe(project, 'references/original/' + side + '.png'),
+                                  'original/' + side + '.png') for side in VIEWS}
+    dims = {(item['width'], item['height']) for item in views.values()
+            if 'width' in item and not item.get('invalid')}
+    return {'views': views, 'complete': all(item['exists'] and not item.get('invalid') for item in views.values()),
+            'consistent': len(dims) <= 1, 'scope': 'project', 'route': route,
+            'warning': 'Four views have different pixel dimensions' if len(dims) > 1 else None,
+            'items': items, 'issues': issues}
+
+
+def run_refs(project, run_id):
+    if run_id is None:
+        return None
+    run, manifest = read_run(project, run_id)
+    result = []
+    for row in sorted(manifest.get('inputs', []), key=lambda x: x['path']):
+        if not row['path'].startswith('inputs/'):
+            continue
+        name = reference_name(row['path'][len('inputs/'):])
+        if PurePosixPath(name).suffix.lower() not in REFERENCE_IMAGES:
+            continue
+        path = safe(run, 'inputs/' + name)
+        result.append(_reference_card(path, name, digest=row['sha256']))
+    return {'scope': 'run', 'run_id': run_id, 'route': manifest['route'], 'items': result}
+
+
+def find_reference(root, project, query):
+    run_id = query.get('run')
+    if run_id:
+        if 'path' not in query or 'view' in query:
+            raise ValueError('Frozen references require a Run and relative path')
+        name = reference_name(query['path'])
+        run, manifest = read_run(project, run_id)
+        relative = 'inputs/' + name
+        entry = next((row for row in manifest.get('inputs', []) if row['path'] == relative), None)
+        if not entry:
+            raise ValueError('Reference is not in this Run snapshot')
+        source = safe(run, relative)
+        return source, entry['sha256']
+    name = project_reference_name(root, project, query)
+    return safe(project, 'references/' + name), None
+
+
+def project_reference_name(root, project, query):
+    if 'path' not in query:
+        side = query.get('view')
+        if side not in VIEWS:
+            raise ValueError('Unknown reference view')
+        return 'original/' + side + '.png'  # Legacy explicit project view.
+    if 'view' in query:
+        raise ValueError('Choose a project reference path or a legacy view, not both')
+    name = reference_name(query['path'])
+    _, names, _, _ = _project_reference_specs(project, root)
+    if name not in names:
+        raise ValueError('Reference path is not a project input slot')
+    return name
 
 
 def list_projects(workspace):
     response = []
     for item in sorted((workspace / 'projects').glob('*/*/design.json')):
+        safe(workspace, item.relative_to(workspace))
         p = item.parent
         reject_link(p)
         d = C.load(item)
-        state = ensure(p)
+        try:
+            state = ensure(p, persist=False)
+        except (ValueError, OSError):
+            state = {}
         run_id = state.get('active_run')
         status = 'not_started'
         if run_id:
@@ -117,26 +165,14 @@ def list_projects(workspace):
 
 
 def project_path(root, ident):
-    return C.project(root, ident)
-
-
-def current_run(project, run_id):
-    if not isinstance(run_id, str) or not run_id:
-        raise ValueError('A Run ID is required')
-    run = safe(project / 'runs', run_id)
-    if run.parent.resolve() != (project / 'runs').resolve():
-        raise ValueError('Invalid Run ID')
-    manifest = safe(run, 'manifest.json')
-    if not manifest.is_file():
-        raise ValueError('Run does not exist in this project')
-    return run, C.load(manifest)
+    return safe(root, C.project(root, ident).relative_to(root))
 
 
 def saved_artifact(project, run_id, relative):
     """Only expose a recorded, unchanged artifact of the specified Run."""
     if not isinstance(relative, str):
         raise ValueError('Artifact path is required')
-    run, manifest = current_run(project, run_id)
+    run, manifest = read_run(project, run_id)
     saved = [entry for record in manifest['stages'].values()
              for entry in record.get('artifacts', [])
              if entry.get('path') == relative]
@@ -150,43 +186,48 @@ def saved_artifact(project, run_id, relative):
     return path
 
 
-def upload_view(root, ident, side, payload):
-    if side not in VIEWS:
-        raise ValueError('View must be front, left, back or right')
+def upload_view(root, ident, side, payload, *, relative=None):
     metadata = png_metadata(payload)
     project = project_path(root, ident)
     with lock(root):
-        directory = safe(project, 'references/original')
-        directory.mkdir(parents=True, exist_ok=True)
-        dest = safe(directory, side + '.png')
+        if relative is not None and side is not None:
+            raise ValueError('Choose a project reference path or a legacy view, not both')
+        query = {'view': side} if relative is None else {'path': relative}
+        name = project_reference_name(root, project, query)
+        if not name.lower().endswith('.png'):
+            raise ValueError('Only PNG slots can be edited in the workbench; copy other inputs using the filesystem')
+        if C.load(safe(project, 'design.json'))['route'] == 'recolor' and name.startswith('views/'):
+            _recolor_image(metadata)
+        dest = safe(project, 'references/' + name)
+        dest.parent.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha256(payload).hexdigest()
         if dest.is_file() and sha(dest) == digest:
-            return {'view': side, 'unchanged': True, **metadata,
-                    'sha256': digest, 'references': refs(project)}
+            return {'view': side, 'path': name, 'unchanged': True, **metadata,
+                    'sha256': digest, 'references': refs(project, root)}
         old_archive = None
         if dest.exists():
             stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
-            archive = safe(project, 'assets/reference-history/' +
-                           stamp + '-' + uuid.uuid4().hex[:6] + '/' + side + '.png')
+            archive = safe(project, 'assets/reference-history/' + stamp + '-' +
+                           uuid.uuid4().hex[:6] + '/' + dest.name)
             archive.parent.mkdir(parents=True, exist_ok=False)
             shutil.copy2(dest, archive)
             old_archive = archive.relative_to(project).as_posix()
-        temp = safe(directory, '.fdm-upload-' + uuid.uuid4().hex)
+        temp = safe(dest.parent, '.fdm-upload-' + uuid.uuid4().hex)
         try:
             temp.write_bytes(payload)
             os.replace(temp, dest)
         finally:
             temp.unlink(missing_ok=True)
-        append_event(project, 'reference_uploaded', view=side,
-                     sha256=digest, width=metadata['width'], height=metadata['height'],
-                     archived_previous=old_archive)
-    return {'view': side, 'unchanged': False, **metadata,
+        project_update(append_event, project, 'reference_uploaded', view=side, path=name,
+                       sha256=digest, width=metadata['width'], height=metadata['height'],
+                       archived_previous=old_archive)
+    return {'view': side, 'path': name, 'unchanged': False, **metadata,
             'sha256': digest, 'archived_previous': old_archive,
-            'references': refs(project)}
+            'references': refs(project, root)}
 
 
 def tail_log(project, run_id):
-    run, _ = current_run(project, run_id)
+    run, _ = read_run(project, run_id)
     folder = safe(run, 'logs')
     if not folder.is_dir():
         return {'events': [], 'file': None}
@@ -250,15 +291,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def send_file(self, path, content_type, filename=None):
+    def send_file(self, path, content_type, filename=None, expected_sha=None):
         import re
-        self.send_response(200)
-        self.headers_common(content_type, path.stat().st_size)
-        if filename:
-            clean = re.sub(r'[^A-Za-z0-9._-]', '_', filename)
-            self.send_header('Content-Disposition', 'attachment; filename="' + clean + '"')
-        self.end_headers()
         with path.open('rb') as stream:
+            if expected_sha is not None:
+                digest = hashlib.sha256()
+                for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                    digest.update(chunk)
+                if digest.hexdigest() != expected_sha:
+                    raise ValueError('Frozen reference changed or is missing')
+                stream.seek(0)
+            self.send_response(200)
+            self.headers_common(content_type, os.fstat(stream.fileno()).st_size)
+            if filename:
+                clean = re.sub(r'[^A-Za-z0-9._-]', '_', filename)
+                self.send_header('Content-Disposition', 'attachment; filename="' + clean + '"')
+            self.end_headers()
             shutil.copyfileobj(stream, self.wfile, length=1024 * 1024)
 
     def send_json(self, payload, status=200):
@@ -270,8 +318,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
         return p.path, {key: value[0] for key, value in parse_qs(p.query).items()}
 
     def handle_error(self, exc):
-        code = 400 if isinstance(exc, (ValueError, KeyError, json.JSONDecodeError)) else 500
-        self.send_json({'error': str(exc) if code == 400 else 'Internal server error'}, status=code)
+        code = 409 if isinstance(exc, WorkspaceLocked) else 400 if isinstance(exc, (ValueError, KeyError)) else 500
+        self.send_json({'error': str(exc) if code != 500 else 'Internal server error'}, status=code)
+
+    def session_view(self, project):
+        return view(project, root=self.server.workspace, summary=True)
+
+    def mutation_receipt(self, project, **data):
+        # A readback failure must not turn a committed write into a retryable error.
+        try:
+            data['session'] = self.session_view(project)
+        except (ValueError, KeyError, OSError):
+            data['warning'] = 'Change saved; could not refresh Session. Refresh the dashboard before retrying.'
+        return self.send_json(data)
 
     def do_GET(self):
         if not self.secure():
@@ -287,17 +346,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self.send_json({'projects': list_projects(root)})
             if path == '/api/session':
                 project = project_path(root, q['project'])
-                return self.send_json({'session': view(project),
-                                       'references': refs(project)})
+                state = self.session_view(project)
+                return self.send_json({'session': state, 'references': refs(project, root),
+                                       'run_references': run_refs(project, state['active_run'])})
             if path == '/api/reference':
                 project = project_path(root, q['project'])
-                if q['view'] not in VIEWS:
-                    raise ValueError('Unknown reference view')
-                source = safe(project, 'references/original/' + q['view'] + '.png')
-                reject_link(source)
-                if not source.is_file():
+                source, digest = find_reference(root, project, q)
+                media = REFERENCE_IMAGES.get(source.suffix.lower())
+                if media is None or not source.is_file():
                     raise ValueError('Reference view missing')
-                return self.send_file(source, 'image/png')
+                return self.send_file(source, media, expected_sha=digest)
             if path in ('/api/artifact', '/api/document'):
                 project = project_path(root, q['project'])
                 source = saved_artifact(project, q['run'], q['path'])
@@ -347,7 +405,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/reference':
                 if self.headers.get('Content-Type', '').split(';')[0] != 'image/png':
                     raise ValueError('Upload a PNG image')
-                return self.send_json(upload_view(root, q['project'], q['view'], body))
+                if 'run' in q:
+                    raise ValueError('Frozen Run references are read-only')
+                return self.send_json(upload_view(root, q['project'], q.get('view'), body, relative=q.get('path')))
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                 raise ValueError('Expected application/json')
             data = json.loads(body.decode('utf-8'))
@@ -355,22 +415,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 raise ValueError('Expected JSON object')
             project = project_path(root, data['project'])
             if path == '/api/new-run':
-                with lock(root):
-                    # Image bindings reference originals snapshotted on new-run.
-                    pipeline_path = project / 'pipeline.json'
-                    if pipeline_path.is_file():
-                        pipeline = C.load(pipeline_path)
-                        generation = pipeline.get('stages', {}).get('generate', {})
-                        if generation.get('kind') == 'comfy':
-                            state = refs(project)
-                            if not state['complete'] or not state['consistent']:
-                                raise ValueError('Upload four equal-sized PNG views before a ComfyUI Run')
-                    result = new_run(SimpleNamespace(project=data['project'], route=None))
-                return self.send_json({'run_id': result.name, 'session': view(project)})
+                result = create_run(root, data['project'], request_id=data.get('request_id'))
+                return self.mutation_receipt(project, run_id=result.name)
             if path == '/api/select-run':
                 with lock(root):
                     select_run(project, data['run'])
-                return self.send_json({'session': view(project)})
+                return self.mutation_receipt(project, run_id=data['run'])
             raise ValueError('Unknown action')
         except (ValueError, KeyError, OSError, UnicodeError, json.JSONDecodeError) as exc:
             self.handle_error(exc)

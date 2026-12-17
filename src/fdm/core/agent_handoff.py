@@ -10,6 +10,10 @@ from .run_view import plan_detail
 
 def next_action(args):
     _, _, run, manifest, pipe = get(args)
+    return action_for_run(run, manifest, pipe)
+
+
+def action_for_run(run, manifest, pipe, *, validate_completed=True):
     order = stage_order(pipe)
     result = {
         'schema': 'fdm.agent.next.v1', 'run_id': run.name,
@@ -32,23 +36,27 @@ def next_action(args):
                               reason='No safe automatic geometry operator: ' +
                                      ', '.join(plan.get('blockers', [])))
                 return result
-        if kind == 'manual' or status == 'awaiting_review':
-            result.update(action='human_import_and_approve', requires_human=True,
-                          reason='Manual evidence and explicit approval are required')
+        if status in ('running', 'failed') and record.get('submission_uncertain'):
+            result.update(action='inspect_ambiguous_submission', requires_human=True,
+                          reason='ComfyUI may have accepted a prior prompt; do not resubmit')
         elif status == 'failed':
             result.update(action='inspect_failed_stage', requires_human=True,
                           reason=record.get('error', 'Check stage logs and archived artifacts'))
-        elif status == 'running' and record.get('submission_uncertain'):
-            result.update(action='inspect_ambiguous_submission', requires_human=True,
-                          reason='ComfyUI may have accepted a prior prompt; do not resubmit')
         elif status == 'running':
             result.update(action='inspect_or_resume_existing', requires_human=True,
                           reason='Check process state before resuming an interrupted stage')
+        elif kind == 'manual' or status == 'awaiting_review':
+            result.update(action='human_import_and_approve', requires_human=True,
+                          reason='Manual evidence and explicit approval are required')
         else:
             result.update(action='execute_pending_stage', requires_human=False,
                           reason='Ready for normal FDM CLI dependency and quality checks')
         break
     else:
+        if not validate_completed:
+            result.update(action='validate_run', requires_human=True,
+                          reason='Dashboard status only; run fdm validate to recheck the current evidence')
+            return result
         # The next action is advisory only. Do not encourage publication just
         # because all stages are marked done/approved: evidence can be stale.
         from ..validators.gate import report as validate_run

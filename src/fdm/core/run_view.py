@@ -101,7 +101,7 @@ def analysis_detail(run, manifest, pipe):
     return None
 
 
-def run_snapshot(run, manifest, pipe):
+def run_snapshot(run, manifest, pipe, *, verify_artifacts=True):
     order = stage_order(pipe)
     stages = []
     completed = 0
@@ -117,7 +117,8 @@ def run_snapshot(run, manifest, pipe):
                 continue
             # Artifact manifest paths are relative to the Run root, not to stage.
             path = safe(run, rel)
-            valid = path.is_file() and path.stat().st_size == art.get('bytes') and sha(path) == art.get('sha256')
+            present = path.is_file() and path.stat().st_size == art.get('bytes')
+            valid = (sha(path) == art.get('sha256') if verify_artifacts else None) if present else False
             artifacts.append({'path': rel, 'bytes': art.get('bytes'),
                               'valid': valid})
         stages.append({'number': i, 'id': stage, 'status': status, 'artifacts': artifacts,

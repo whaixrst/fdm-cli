@@ -8,36 +8,58 @@ from .artifact import safe, sha
 from .diagnostics import bind_run, event
 from urllib.parse import urlsplit
 
+class WorkspaceLocked(ValueError):
+    """Another Workspace writer holds the operation lock."""
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
-def get(a):
-    w=C.workspace()
-    p=C.project(w,a.project)
-    if not a.run:
+
+
+def read_run(project, run_id):
+    """Load a published Run's manifest, never a staging directory."""
+    if not isinstance(run_id, str) or not run_id:
         raise ValueError('Specify --run ID (see fdm status)')
-    safe(w,p.relative_to(w))
-    r=safe(p,'runs/'+a.run)
-    if r.parent.resolve() != (p/'runs').resolve() or not (r/'manifest.json').exists():
+    if run_id.startswith('.'):
         raise ValueError('Run not found')
-    m=C.load(safe(r,'manifest.json'))
+    r = safe(project, 'runs/' + run_id)
+    path = safe(r, 'manifest.json')
+    if r.parent != project / 'runs' or r.name != run_id or not path.is_file():
+        raise ValueError('Run not found')
+    return r, C.load(path)
+
+
+def load_run(project, run_id, *, verify_inputs=True):
+    r, m = read_run(project, run_id)
     if not (r/'pipeline.snapshot.json').exists():
         raise ValueError('Legacy run: create a fresh run with fdm new-run; prior data is preserved')
     if sha(safe(r,'pipeline.snapshot.json'))!=m['pipeline_sha256'] or sha(safe(r,'design.snapshot.json'))!=m['design_sha256']:
         raise ValueError('Run snapshots modified; create a new run')
-    for v in m.get('inputs',[]):
-        if sha(safe(r,v['path']))!=v['sha256']:
-            raise ValueError('Run input changed: '+v['path'])
+    if verify_inputs:
+        for v in m.get('inputs',[]):
+            if sha(safe(r,v['path']))!=v['sha256']:
+                raise ValueError('Run input changed: '+v['path'])
+    return r, m, C.load(safe(r, 'pipeline.snapshot.json'))
+
+
+def get(a):
+    w=C.workspace()
+    p=C.project(w,a.project)
+    safe(w,p.relative_to(w))
+    r, m, pipe = load_run(p, a.run)
     bind_run(r)
     event('run.loaded',status=m['status'],route=m['route'])
-    return w,p,r,m,C.load(r/'pipeline.snapshot.json')
+    return w,p,r,m,pipe
+
+
 @contextlib.contextmanager
 def lock(w):
-    p=w/'runtime/fdm.lock'
+    p=safe(w, 'runtime/fdm.lock')
     p.parent.mkdir(parents=True,exist_ok=True)
     try:
         fd=os.open(p,os.O_CREAT|os.O_EXCL|os.O_WRONLY)
     except FileExistsError:
-        raise ValueError(f'Workspace locked: {p}. Remove only after verifying no runner/engine job is active.')
+        raise WorkspaceLocked(f'Workspace locked: {p}. Retry when the operation finishes; remove a stale lock only after verifying no writer/engine job is active.') from None
     try:
         with os.fdopen(fd,'w') as f:
             f.write(str(os.getpid()))
@@ -79,5 +101,5 @@ def location(w,v):
 def save(r,m):
     m['updated_at']=now()
     C.dump(r/'manifest.json',m)
-    from .session import record_run_state
-    record_run_state(r,m)
+    from .session import project_update, record_run_state
+    project_update(record_run_state, r, m)

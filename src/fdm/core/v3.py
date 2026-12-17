@@ -11,6 +11,7 @@ from ..adapters.base import ADAPTER_KINDS, timeout_seconds
 from ..validators.structure import check_file, check_stage
 from ..validators.quality import validate_gate, evaluate_gate
 from ..adapters.registry import get_adapter
+from ..slicing.provenance import validate_bambu_binding
 
 
 def is_v3(pipe):
@@ -77,8 +78,7 @@ def validate_pipeline(d, route):
         if (not isinstance(depends, list) or len(set(map(str, depends))) != len(depends)
                 or any(not isinstance(x, str) or x == s for x in depends)):
             raise ValueError(s + ': depends_on must be unique stage IDs')
-        for key in {'command': ('argv',), 'comfy': ('workflow',), 'blender': ('input',),
-                    'bambu': ('input',)}.get(c['kind'], ()):
+        for key in {'command': ('argv',), 'comfy': ('workflow',), 'blender': ('input',)}.get(c['kind'], ()):
             if key not in c and not (c['kind'] == 'comfy' and 'workflow_ref' in c):
                 raise ValueError(s + ': missing adapter option ' + key)
         if 'timeout' in c:
@@ -135,6 +135,8 @@ def validate_pipeline(d, route):
                 raise ValueError(s + ': input source must be an ancestor stage')
             if item['role'] not in {x['role'] for x in stages[parent].get('outputs', [])}:
                 raise ValueError(s + ': unknown input role from ' + parent)
+        if c['kind'] == 'bambu':
+            validate_bambu_binding(c, stages)
     if order[-1] != 'review':
         raise ValueError('review must be the last stage')
     all_ancestors = set()

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111d2f">
+  <title>FDM Workbench · 本地模型生产工作台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="项目导航">
+      <div class="brand">
+        <div class="brand-symbol" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div><strong>FDM Workbench</strong><small>LOCAL PRODUCTION</small></div>
+      </div>
+      <div class="side-caption">WORKSPACE</div>
+      <div id="workspacePath" class="workspace-path" title="当前工作空间">正在连接...</div>
+      <div class="side-caption projects-caption">项目 <span id="projectCount"></span></div>
+      <nav id="projects" class="project-list" aria-label="项目列表">
+        <div class="sidebar-placeholder">正在读取项目…</div>
+      </nav>
+      <div class="sidebar-foot">
+        <span class="online-mark"></span> 仅在本机运行
+        <small>127.0.0.1 · 不使用云服务</small>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar">
+        <div class="breadcrumb"><span>Projects</span><span class="crumb-separator">/</span><strong id="projectBreadcrumb">选择项目</strong></div>
+        <div class="top-actions">
+          <span id="lastUpdated" class="updated-at">未连接</span>
+          <button id="refreshButton" class="button subtle" type="button">↻ 刷新</button>
+        </div>
+      </header>
+      <main>
+        <section id="emptyState" class="empty-state">
+          <div class="empty-symbol">⬡</div>
+          <h1>选择一个项目开始</h1>
+          <p>从左侧进入已有模型工程。页面会直接读取本地 Run、产物和质量报告。</p>
+          <code>fdm new huahua --series panda</code>
+        </section>
+        <section id="dashboard" class="dashboard is-hidden">
+          <div class="project-heading">
+            <div>
+              <div class="eyebrow">MODEL PROJECT</div>
+              <h1 id="projectTitle"></h1>
+              <p id="projectSubtitle"></p>
+            </div>
+            <div class="project-actions">
+              <label class="field-run">
+                <span>当前 Run</span>
+                <select id="runSelect" aria-label="选择 Run"></select>
+              </label>
+              <button id="newRunButton" type="button" class="button primary">+ 新建 Run</button>
+            </div>
+          </div>
+
+          <div class="summary-strip">
+            <div class="summary-metric"><span>执行进度</span><strong id="progressText">0 / 0</strong></div>
+            <div class="summary-metric"><span>当前阶段</span><strong id="currentStageName">—</strong></div>
+            <div class="summary-metric"><span>Run 状态</span><strong id="runStatus">—</strong></div>
+            <div class="summary-metric"><span>下一步</span><strong id="nextAction">—</strong></div>
+          </div>
+          <div class="progress-rail" id="progressRail" aria-label="流程进度"></div>
+
+          <div class="work-grid">
+            <section class="stage-column" aria-label="生产阶段">
+              <div class="section-heading"><h2>生产流程</h2><small id="stageCounter">Pipeline</small></div>
+              <div id="stageList" class="stage-list"></div>
+              <div class="stage-help">阶段顺序来自当前 Run 的 Pipeline 快照，手动关卡不会自动批准。</div>
+            </section>
+
+            <section class="details-column" aria-label="阶段详情">
+              <div class="section-heading"><h2>阶段详情</h2><small id="detailsTag">ARTIFACTS & REPORTS</small></div>
+              <div id="stageDetails" class="details-card"></div>
+              <section class="logs-card">
+                <div class="logs-heading">
+                  <h3>最近执行日志</h3>
+                  <span id="logCount" class="muted-label"></span>
+                </div>
+                <div id="logs" class="log-list"><p class="muted">尚无日志。</p></div>
+              </section>
+            </section>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div id="toast" role="status" aria-live="polite" class="toast is-hidden"></div>
+  <dialog id="documentDialog" class="document-dialog">
+    <header>
+      <strong id="documentTitle">报告预览</strong>
+      <button type="button" id="closeDialog" class="button subtle">关闭</button>
+    </header>
+    <pre id="documentText"></pre>
+  </dialog>
+</body>
+</html>

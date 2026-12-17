@@ -1,6 +1,10 @@
 # FDM CLI 使用指南
 
-这份指南针对 **v1.2.0 / Windows PowerShell**，先用一个现成 GLB 验证 DFAM，再选择接入 ComfyUI。当前不保证复杂模型自动改造成可打印成品，也不会自动向打印机发送任务。
+这份指南针对 **v1.3.0 / Windows PowerShell**，先用一个现成 GLB 验证 DFAM，再选择接入 ComfyUI。当前不保证复杂模型自动改造成可打印成品，也不会自动向打印机发送任务。
+
+## 本地 Web 工作台
+
+进入工作空间后执行 `fdm web`，即可在浏览器查看全部 Stage、结果文件和日志，或上传四视图 PNG。详细说明见 [本地 Web 工作台](web-ui.md)。
 
 ## 1. 安装 CLI
 

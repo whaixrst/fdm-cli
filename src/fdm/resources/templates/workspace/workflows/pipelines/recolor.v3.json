@@ -1,6 +1,7 @@
 {
   "schema": "fdm.pipeline.v3",
   "route": "recolor",
+  "release_grade": "manufacturing_evidence",
   "stages": {
     "source": {
       "kind": "manual",

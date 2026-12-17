@@ -31,12 +31,14 @@ fdm new-run operator-test/model
 结果：
 - `analyze/analysis.json`：网格/尺寸/拓扑证据；
 - `plan/manufacturing-plan.json`：v2 计划、对象名、前置条件、厚度和来源哈希；
-- `manufacture/model.glb`：Blender 实际修改的模型；
+- `manufacture/model.glb`：Blender 实际修改的模型，或 `no_change` 下校验过的原始 GLB 字节副本；
 - `manufacture/execution.json`：修改前后数据、材质与 UV 属性数量；
 - `verify/verification.json`：操作是否有效、异常项目和未检查的方面。
 
 如果源几何不符合严格前提，Planner 返回 `manual_required`。
 不允许通过删除检测证据或绕过 Gate 强制 Release。
+
+新版模板显式启用 `allow_no_change`。此分支要求同一 Profile 下的单一闭合无退化网格、未截断的单壳记录、有可用规模/悬垂采样，以及有覆盖要求且无已知薄壁风险的厚度采样。保持源文件 SHA-256，再用 Blender 独立重扫并重新通过保守筛查，才给 `ready_for_parts=true`。它不记为「改造有效」 (`operation_effective`)，也不证明实际壁厚、自交或可打印性。既有 Pipeline 未启用此选项时行为不变。
 
 ## 安全约束
 

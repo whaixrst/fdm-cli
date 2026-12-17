@@ -42,11 +42,11 @@ def load_run(project, run_id, *, verify_inputs=True):
     return r, m, C.load(safe(r, 'pipeline.snapshot.json'))
 
 
-def get(a):
+def get(a, *, verify_inputs=True):
     w=C.workspace()
     p=C.project(w,a.project)
     safe(w,p.relative_to(w))
-    r, m, pipe = load_run(p, a.run)
+    r, m, pipe = load_run(p, a.run, verify_inputs=verify_inputs)
     bind_run(r)
     event('run.loaded',status=m['status'],route=m['route'])
     return w,p,r,m,pipe

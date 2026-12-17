@@ -86,7 +86,7 @@ fdm resume testing/demo --run $RUN_ID --until plan --verbose
 | `analyze/analysis.json` | 面数、连通组件、拓扑与近似制造风险检测 |
 | `plan/manufacturing-plan.json` | 允许执行的操作、前置条件、拒绝原因 |
 
-如果计划为 `manual_required`，表示当前没有可以安全自动执行的通用算子，**不应继续自动制造**。对于符合约束、结果为 `execute_reviewed` 的样件，可继续：
+如果计划为 `manual_required`，表示筛查不通过或当前没有可以安全自动执行的算子，**不应继续自动制造**。对于结果为 `execute_reviewed`（有白名单操作）或 `no_change`（保持原字节、仍需 Blender 复检）的样件，可继续：
 
 ```powershell
 fdm resume testing/demo --run $RUN_ID --until verify --verbose
@@ -104,14 +104,16 @@ fdm next testing/demo --run $RUN_ID
 - `parts.filaments`：填入真实耗材材料种类及颜色参考；不要把示例写成已确认的打印材料。
 - `plan.operator_policy` 与 `analyze.manufacturability`：根据模型和打印目标调整；当前算子只支持受限的薄片加厚/已确认组件拆分。
 
-通过验证后，系统可以导出每个 Mesh 对象的 GLB 及 `parts.json`。`package` 仍需人工在 Bambu Studio 创建真实的 `model.3mf` 并导入、批准；之后才能执行 `slice` 和 `slice-audit`。最后人工审核后才允许 Release。
+通过验证后，系统可以导出每个 Mesh 对象的 GLB 及 `parts.json`。`package` 仍需人工在 Bambu Studio 创建真实的 `model.3mf`；新版推荐模板同时要求 [Bambu 组装交接记录](package-receipt.md)。之后才能执行 `slice` 和 `slice-audit`，最后还须人工审核。
 
 如需要继续：
 
 ```powershell
 fdm resume testing/demo --run $RUN_ID --until package
 # 上一步会在 package 人工关卡等待
-fdm import testing/demo --run $RUN_ID package "D:/models/model.3mf"
+fdm package-receipt testing/demo --run $RUN_ID "D:/models/model.3mf"
+# 参照输出的 project_objects 与 Studio 实际预览核对，手工补齐 receipt 并保存为 package-receipt.json
+fdm import testing/demo --run $RUN_ID package "D:/models/model.3mf" "./package-receipt.json"
 fdm approve testing/demo --run $RUN_ID package --by owner --note "已检查 Bambu 工程"
 fdm resume testing/demo --run $RUN_ID --until slice-audit --verbose
 ```
@@ -126,7 +128,7 @@ fdm session testing/demo --resume
 fdm session testing/demo --context
 ```
 
-Run 可恢复，但人工关卡不会自动批准。当前版本保存的是工程会话，不会自动读取 Codex / Grok 的聊天历史。参见 [Session 设计与命令](session.md)。
+Run 可恢复，但人工关卡不会自动批准。导入中断后可用原文件重试，已完整提交的同一批文件不会重复导入；如果外部引擎可能仍在运行，仍必须先确认其状态。当前版本保存的是工程会话，不会自动读取 Codex / Grok 的聊天历史。参见 [Session 设计与命令](session.md)。
 
 ### 实时进度、产物与问题说明
 
@@ -165,7 +167,7 @@ fdm validate testing/demo --run $RUN_ID
 fdm release testing/demo --run $RUN_ID --version v1.0
 ```
 
-只有 `fdm validate` 成功并且所有必要审核都通过，才允许 Release。**v1.1.1 还会重新核对当前切片文件和切片审计报告是否属于同一份产物**；使用旧 Run 的审计报告不能替代新版审计，必要时请新建 Run。
+只有发布前检查成功并且所有必要审核都通过，才允许 Release。没有明确声明 `manufacturing_evidence` 的旧模板按结构归档验证；若要使用新 `no_change` 和组装交接门禁，请在项目中显式更新模板并新建 Run，不要改历史快照。`fdm init` 不会覆盖工作空间已有模板；可从新版源码的 `src/fdm/resources/templates/workspace/workflows/pipelines/` 复制对应模板到项目并合并本地设置。
 
 ## 5. 进阶：让 ComfyUI 自动生成 `source.glb`
 

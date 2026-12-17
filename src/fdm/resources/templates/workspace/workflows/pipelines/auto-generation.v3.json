@@ -1,6 +1,7 @@
 {
   "schema": "fdm.pipeline.v3",
   "route": "reconstruction",
+  "release_grade": "manufacturing_evidence",
   "stages": {
     "generate": {
       "kind": "comfy",
@@ -98,6 +99,7 @@
       ],
       "operator_policy": {
         "allow_solidify_open_sheet": true,
+        "allow_no_change": true,
         "allow_split_disconnected": false,
         "acknowledge_multibody": false,
         "wall_thickness_mm": 1.2
@@ -191,7 +193,7 @@
         {
           "kind": "json_equals",
           "role": "verification-report",
-          "field": "operation_effective",
+          "field": "ready_for_parts",
           "value": true
         }
       ],
@@ -202,7 +204,7 @@
       "depends_on": [
         "parts"
       ],
-      "description": "Manually create a genuine Bambu 3MF from the reviewed geometry; geometry-only checks do not certify printability.",
+      "description": "Import the actual Bambu project and a human-reviewed package-receipt.json; use fdm package-receipt to inspect object, plate, transform and slot metadata.",
       "inputs": [
         {
           "from_stage": "manufacture",
@@ -223,6 +225,12 @@
           "role": "bambu-project",
           "format": "3mf",
           "units": "mm"
+        },
+        {
+          "path": "package-receipt.json",
+          "role": "package-receipt",
+          "format": "json",
+          "units": "unitless"
         }
       ],
       "quality_gates": [

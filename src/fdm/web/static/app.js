@@ -155,6 +155,7 @@ function actionLabel(action){
   const labels={create_run:"新建 Run",execute_pending_stage:"继续执行",human_import_and_approve:"等待人工导入",
     manual_manufacturing_required:"人工处理模型",inspect_invalid_evidence:"检查产物证据",
     validate_run:"待 CLI 校验",release_reviewed_run:"发布前复核",inspect_failed_stage:"排查失败",
+    recover_stage_commit:"恢复阶段提交",
     inspect_ambiguous_submission:"检查 ComfyUI 队列",inspect_or_resume_existing:"检查执行或恢复"};
   return labels[action]||short(action||"查看建议",20);
 }

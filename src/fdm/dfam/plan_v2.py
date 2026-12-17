@@ -17,17 +17,18 @@ def options_config(options):
         options = {}
     if not isinstance(options, dict) or set(options) - {
         'allow_solidify_open_sheet', 'allow_split_disconnected',
-        'acknowledge_multibody', 'wall_thickness_mm'}:
+        'acknowledge_multibody', 'wall_thickness_mm', 'allow_no_change'}:
         raise ValueError('Unsupported DFAM operator policy')
     result = {
         'allow_solidify_open_sheet': False,
         'allow_split_disconnected': False,
         'acknowledge_multibody': False,
+        'allow_no_change': False,
         'wall_thickness_mm': 1.2,
     }
     result.update(options)
     for key in ('allow_solidify_open_sheet', 'allow_split_disconnected',
-                'acknowledge_multibody'):
+                'acknowledge_multibody', 'allow_no_change'):
         if type(result[key]) is not bool:
             raise ValueError(key + ' must be boolean')
     thickness = result['wall_thickness_mm']
@@ -51,17 +52,19 @@ def validate_plan_v2(plan, source_sha, analysis_sha=None):
         raise ValueError('Untrusted, stale, or unsupported DFAM manufacturing plan v2')
     if analysis_sha is not None and plan['analysis_sha256'] != analysis_sha:
         raise ValueError('Manufacturing plan analysis hash mismatch')
-    if plan.get('decision') not in ('execute_reviewed', 'manual_required'):
+    if plan.get('decision') not in ('execute_reviewed', 'manual_required', 'no_change'):
         raise ValueError('Invalid DFAM manufacturing decision')
     if not isinstance(plan.get('operations'), list) or len(plan['operations']) > 8:
         raise ValueError('Invalid manufacturing operation count')
-    if (plan['decision'] == 'manual_required' and plan['operations'] or
+    if (plan['decision'] != 'execute_reviewed' and plan['operations'] or
             plan['decision'] == 'execute_reviewed' and not plan['operations']):
         raise ValueError('Manufacturing decision/operation mismatch')
     if not isinstance(plan.get('blockers'), list):
         raise ValueError('Manufacturing blockers must be a list')
-    if plan['decision'] == 'execute_reviewed' and plan['blockers']:
+    if plan['decision'] != 'manual_required' and plan['blockers']:
         raise ValueError('Cannot execute with unresolved blockers')
+    if plan['decision'] == 'no_change' and not isinstance(plan.get('manufacturability'), dict):
+        raise ValueError('Unchanged geometry requires a manufacturing profile')
     seen = set()
     for op in plan['operations']:
         if not isinstance(op, dict) or set(op) != {
@@ -99,6 +102,42 @@ def validate_plan_v2(plan, source_sha, analysis_sha=None):
                     or op['expected'] != {'separate_objects': before['components']}):
                 raise ValueError('Split requires at least two disconnected shells')
     return plan
+
+
+def unchanged_blockers(scan, profile):
+    """A conservative single-shell screen, not a printability certificate."""
+    # Used by the orchestrator, not by the standalone Blender worker.
+    from .contracts import ANALYSIS
+    from .manufacturability import inspect_risks, profile_config
+
+    if (scan.get('schema') != ANALYSIS or not isinstance(profile, dict)
+            or profile_config(profile) != profile):
+        return ['profile_or_metrics_missing']
+    summary = scan.get('summary', {})
+    measurement = scan.get('manufacturability', {})
+    rows = scan.get('objects', [])
+    shells = measurement.get('components', [])
+    if (not all(type(summary.get(k)) is int and summary[k] == n for k, n in (
+            ('objects', 1), ('components', 1), ('boundary_edges', 0),
+            ('non_manifold_edges', 0), ('degenerate_faces', 0)))
+            or type(summary.get('faces')) is not int or summary['faces'] < 4
+            or len(rows) != 1 or len(shells) != 1
+            or measurement.get('total_components') != 1
+            or measurement.get('components_truncated') is not False):
+        return ['unsupported_unchanged_topology']
+    if any(row.get('faces') != summary['faces'] or row.get('boundary_edges') != 0
+           or row.get('non_manifold_edges') != 0 for row in (rows[0], shells[0])):
+        return ['inconsistent_unchanged_topology']
+    scale = measurement.get('source_units_to_mm')
+    area = measurement.get('overhang', {}).get('sampled_area_source_units2')
+    wall = measurement.get('wall_samples', {})
+    if (any(type(x) not in (int, float) or not math.isfinite(x) or x <= 0 for x in (scale, area))
+            or type(wall.get('samples')) is not int
+            or not min(8, summary['faces']) <= wall['samples'] <= min(summary['faces'], profile['sample_faces'])
+            or type(wall.get('opposing_hits')) is not int or wall['opposing_hits'] * 2 < wall['samples']
+            or wall.get('min_opposing_surface_mm') is None):
+        return ['incomplete_unchanged_measurements']
+    return [risk['kind'] for risk in inspect_risks(scan, profile)]
 
 
 def make_plan_v2(scan, source_sha, analysis_sha, policy, options):
@@ -167,12 +206,22 @@ def make_plan_v2(scan, source_sha, analysis_sha, policy, options):
             reason = 'User acknowledged independent closed shells as intended parts'
         else:
             blockers.append('no_safe_geometry_operator')
+    decision = 'execute_reviewed' if ops else 'manual_required'
+    if cfg['allow_no_change'] and blockers == ['no_safe_geometry_operator']:
+        from .contracts import check_policy
+        pin = check_policy(policy).get('manufacturability', profile)
+        blockers = unchanged_blockers(scan, pin)
+        if not blockers:
+            decision = 'no_change'
+            reason = 'Single closed mesh passed the configured screen; preserve source bytes and rescan'
+        else:
+            reason = 'Unchanged geometry did not pass the conservative manufacturing screen'
     if ops and blockers:
         raise ValueError('Inconsistent operator selection')
     value = {
         'schema': PLAN_V2,
         'source_sha256': source_sha, 'analysis_sha256': analysis_sha,
-        'decision': 'execute_reviewed' if ops else 'manual_required',
+        'decision': decision,
         'operations': ops, 'blockers': blockers,
         'review_required': True, 'reason': reason,
         'manufacturability': profile,
@@ -197,6 +246,15 @@ def verify_v2(before, after, execution, plan, model_sha, plan_sha):
     prior = before.get('summary', {})
     current = after.get('summary', {})
     issues = []
+    unchanged = plan['decision'] == 'no_change'
+    if unchanged:
+        if (execution.get('decision') != 'no_change' or execution.get('source_sha256') != model_sha
+                or model_sha != plan['source_sha256']):
+            issues.append('unchanged_source_bytes_not_preserved')
+        for label, scan in (('before', before), ('after', after)):
+            issues.extend(label + ':' + issue for issue in unchanged_blockers(scan, plan['manufacturability']))
+    elif plan['decision'] != 'execute_reviewed':
+        issues.append('manufacturing_plan_not_executable')
     if current.get('faces', 0) <= 0:
         issues.append('missing_mesh_faces')
     for op in plan['operations']:
@@ -241,7 +299,10 @@ def verify_v2(before, after, execution, plan, model_sha, plan_sha):
         issues.append('operation_trace_mismatch')
     return {
         'schema': VERIFICATION_V2,
-        'operation_effective': not issues,
+        'decision': plan['decision'],
+        'operation_effective': not unchanged and not issues,
+        'ready_for_parts': not issues,
+        'source_preserved_unchanged': unchanged and not issues,
         'issues': issues, 'source_sha256': plan['source_sha256'],
         'manufactured_sha256': model_sha,
         'plan_sha256': plan_sha,
@@ -249,7 +310,7 @@ def verify_v2(before, after, execution, plan, model_sha, plan_sha):
         'printability_verified': False,
         'visual_similarity_verified': False,
         'checks': {
-            'geometry_operator': 'checked',
+            'geometry_operator': 'not_needed' if unchanged else 'checked',
             'topology': 'checked',
             'materials_and_uv_counts': 'checked',
             'appearance_and_semantic_colors': 'not_checked',

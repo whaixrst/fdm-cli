@@ -2,11 +2,15 @@
 import json
 from ..core import common as C
 from ..core.runtime import get, lock
-from ..core.artifact import checked_artifacts, files
+from ..core.artifact import checked_artifacts, files, safe
+from ..core.delivery_policy import ARCHIVE, MANUFACTURING, requires_independent_execution, validate_delivery_policy
+from ..core.stage_transactions import pending_transactions
 from .structure import check_stage
+from .frozen_evidence import check_snapshots, verify_frozen_evidence
 from ..core.v3 import is_v3, verify_saved_outputs
 from ..slicing.evidence import verify_slice_evidence
 from ..slicing.provenance import verify_bambu_receipts
+from ..slicing.package_receipt import verify_package_handoff
 from ..adapters.recolor import verify_recolor_evidence
 from ..core.diagnostics import event
 S=C.STAGES
@@ -14,15 +18,43 @@ S=C.STAGES
 def report(r,m):
     issues=[]
     checks={}
-    pipe=C.load(r/'pipeline.snapshot.json')
+    def result(grade=ARCHIVE):
+        return {'run': m['id'], 'ok': not issues, 'issues': issues, 'checks': checks,
+                'validation_grade': grade if not issues else None, 'physical_print_verified': False,
+                'limits': 'Evidence checks only; not a proof of watertightness, likeness, AMS mapping, or printability.'}
+    try:
+        check_snapshots(r, m)
+        pipe=C.load(safe(r,'pipeline.snapshot.json'))
+        verify_frozen_evidence(r, m, pipe)
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        issues.append(str(exc))
+        return result()
     v3=is_v3(pipe)
     expected = set(pipe['stages']) if v3 else set(S)
     if set(m['stages']) != expected:
-        return {'run': m['id'], 'ok': False,
-                'issues': ['Run stage inventory does not match the frozen Pipeline'], 'checks': {}}
+        issues.append('Run stage inventory does not match the frozen Pipeline')
+        return result()
+    try:
+        pending = pending_transactions(r)
+    except (ValueError, OSError) as exc:
+        issues.append('Stage transaction state: ' + str(exc))
+        return result()
+    if pending:
+        issues.append('Interrupted stage commit; resume or retry the import to recover: ' + ', '.join(pending))
+        return result()
+    grade = ARCHIVE
+    if v3:
+        try:
+            grade = validate_delivery_policy(pipe)
+        except (ValueError, KeyError, TypeError) as exc:
+            issues.append('Delivery policy: ' + str(exc))
+    packages = {}
     for s,v in m['stages'].items():
+        config = pipe['stages'][s]
         if v['status']=='skipped':
             try:
+                if config['kind'] != 'skip':
+                    issues.append(s+': status skipped but Pipeline did not declare skip')
                 if files(r/s):
                     issues.append(s+': skipped stage contains files')
             except (ValueError,OSError) as e:
@@ -31,6 +63,8 @@ def report(r,m):
         if v['status'] not in ('done','approved'):
             issues.append(s+': '+v['status'])
             continue
+        if requires_independent_execution(pipe, config) and (v['status'] != 'done' or v.get('manual_override')):
+            issues.append(s+': manufacturing evidence requires independent execution')
         if v['status']=='approved':
             a=v.get('approval')
             if (type(v.get('manual_override')) is not bool or not isinstance(a,dict)
@@ -39,8 +73,14 @@ def report(r,m):
                 issues.append(s+': invalid approval provenance; create a new run')
         try:
             checked_artifacts(r,s,v['artifacts'])
-            checks[s]=(verify_saved_outputs(r,s,pipe['stages'][s],v) if v3 else check_stage(r,s))
-        except (ValueError,OSError) as e:
+            checks[s]=(verify_saved_outputs(r,s,config,v) if v3 else check_stage(r,s))
+            if v3:
+                handoff = verify_package_handoff(r, m, s, config)
+                if handoff is not None:
+                    if v['status'] != 'approved':
+                        raise ValueError('Package handoff requires explicit human approval')
+                    packages[s] = handoff
+        except (ValueError,OSError,KeyError,TypeError) as e:
             issues.append(s+': '+str(e))
     if v3:
         try:
@@ -58,11 +98,18 @@ def report(r,m):
             issues.append('Recolor provenance: ' + str(exc))
     if m['stages']['review' if v3 else S[-1]]['status']!='approved':
         issues.append('Final human review missing')
-    return {'run':m['id'],'ok':not issues,'issues':issues,'checks':checks,'limits':'Structural checks only; not a proof of watertightness, likeness, material mapping, or printability.'}
+    if packages:
+        checks['package_handoffs'] = packages
+    if grade == MANUFACTURING and not (checks.get('bambu_execution') and
+            (checks.get('recolor_evidence') or (packages and checks.get('slice_evidence')))):
+        issues.append('Manufacturing evidence is incomplete')
+    if not issues and m.get('status') != 'completed':
+        issues.append('Run completion not committed; resume the Run before release')
+    return result(grade)
 def validate(a):
     w=C.workspace()
     with lock(w):
-        _,_,r,m,_=get(a)
+        _,_,r,m,_=get(a, verify_inputs=False)
         d=report(r,m)
         C.dump(r/'validation.json',d)
         print(json.dumps(d,ensure_ascii=False,indent=2))

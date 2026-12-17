@@ -1,0 +1,54 @@
+"""Frozen delivery claims: an archive is not a manufacturing certification."""
+ARCHIVE = 'structural_archive'
+MANUFACTURING = 'manufacturing_evidence'
+GRADES = frozenset((ARCHIVE, MANUFACTURING))
+
+
+def requires_independent_execution(pipe, config):
+    return pipe.get('release_grade') == MANUFACTURING and config['kind'] in ('dfam', 'parts')
+
+
+def binding(config, role):
+    refs = [row['from_stage'] for row in config.get('inputs', []) if row['role'] == role]
+    return refs[0] if len(refs) == 1 else None
+
+
+def validate_delivery_policy(pipe):
+    grade = pipe.get('release_grade', ARCHIVE)
+    if not isinstance(grade, str) or grade not in GRADES:
+        raise ValueError('Unsupported release_grade')
+    if grade == ARCHIVE:
+        return grade
+    stages = pipe['stages']
+    review = stages['review']
+    audit_id = binding(review, 'slice-report')
+    slice_id = binding(review, 'sliced-project')
+    audit, sliced = stages.get(audit_id, {}), stages.get(slice_id, {})
+    package = stages.get(binding(sliced, 'bambu-project'), {})
+    if (review.get('kind') != 'manual' or sliced.get('kind') != 'bambu'
+            or binding(audit, 'sliced-project') != slice_id
+            or not any(row['role'] == 'slice-report' and row['format'] == 'json'
+                       for row in audit.get('outputs', []))):
+        raise ValueError('Manufacturing evidence requires Review of the same Bambu execution and audit')
+    if pipe.get('route') == 'recolor':
+        if (audit.get('kind') != 'recolor' or audit.get('operation') != 'audit'
+                or binding(audit, 'bambu-project') != binding(sliced, 'bambu-project')
+                or package.get('kind') != 'recolor' or package.get('operation') != 'paint'):
+            raise ValueError('Manufacturing evidence requires the independent Recolor audit')
+    elif (audit.get('kind') != 'slice-audit' or package.get('kind') != 'manual'
+          or not any(row['role'] == 'package-receipt' for row in package.get('outputs', []))
+          or binding(package, 'parts-manifest') is None
+          or binding(audit, 'parts-manifest') != binding(package, 'parts-manifest')):
+        raise ValueError('Manufacturing evidence requires a manual package receipt and an audit bound to the same Parts')
+    else:
+        parts = stages[binding(package, 'parts-manifest')]
+        model_id = binding(package, 'manufactured-mesh')
+        verify_id = binding(package, 'verification-report')
+        model, verified = stages.get(model_id, {}), stages.get(verify_id, {})
+        if (parts.get('kind') != 'parts' or binding(parts, 'manufactured-mesh') != model_id
+                or binding(parts, 'verification-report') != verify_id
+                or model.get('kind') != 'dfam' or model.get('operation') not in ('manufacture', 'manufacture_v2')
+                or verified.get('kind') != 'dfam' or verified.get('operation') not in ('verify', 'verify_v2')
+                or binding(verified, 'manufactured-mesh') != model_id):
+            raise ValueError('Manufacturing evidence requires the same independently verified DFAM model for Parts and package')
+    return grade

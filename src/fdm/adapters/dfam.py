@@ -1,5 +1,6 @@
 """DFAM v0.6 adapter: typed Run artifacts -> bounded plan -> Blender -> recheck."""
 import json
+import shutil
 from pathlib import Path
 
 from ..adapters.base import EngineAdapter
@@ -9,7 +10,7 @@ from ..core.diagnostics import event
 from ..core.process import log_command
 from ..core.runtime import location
 from ..dfam.manufacturability import profile_config
-from ..dfam.plan_v2 import (make_plan_v2, validate_plan_v2, verify_v2,
+from ..dfam.plan_v2 import (make_plan_v2, unchanged_blockers, validate_plan_v2, verify_v2,
                             EXECUTION_V2)
 from ..dfam.contracts import (ANALYSIS, EXECUTION, file_sha, make_plan,
                               make_verification, validate_options, validate_plan)
@@ -95,12 +96,24 @@ class DFAMAdapter(EngineAdapter):
             plan_file = self._input(context, 'manufacturing-plan')
             value = C.load(plan_file)
             validate_plan_v2(value, file_sha(source), file_sha(analysis))
-            if value['decision'] != 'execute_reviewed':
+            if value['decision'] not in ('execute_reviewed', 'no_change'):
                 raise ValueError('Plan v2 requires manual intervention: ' +
                                  ', '.join(value['blockers']))
             model = self._output(context, 'manufactured-mesh')
             evidence = self._output(context, 'execution-report')
-            self._blender(context, ['execute_plan_v2', source, model, evidence, plan_file])
+            if value['decision'] == 'no_change':
+                blockers = unchanged_blockers(C.load(analysis), value['manufacturability'])
+                if blockers:
+                    raise ValueError('Unchanged geometry blocked: ' + ', '.join(blockers))
+                shutil.copyfile(source, model)
+                if file_sha(model) != value['source_sha256']:
+                    raise ValueError('Unchanged geometry does not match the source digest')
+                C.dump(evidence, {'schema': EXECUTION_V2, 'decision': 'no_change',
+                                  'source_sha256': value['source_sha256'], 'output_sha256': file_sha(model),
+                                  'plan_sha256': file_sha(plan_file), 'operations_applied': [],
+                                  'material_slots_preserved': True, 'uv_layers_preserved': True})
+            else:
+                self._blender(context, ['execute_plan_v2', source, model, evidence, plan_file])
             report = C.load(evidence)
             if (report.get('schema') != EXECUTION_V2 or
                     report.get('source_sha256') != file_sha(source) or
@@ -133,6 +146,7 @@ class DFAMAdapter(EngineAdapter):
                                file_sha(model), file_sha(plan_file))
             C.dump(self._output(context, 'verification-report'), report)
             event('dfam.verification_v2.done',
+                  ready_for_parts=report['ready_for_parts'],
                   operation_effective=report['operation_effective'],
                   issues=report['issues'])
         elif action == 'manufacture':

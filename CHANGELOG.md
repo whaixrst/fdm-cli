@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Preserve byte-identical single-shell GLBs on the opt-in DFAM `no_change` path, and require a fresh Blender scan before Parts export.
+- Share frozen evidence checks across validation, Agent readiness and Release; distinguish structural archives from independently checked manufacturing evidence.
+- Require a human-reviewed, hash-bound Bambu assembly receipt in the recommended GLB/ComfyUI pipelines and verify object/plate/transform/configured filament metadata.
+- Commit stage imports and retry archives with a recoverable journal; exact-byte replays while awaiting review recover the previous import receipt without overwriting files.
+
 - Create Runs atomically through one CLI/Web writer; recover committed Runs after Session write/readback errors and safely retry using a creation request ID.
 - Separate editable project references from immutable Run snapshots in the Web dashboard; stage bindings define required inputs and Recolor has separate RGBA slots.
 - Keep dashboard polling lightweight and hash-check artifacts on access; full CLI validation is unchanged.

@@ -83,6 +83,8 @@ projects/panda/huahua/
 
 Manifest 是阶段状态的事实来源。Session 或追加历史写入失败时，已提交的 Run/阶段仍保留，列表可重新发现已提交的 Run；历史可能留有缺口。切换 Run 只改变会话指针；对另一个 Run 显式使用 `--run` 执行不会抢占浏览器或 Session 的选择。笔记不等同于制造审核。
 
+阶段导入若在准备阶段失败，已登记文件不变；若已写入提交意图但还未更新 Manifest，重试原 `import` 或执行 `resume` 会自动重放。处于待审批时，同名同字节的上一批导入可重复请求而不重写；不同字节仍拒绝覆盖。失败阶段已有产物保存于 `attempts/`。如曾被强杀，仍须先确认没有外部任务或工作空间写入再清理残留锁；不要手工移动 `.stage-transactions` 目录来绕过门禁。
+
 ## 与大模型配合
 
 进入当前 Workspace 启动 Codex、Grok 或 Trae，先让 Agent 阅读 `AGENTS.md`、`skills/fdm/SKILL.md`，执行 `fdm session panda/huahua --context`，确认当前 Run 和人工门禁；随后再选择执行命令。**项目会话是可跨模型客户端传递的工程上下文，不是对外部聊天历史的伪造恢复。**

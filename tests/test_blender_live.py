@@ -100,6 +100,47 @@ class BlenderOperatorLive(unittest.TestCase):
             self.assertFalse(manifest['assembly_verified'])
             self.assertTrue((part_dir / 'part-001.glb').is_file())
 
+    def test_closed_cube_through_real_cli_no_change_and_parts(self):
+        from fdm import cli
+        from fdm.core import common as C
+        import contextlib
+        import io
+        import os
+        previous = Path.cwd()
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            source = root/'source.glb'
+            self.run_blender(FIXTURE, 'cube', source)
+            def command(*args):
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                    try:
+                        self.assertEqual(cli.main(list(args)), 0)
+                    except SystemExit as exc:
+                        self.fail(err.getvalue() or str(exc))
+            try:
+                os.chdir(root)
+                command('init')
+                command('new', 'cube', '--series', 'test')
+                project = root/'projects/test/cube'
+                shutil.copy2(root/'workflows/pipelines/operators.v3.json', project/'pipeline.json')
+                C.dump(root/'config.local.json', {'blender_exe': BLENDER})
+                command('new-run', 'test/cube')
+                run = next(path for path in (project/'runs').iterdir() if not path.name.startswith('.'))
+                flags = ('test/cube', '--run', run.name)
+                command('import', *flags, 'generate', str(source))
+                command('approve', *flags, 'generate', '--by', 'test fixture', '--note', 'Software regression only')
+                command('resume', *flags, '--until', 'parts')
+                proof = C.load(run/'verify/verification.json')
+                self.assertEqual(proof['decision'], 'no_change')
+                self.assertTrue(proof['ready_for_parts'])
+                self.assertTrue(proof['source_preserved_unchanged'])
+                self.assertFalse(proof['operation_effective'])
+                self.assertFalse(proof['printability_verified'])
+                self.assertEqual(file_sha(source), file_sha(run/'manufacture/model.glb'))
+                self.assertTrue((run/'parts/parts.json').is_file())
+            finally:
+                os.chdir(previous)
+
     def test_solidify_an_actual_open_sheet(self):
         before, after, trace = self.exercise('sheet', {
             'allow_solidify_open_sheet': True, 'wall_thickness_mm': 1.2,

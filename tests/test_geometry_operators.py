@@ -11,6 +11,7 @@ import shutil
 import struct
 import tempfile
 import unittest
+from copy import deepcopy
 from unittest.mock import patch
 
 from fdm import cli
@@ -99,6 +100,28 @@ class PlanContract(unittest.TestCase):
                             'a' * 64, {}, {})
         self.assertEqual(plan['decision'], 'manual_required')
         self.assertEqual(plan['operations'], [])
+
+    def test_no_change_needs_complete_measurements_and_matching_profile(self):
+        scan = mock_scan(self.source, after=True)
+        data = scan['manufacturability']
+        data.update(dimensions_mm=[100, 50, 40], total_components=1)
+        data['components'][0]['dimensions_mm'] = [100, 50, 40]
+        data['wall_samples'].update(samples=12, opposing_hits=12, min_opposing_surface_mm=40)
+        data['overhang']['sampled_area_source_units2'] = 12
+        def decision(value, profile=PROFILE, allow=True):
+            return make_plan_v2(value, file_sha(self.source), 'a'*64, {'manufacturability': profile},
+                                {'allow_no_change': allow})['decision']
+        self.assertEqual(decision(scan), 'no_change')
+        self.assertEqual(decision(scan, allow=False), 'manual_required')
+        self.assertEqual(decision(scan, profile={**PROFILE, 'min_wall_mm': 2}), 'manual_required')
+        for key, value in (('min_opposing_surface_mm', 0.2), ('opposing_hits', 0),
+                           ('opposing_hits', 1), ('min_opposing_surface_mm', None)):
+            altered = deepcopy(scan)
+            altered['manufacturability']['wall_samples'][key] = value
+            self.assertEqual(decision(altered), 'manual_required')
+        altered = deepcopy(scan)
+        altered['manufacturability']['overhang']['area_ratio'] = .9
+        self.assertEqual(decision(altered), 'manual_required')
 
     def test_malicious_plan_or_bad_parameters_blocked(self):
         scan = mock_scan(self.source)

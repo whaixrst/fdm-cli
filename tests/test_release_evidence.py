@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -149,8 +150,12 @@ class ReleaseEvidence(unittest.TestCase):
         return self.p / 'releases/v1.0'
 
     def test_current_valid_slice_can_release_after_human_review(self):
-        self.assertTrue(report(self.r, self.m)['ok'])
-        self._release()
+        result = report(self.r, self.m)
+        self.assertTrue(result['ok'])
+        self.assertEqual(result['validation_grade'], 'structural_archive')
+        self.assertFalse(result['physical_print_verified'])
+        destination = self._release()
+        self.assertEqual(C.load(destination/'release.json')['validation_grade'], 'structural_archive')
         self.assertTrue((self.p / 'releases/v1.0/slice/sliced.3mf').is_file())
 
     def _add_frozen_inputs(self):
@@ -220,6 +225,66 @@ class ReleaseEvidence(unittest.TestCase):
             self._release(include_evidence=True)
         self.assertEqual(list((self.p / 'releases').iterdir()), [])
 
+    def test_frozen_workflow_failure_agrees_across_cli_commands(self):
+        _, workflow = self._add_frozen_inputs()
+        C.dump(self.workspace/'workspace.json', {'schema': 'fdm.workspace.v1'})
+        C.dump(self.p/'design.json', {'id': 'checks/test', 'route': 'reconstruction'})
+        self.m['route'] = 'reconstruction'
+        C.dump(self.r/'manifest.json', self.m)
+        (self.r/workflow).unlink()
+        previous = Path.cwd()
+        try:
+            os.chdir(self.workspace)
+            flags = ['checks/test', '--run', 'one']
+            expected = 'Release evidence missing or changed: ' + workflow
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    cli.main(['validate', *flags])
+            self.assertIn(expected, json.loads(out.getvalue())['issues'])
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(cli.main(['next', *flags]), 0)
+            action = json.loads(out.getvalue())
+            self.assertEqual(action['action'], 'inspect_invalid_evidence')
+            self.assertIn(expected, action['reason'])
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit):
+                    cli.main(['release', *flags, '--version', 'v1.0'])
+            self.assertIn(expected, err.getvalue())
+        finally:
+            os.chdir(previous)
+
+    def test_archive_cannot_be_upgraded_without_full_pipeline(self):
+        self.pipe['release_grade'] = 'manufacturing_evidence'
+        with self.assertRaisesRegex(ValueError, 'Manufacturing evidence requires'):
+            validate_pipeline(self.pipe, 'reconstruction')
+        C.dump(self.r/'pipeline.snapshot.json', self.pipe)
+        self.m['pipeline_sha256'] = sha(self.r/'pipeline.snapshot.json')
+        self.assertFalse(report(self.r, self.m)['ok'])
+
+    def test_recommended_template_cannot_claim_manufacturing_without_audit(self):
+        from fdm.core.templates import template_json
+        pipe = template_json('workspace', 'workflows/pipelines/operators.v3.json')
+        del pipe['stages']['slice-audit']
+        review = pipe['stages']['review']
+        review['depends_on'] = ['slice']
+        review['inputs'] = [item for item in review['inputs'] if item['from_stage'] != 'slice-audit']
+        with self.assertRaisesRegex(ValueError, 'Manufacturing evidence requires'):
+            validate_pipeline(pipe, 'reconstruction')
+
+    def test_pre_grade_evidence_release_can_still_be_verified_as_archive(self):
+        dest = self._release(include_evidence=True)
+        release_json, validation_json = (dest/name for name in ('release.json', 'validation.json'))
+        for path in (release_json, validation_json):
+            data = C.load(path)
+            data.pop('validation_grade')
+            data.pop('physical_print_verified')
+            if path == validation_json:
+                data['limits'] = 'Prior version display text'
+            C.dump(path, data)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(['verify-release', str(dest)]), 0)
+        self.assertEqual(json.loads(out.getvalue())['validation_grade'], 'structural_archive')
+
     def test_old_audit_cannot_certify_new_sliced_3mf(self):
         # A genuine new sliced file is approved with fresh SHA/bytes; the audit
         # report from the old slice is unmodified. Legacy validation missed this.
@@ -247,11 +312,13 @@ class ReleaseEvidence(unittest.TestCase):
         # The validator loads the pinned pipeline *from disk*, not this
         # in-memory dict. Simulate a new policy snapshot with stale evidence.
         C.dump(self.r / 'pipeline.snapshot.json', self.pipe)
+        self.m['pipeline_sha256'] = sha(self.r/'pipeline.snapshot.json')
         outcome = report(self.r, self.m)
         self.assertFalse(outcome['ok'])
         self.assertTrue(any('Slice audit provenance:' in x for x in outcome['issues']))
         self.pipe['stages']['slice-audit']['min_layer_count'] = 2
         C.dump(self.r / 'pipeline.snapshot.json', self.pipe)
+        self.m['pipeline_sha256'] = sha(self.r/'pipeline.snapshot.json')
         self.m['stages']['slice-audit']['status'] = 'approved'
         self.m['stages']['slice-audit']['manual_override'] = True
         outcome = report(self.r, self.m)

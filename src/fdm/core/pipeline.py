@@ -60,6 +60,8 @@ def validate_pipeline(w,d,route, *, resolve_comfy=False):
         raise ValueError('Recolor requires Pipeline v3')
     if not isinstance(d,dict) or d.get('schema')!='fdm.pipeline.v2' or d.get('route')!=route or not isinstance(d.get('stages'),dict) or set(d['stages'])!=set(S):
         raise ValueError('Pipeline schema/route/stages mismatch')
+    if 'release_grade' in d:
+        raise ValueError('Explicit release_grade requires Pipeline v3')
     for s,c in d['stages'].items():
         if not isinstance(c,dict) or not isinstance(c.get('kind'),str) or c['kind'] not in ADAPTER_KINDS:
             raise ValueError('Unknown adapter: '+s)

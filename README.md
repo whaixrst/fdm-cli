@@ -78,7 +78,7 @@ fdm resume examples/panda --run $RUN_ID --until plan --verbose
 | `analyze/analysis.json` | 网格拓扑、连通组件及近似制造风险指标 |
 | `plan/manufacturing-plan.json` | 可执行操作、前置条件和拒绝原因 |
 
-如制造方案返回 `manual_required`，表示当前模型不符合受支持算子的自动执行条件。**CLI 会明确停止后续自动制造，保留所有分析产物**，不能通过跳过校验继续发布。
+如方案返回 `no_change`，表示闭合单壳通过指定 Profile 的保守筛查，原始 GLB 会逐字节保留并重新扫描；`manual_required` 则表示现有证据不足或没有适用处理方式。**CLI 会保留分析产物并阻断不合格的交付**，不以跳过复检代替验证。
 
 ### 项目会话与恢复
 
@@ -156,7 +156,7 @@ generate → analyze → plan → manufacture → verify
 - **Project**：一个模型的设计目标、参考素材和工作流配置；目录约定为 `projects/<series>/<model>/`。
 - **Run**：一次独立制造尝试。创建时保存设计与 Pipeline 快照，保留每个 Stage 的产物和执行记录。
 - **Artifact**：以文件角色、格式、路径和 SHA-256 定义阶段输入输出；后续 Stage 按契约读取，而非按文件名猜测。
-- **Release**：在产物完整、审计证据与当前文件一致且最终人工审核通过后生成的版本化交付。默认不附原始参考图和 Workflow 快照；如需离线复核，显式使用 `fdm release --include-evidence`，再以 `fdm verify-release` 校验整包。详见[交付包与证据包](docs/quality-gates.md#5-release-交付包与证据包)。
+- **Release**：在产物完整、审计证据与当前文件一致且最终人工审核通过后生成的版本化交付。结构归档和制造证据有不同门槛，与是否附原始参考和 Workflow 是两回事；需离线复核时，显式用 `fdm release --include-evidence`，再用 `fdm verify-release` 校验。详见[发布等级与证据包](docs/quality-gates.md#5-release-交付包与证据包)。
 
 质量门禁采用**不满足条件即阻断**的策略。例如，制造操作没有达到前置条件、拆件后出现开放几何，或切片报告与当前 3MF 不匹配，都会阻止相应阶段或发布完成。`fdm next` 只提供机器可读的后续动作建议，不自动代表用户批准。
 

@@ -1,41 +1,26 @@
 """Pipeline state transitions, execution, manual imports and approvals."""
-import shutil
 import time
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from uuid import uuid4
 from . import common as C
-from .artifact import checked_artifacts, entries, safe, files, reject_link
+from .artifact import checked_artifacts, entries, files, reject_link, sha
 from .runtime import get, lock, save, now
 from .diagnostics import event, error_fields
+from .delivery_policy import requires_independent_execution
+from .stage_transactions import commit_stage, recover_transactions
 from ..adapters.registry import run_adapter, get_adapter
 from ..validators.structure import check_stage
+from ..slicing.package_receipt import verify_package_handoff
 from .v3 import is_v3, stage_order, stage_name, require_dependencies, check_outputs
 from .run_view import (print_stage_start, print_stage_done, plan_detail,
                        print_plan, run_snapshot, print_progress_table)
 S = C.STAGES
 
 
-def _archive(r,s,rec):
-    # Failed output is evidence, never silently part of the next attempt.
-    files(r/s)
-    archive = safe(r, 'attempts/'+s+'/'+uuid4().hex)
-    archive.parent.mkdir(parents=True,exist_ok=True)
-    (r/s).rename(archive)
-    (r/s).mkdir()
-    rec.setdefault('attempts',[]).append({'archive':archive.relative_to(r).as_posix(),'error':rec.get('error'),'at':now()})
-    rec.update(artifacts=[])
-    rec.pop('typed_artifacts',None)
-    rec.pop('manual_override',None)
-    rec.pop('imported_at',None)
-    rec.pop('slicer_receipt',None)
-    event('stage.archived',stage=s,archive=archive.relative_to(r).as_posix())
-
-
 def execute(a,only=None):
     w = C.workspace()
     with lock(w):
         w,p,r,m,pipe = get(a)
+        recover_transactions(r, m)
         until = only or getattr(a,'until',None)
         order=stage_order(pipe)
         limit = order.index(stage_name(pipe,until)) if until else len(order)-1
@@ -101,9 +86,13 @@ def execute(a,only=None):
             if status in ('running','failed') and not get_adapter(kind).reusable_submission:
                 if not getattr(a,'retry',False):
                     raise ValueError('External stage interrupted/failed; verify it stopped, then resume --retry or create new run')
-                _archive(r,s,rec)
-                save(r,m)
+                if rec.get('retry_archive_ready') is not True:
+                    commit_stage(r, m, s)
+                rec = m['stages'][s]
+                if files(r/s):
+                    raise ValueError('Unexpected files in prepared retry directory: '+s)
             print_stage_start(s, position, len(order), kind)
+            rec.pop('retry_archive_ready', None)
             rec.update(status='running',started_at=now())
             m['status']='running'
             save(r,m)
@@ -119,6 +108,16 @@ def execute(a,only=None):
                 rec.update(status='done',artifacts=entries(r,s),finished_at=now())
                 rec.pop('error',None)
                 save(r,m)
+            except Exception as e:
+                print('\n[' + s.upper() + '] FAILED: ' + str(e))
+                print('  Run logs: ' + str(r / 'logs'))
+                print('  Inspect: fdm report ' + a.project + ' --run ' + a.run)
+                rec.update(status='failed',error=str(e))
+                m['status']='failed'
+                save(r,m)
+                event('stage.failed',level='ERROR',stage=s,adapter=kind,duration_ms=round((time.monotonic()-started)*1000),**error_fields(e))
+                raise
+            else:
                 event('stage.completed',stage=s,adapter=kind,duration_ms=round((time.monotonic()-started)*1000),artifact_count=len(rec['artifacts']),artifact_bytes=sum(x['bytes'] for x in rec['artifacts']))
                 manual_plan = print_stage_done(s, r, m, pipe,
                                               round((time.monotonic()-started)*1000))
@@ -135,15 +134,6 @@ def execute(a,only=None):
                     save(r, m)
                     event('run.state', status='blocked', reason='manual_manufacturing_required')
                     return
-            except Exception as e:
-                print('\n[' + s.upper() + '] FAILED: ' + str(e))
-                print('  Run logs: ' + str(r / 'logs'))
-                print('  Inspect: fdm report ' + a.project + ' --run ' + a.run)
-                rec.update(status='failed',error=str(e))
-                m['status']='failed'
-                save(r,m)
-                event('stage.failed',level='ERROR',stage=s,adapter=kind,duration_ms=round((time.monotonic()-started)*1000),**error_fields(e))
-                raise
         m['status']='completed' if all(v['status'] in ('done','approved','skipped') for v in m['stages'].values()) else 'paused'
         save(r,m)
         event('run.state',status=m['status'])
@@ -158,11 +148,12 @@ def import_artifacts(a):
     w = C.workspace()
     with lock(w):
         w,p,r,m,pipe = get(a)
+        recover_transactions(r, m)
         s = stage_name(pipe,a.stage)
         kind = pipe['stages'][s]['kind']
         if is_v3(pipe):
-            if kind in ('slice-audit', 'recolor'):
-                raise ValueError('Independent audit or recolor stage cannot be imported manually; re-run the stage')
+            if kind in ('slice-audit', 'recolor') or requires_independent_execution(pipe, pipe['stages'][s]):
+                raise ValueError('Independent stage cannot be imported manually; re-run the stage')
             if kind == 'bambu':
                 raise ValueError('A v3 Bambu stage must execute the slicer; use an explicit manual stage in a new Run for external slicing')
         rec = m['stages'][s]
@@ -179,25 +170,22 @@ def import_artifacts(a):
         names = [v.name.casefold() for v in paths]
         if not names or len(set(names))!=len(names):
             raise ValueError('Duplicate or missing import files')
+        if (rec['status'] == 'awaiting_review' and rec.get('last_import_files')
+                and set(rec['last_import_files']) == {path.name for path in paths}
+                and all(sha(path) == rec['last_import_files'][path.name] for path in paths)):
+            checked_artifacts(r, s, rec['artifacts'])
+            print('Recovered import receipt; explicit approval required: '+s)
+            return
         failed = rec['status']=='failed'
         existing = entries(r,s)
+        if failed and rec.get('retry_archive_ready') and existing:
+            raise ValueError('Unexpected files in prepared retry directory: '+s)
         if not failed and existing != rec.get('artifacts',[]):
             raise ValueError('Untracked or changed stage files; move them out before import')
         if not failed and any(Path(v['path']).name.casefold() in names for v in existing):
             raise ValueError('Import would overwrite artifacts; use new names/run')
-        # Stage source bytes before archiving: explicit import of a selected failed output is allowed.
-        with TemporaryDirectory(prefix='fdm-import-',dir=r) as tmp:
-            for v in paths:
-                shutil.copy2(v,Path(tmp)/v.name)
-            if failed:
-                _archive(r,s,rec)
-                save(r,m)
-            for v in paths:
-                shutil.copy2(Path(tmp)/v.name,safe(r/s,v.name))
-        rec.update(status='awaiting_review',artifacts=entries(r,s),manual_override=kind!='manual',imported_at=now())
-        rec.pop('error',None)
-        m['status']='blocked'
-        save(r,m)
+        commit_stage(r, m, s, sources=paths, manual_override=kind!='manual')
+        rec = m['stages'][s]
         event('stage.imported',stage=s,artifact_count=len(rec['artifacts']),manual_override=rec['manual_override'])
         print('Imported; explicit approval required: '+s)
 
@@ -206,10 +194,13 @@ def approve(a):
     w = C.workspace()
     with lock(w):
         w,p,r,m,pipe = get(a)
+        recover_transactions(r, m)
         s = stage_name(pipe,a.stage)
         rec = m['stages'][s]
         if is_v3(pipe) and pipe['stages'][s]['kind'] == 'bambu':
             raise ValueError('A v3 Bambu stage must execute the slicer; use a new Run')
+        if requires_independent_execution(pipe, pipe['stages'][s]):
+            raise ValueError('Manufacturing evidence requires this stage to run independently')
         require_dependencies(r,m,pipe,s)
         if rec['status']!='awaiting_review' or pipe['stages'][s]['kind']=='skip':
             raise ValueError('Approval requires awaiting_review; use fdm import first')
@@ -222,6 +213,7 @@ def approve(a):
         checked_artifacts(r,s,rec['artifacts'])
         if is_v3(pipe):
             rec['typed_artifacts']=check_outputs(r,s,pipe['stages'][s])
+            verify_package_handoff(r, m, s, pipe['stages'][s])
         else:
             check_stage(r,s)
         rec.update(status='approved',approval={'by':a.by.strip(),'note':a.note.strip(),'at':now()})

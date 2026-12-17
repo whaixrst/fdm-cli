@@ -7,11 +7,13 @@ from pathlib import Path, PurePosixPath
 
 from . import common as C
 from .artifact import checked_artifacts, safe, sha
+from .delivery_policy import validate_delivery_policy
 from ..adapters.base import ADAPTER_KINDS, timeout_seconds
 from ..validators.structure import check_file, check_stage
 from ..validators.quality import validate_gate, evaluate_gate
 from ..adapters.registry import get_adapter
 from ..slicing.provenance import validate_bambu_binding
+from ..slicing.package_receipt import validate_package_binding, verify_package_handoff
 
 
 def is_v3(pipe):
@@ -137,6 +139,7 @@ def validate_pipeline(d, route):
                 raise ValueError(s + ': unknown input role from ' + parent)
         if c['kind'] == 'bambu':
             validate_bambu_binding(c, stages)
+        validate_package_binding(c)
     if order[-1] != 'review':
         raise ValueError('review must be the last stage')
     all_ancestors = set()
@@ -150,6 +153,7 @@ def validate_pipeline(d, route):
     visit_review('review')
     if set(stages) - {'review'} - all_ancestors:
         raise ValueError('Every stage must lead to final review')
+    validate_delivery_policy(d)
     return d
 
 
@@ -158,14 +162,20 @@ def require_dependencies(r, m, pipe, s):
         from .artifact import require_previous
         return require_previous(r, m, s)
     c = pipe['stages'][s]
+    def verify(dep, record):
+        checked_artifacts(r, dep, record['artifacts'])
+        verify_saved_outputs(r, dep, pipe['stages'][dep], record)
+        verify_package_handoff(r, m, dep, pipe['stages'][dep])
+
+    checked = set()
     for dep in c['depends_on']:
         record = m['stages'][dep]
         if record['status'] == 'skipped':
             continue
         if record['status'] not in ('done', 'approved'):
             raise ValueError('Dependency incomplete: ' + dep)
-        checked_artifacts(r, dep, record['artifacts'])
-        verify_saved_outputs(r, dep, pipe['stages'][dep], record)
+        verify(dep, record)
+        checked.add(dep)
     for item in c.get('inputs', []):
         dep = item['from_stage']
         record = m['stages'][dep]
@@ -173,8 +183,9 @@ def require_dependencies(r, m, pipe, s):
             raise ValueError(s + ': required input stage incomplete: ' + dep)
         # Inputs can reference transitive ancestors, not just direct dependencies.
         # Verify their bytes AND typed contract before consuming them.
-        checked_artifacts(r, dep, record['artifacts'])
-        verify_saved_outputs(r, dep, pipe['stages'][dep], record)
+        if dep not in checked:
+            verify(dep, record)
+            checked.add(dep)
         if not any(x['role'] == item['role'] for x in record.get('typed_artifacts', [])):
             raise ValueError(s + ': required input role missing: ' + item['role'])
 

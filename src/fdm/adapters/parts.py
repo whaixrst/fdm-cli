@@ -9,6 +9,7 @@ from ..core.process import log_command
 from ..core.runtime import location
 from ..dfam.contracts import file_sha
 from ..parts.contracts import stage_config, verify_manifest
+from ..dfam.plan_v2 import VERIFICATION_V2
 
 
 class PartsAdapter(EngineAdapter):
@@ -36,8 +37,14 @@ class PartsAdapter(EngineAdapter):
 
         model, verification = source('manufactured-mesh'), source('verification-report')
         report = C.load(verification)
-        if report.get('operation_effective') is not True:
-            raise ValueError('P1 requires a verified manufactured model')
+        if report.get('decision') == 'no_change':
+            ready = (report.get('schema') == VERIFICATION_V2 and report.get('ready_for_parts') is True
+                     and report.get('source_preserved_unchanged') is True and report.get('issues') == []
+                     and report.get('source_sha256') == report.get('manufactured_sha256'))
+        else:
+            ready = report.get('operation_effective') is True
+        if not ready:
+            raise ValueError('Parts require a verified manufactured or unchanged model')
         if report.get('manufactured_sha256') != file_sha(model):
             raise ValueError('Manufactured model hash and verification disagree')
         exe_name = ctx.config.get('blender_exe')

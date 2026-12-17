@@ -123,9 +123,11 @@ class PipelineV3(unittest.TestCase):
     def bambu_fixture(self):
         template = self.root / 'workflows/pipelines/operators.v3.json'
         pipe = cli.load(template)
+        pipe.pop('release_grade', None)
         pipe['stages'] = {k: pipe['stages'][k] for k in ('package', 'slice', 'review')}
         package, sliced, review = (pipe['stages'][k] for k in ('package', 'slice', 'review'))
         package.update(depends_on=[], inputs=[])
+        package['outputs'] = [row for row in package['outputs'] if row['role'] != 'package-receipt']
         review.update(depends_on=['slice'], inputs=[{'from_stage': 'slice', 'role': 'sliced-project'}])
         return pipe, sliced
 

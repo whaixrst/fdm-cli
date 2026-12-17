@@ -32,6 +32,9 @@ def build(kind, output):
         bpy.context.view_layer.objects.active = first
         bpy.ops.object.join()
         bpy.context.object.name = 'Parts'
+    elif kind == 'cube':
+        bpy.ops.mesh.primitive_cube_add(size=1.0)
+        bpy.context.object.data.materials.append(material)
     elif kind == 'open_cube':
         import bmesh
         bpy.ops.mesh.primitive_cube_add(size=1.0)

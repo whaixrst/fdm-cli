@@ -86,7 +86,12 @@ class Lifecycle(unittest.TestCase):
         a=('test/cube','--run',r.name)
         self.cmd('run',*a)
         self.cmd('import',*a,'mesh',str(r/'02_geometry/cube.obj'))
-        self.cmd('import',*a,'mesh',str(r/'02_geometry/cube.obj'),fail=True)
+        self.cmd('import',*a,'mesh',str(r/'02_geometry/cube.obj'))
+        # Exact-byte replay recovers a lost receipt, not an overwrite.
+        self.assertEqual(len(cli.load(r/'manifest.json')['stages']['03_mesh']['artifacts']),1)
+        modified=self.root/'cube.obj'
+        modified.write_text('different bytes',encoding='utf-8')
+        self.cmd('import',*a,'mesh',str(modified),fail=True)
     def test_retry_external(self):
         p,r=self.make()
         a=('test/cube','--run',r.name)

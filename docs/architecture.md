@@ -73,7 +73,7 @@ FDM CLI 面向 **AI 生成的三维视觉模型向 FDM 制造工程的转换**�
 | 子模块 | 输入 | 输出 | 核心约束 |
 | --- | --- | --- | --- |
 | Analyze | GLB、制造 Profile | `analysis.json` | 拓扑指标、连通壳、近似特征/悬垂风险；不能替代精确物理测量 |
-| Plan | 源模型、分析报告、Operator Policy | `manufacturing-plan.json` | 操作必须有目标对象、参数、源哈希及前置条件；不满足则 `manual_required` |
+| Plan | 源模型、分析报告、Operator Policy | `manufacturing-plan.json` | 白名单操作、有证据的 `no_change`，否则 `manual_required` |
 | Manufacture | 已验证方案与源 GLB | `model.glb`、`execution.json` | 仅执行白名单内操作，不接受任意 AI 生成的 Blender 代码作为制造计划 |
 | Verify | 制造前后的网格与执行记录 | `verification.json`、`scan.json` | 重导入并核对拓扑、尺寸效果、零件闭合与来源；仍需视觉复核 |
 
@@ -85,7 +85,7 @@ FDM CLI 面向 **AI 生成的三维视觉模型向 FDM 制造工程的转换**�
 
 **目标**：把制造结果转换为 Bambu Studio 工程，使用实际切片数据进行基础检查，并形成可复核的交付记录。
 
-- `package`：当前通过人工方式创建 Bambu `model.3mf`，并导入当前 Run。
+- `package`：人工创建并核对 Bambu `model.3mf`，新版制造证据路线同时要求 [`package-receipt.json`](package-receipt.md)，将上游散件与对象、盘、变换及配置耗材槽的核对结果绑定。
 - `slice`：Bambu Studio Adapter 生成 `sliced.3mf`。
 - `slice-audit`：独立读取 3MF 中的 G-code，按每盘实际正向挤出与 Z 高度统计打印层，输出 `slice-validation.json`。
 - `review`：人工检查切片预览、颜色材料、支撑策略和预期成品，并留存 `review.md`。
@@ -142,6 +142,8 @@ FDM CLI 面向 **AI 生成的三维视觉模型向 FDM 制造工程的转换**�
 一个模型对应一个 Project；每次尝试生成独立 Run。`fdm new-run` 保存 `design.snapshot.json`、`pipeline.snapshot.json` 和阶段初始状态；注册式 ComfyUI Workflow 还会在相应阶段保存可复核的工作流输入。运行时检查快照哈希，避免执行过程中隐式修改既定流程。
 
 CLI 和 Web 在同一工作空间写入锁内冻结 Pipeline 与参考素材。先在 `runs/.staging/` 完成快照和 Manifest，再在同一文件系统内重命名发表；列表不会读到半成品。Manifest 完成后，Session/历史更新失败不回滚 Run，Session 可从已提交的目录重新发现 Run。Web 轮询使用状态摘要，不替代 CLI 的 `validate` / `release` 深检。
+
+阶段导入和失败输出归档同样先准备整目录，再记录可重放的提交意图，最后切换目录和 Manifest。中断时由后续写操作在锁内恢复。对于未确认外部任务，不会因本地状态恢复而自动重投任务。
 
 | 状态 | 含义 | 下一步处理 |
 | --- | --- | --- |

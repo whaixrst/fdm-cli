@@ -6,10 +6,11 @@ edits a Run, selects a filament, or submits a print.
 from .runtime import get
 from .v3 import stage_order
 from .run_view import plan_detail
+from .stage_transactions import pending_transactions
 
 
 def next_action(args):
-    _, _, run, manifest, pipe = get(args)
+    _, _, run, manifest, pipe = get(args, verify_inputs=False)
     return action_for_run(run, manifest, pipe)
 
 
@@ -21,6 +22,34 @@ def action_for_run(run, manifest, pipe, *, validate_completed=True):
         'stage': None, 'action': 'release_reviewed_run',
         'requires_human': True, 'reason': 'All stages have completed',
     }
+    try:
+        pending = pending_transactions(run)
+    except (ValueError, OSError) as exc:
+        result.update(action='inspect_invalid_evidence', reason=str(exc))
+        return result
+    if pending:
+        result.update(stage=pending[0], action='recover_stage_commit', requires_human=True,
+                      reason='Resume the Run or retry the import to recover the interrupted stage commit')
+        return result
+    if validate_completed:
+        if (set(manifest['stages']) != set(order) or
+                all(row['status'] in ('done', 'approved', 'skipped') for row in manifest['stages'].values())):
+            from ..validators.gate import report as validate_run
+            validation = validate_run(run, manifest)
+            if validation['ok']:
+                result['validation_grade'] = validation['validation_grade']
+            else:
+                result.update(action='inspect_invalid_evidence', requires_human=True,
+                              reason='Final validation blocked: ' + '; '.join(validation['issues'][:5]))
+            return result
+        # Keep the lightweight Web path separate. The CLI should not tell an
+        # operator to resume when a required frozen input is already missing.
+        from ..validators.frozen_evidence import verify_frozen_evidence
+        try:
+            verify_frozen_evidence(run, manifest, pipe)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            result.update(action='inspect_invalid_evidence', reason=str(exc))
+            return result
     for name in order:
         record = manifest['stages'][name]
         status = record['status']
@@ -57,14 +86,4 @@ def action_for_run(run, manifest, pipe, *, validate_completed=True):
             result.update(action='validate_run', requires_human=True,
                           reason='Dashboard status only; run fdm validate to recheck the current evidence')
             return result
-        # The next action is advisory only. Do not encourage publication just
-        # because all stages are marked done/approved: evidence can be stale.
-        from ..validators.gate import report as validate_run
-        validation = validate_run(run, manifest)
-        if not validation['ok']:
-            result.update(action='inspect_invalid_evidence', requires_human=True,
-                          reason='Final validation blocked: ' + '; '.join(validation['issues'][:5]))
-        elif manifest['status'] != 'completed':
-            result.update(action='validate_run', requires_human=True,
-                          reason='All stages recorded; confirm Run state and final validation')
     return result

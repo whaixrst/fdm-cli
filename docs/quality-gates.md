@@ -8,6 +8,8 @@
 
 **发布策略**：每次 `fdm validate` 或 `fdm release` 都重新读取当前 Run 的 `sliced.3mf`，按冻结的 `slice-audit` Stage 策略统计刀路，并将完整计算结果与当前 `slice-validation.json` 比较。报表的 3MF SHA、零件清单 SHA、策略及逐盘 G-code 摘要须一致。不允许通过 `fdm import` 手工代替独立执行的 `slice-audit` 报告。
 
+`validate`、完整的 `next` 和 `release` 共用发布前检查。冻结 Workflow/API 文件、参考图或快照缺失/被替换会阻止交付；网页状态摘要不会做这轮深检。
+
 **切片输入来源**：v3 `bambu` 阶段只能读取唯一声明的 `bambu-project` 3MF，输出也以 `sliced-project` 产物契约为准。旧模板里的 `input` / `output` 可以保留，但不得与契约冲突。校验和发布会复核切片执行回执中的输入、输出 SHA-256。此前完成但缺少回执的 v3 Bambu 阶段需新建 Run、重新切片和审核；旧 Run 不修改。v2 的路径配置保持不变。外部人工切片应明确使用 `manual` 阶段，不会被认作本 Run 的 Bambu 执行；Recolor 仍要求本 Run 实际执行 Bambu。
 
 若历史审计报告不符合当前口径，不能直接用于新版本 Release；请创建新 Run 并重新审计和审核。
@@ -32,6 +34,13 @@
 本次已在 **GitHub Ubuntu / 官方 Blender 4.3.2** 的相同样件上复现两个问题：薄片 Solidify 后 GLB 重导入出现开边，以及两个封闭组件被解释为多个开放面片。原因与 glTF 面法线、UV 接缝及 float32 坐标精度有关。对单个 Mesh 内的重合接缝顶点使用极小的相对容差归并（模型尺度的 1e-6），保持 **闭合门禁不变** 后，4.3.2 回归通过。该容差不是通用网格修复算法，仍需对带真实纹理、点域颜色、精细近邻结构的 GLB 额外验证；Windows 和物理打印未因此获得认证。
 
 ## 5. Release 交付包与证据包
+
+**验证等级**与**打包范围**分别记录：
+
+- `structural_archive`：兼容 v2 和未声明等级的历史 v3 Pipeline。通过其声明的结构和证据检查并完成审核，不代表通过统一的制造交接或刀路验收。
+- `manufacturing_evidence`：新版推荐 GLB / ComfyUI / Recolor 模板明确声明。必须有独立的 Bambu 执行、相同工程的刀路审计与人工 Review；GLB 路线还必须有独立 DFAM / Parts 及[可核对的组装记录](package-receipt.md)，Recolor 则校验保形上色证据。不允许从低等级归档自动升级，也不会设置 `physical_print_verified=true`。
+
+`validation_grade` 写入 `validate` 的结果和 `release.json`；`evidence` 包可离线重算，不能只修改标签声明更高等级。`delivery/evidence` 描述是否附冻结输入，不代表质量等级：
 
 - `fdm release PROJECT --run RUN_ID --version v1.0` 默认发布 **delivery** 包。不复制 `inputs/` 和 `workflow-sources/` 中的冻结文件；`release.json` 列明省略的引用，并标记不可独立复核。包仍包含阶段产物和快照，可能含有从素材生成的数据；分享前仍需检查内容。
 - 另加 `--include-evidence` 显式发布 **evidence** 包：会复制 Manifest 登记的冻结输入及 Pipeline 引用的 Workflow 快照，并在发布前从临时打包目录重验。它可能包含私有图片、工作流及绑定参数，请仅提供给获准的接收者。

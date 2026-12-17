@@ -1,5 +1,6 @@
 """CLI command registration and plan output."""
 import json
+from pathlib import Path
 from . import common as C
 from .pipeline import pipeline
 from .execution import execute, import_artifacts, approve
@@ -7,6 +8,7 @@ from .release import compare, release, verify_release
 from .agent_handoff import next_action, action_for_run
 from .run_view import run_snapshot, print_report
 from ..validators.gate import validate
+from ..slicing.package_receipt import receipt_draft
 S=C.STAGES
 
 def plan(a):
@@ -17,6 +19,19 @@ def plan(a):
     print(json.dumps({'project':a.project,'design':d,'pipeline':pipe},ensure_ascii=False,indent=2))
 def agent_next(args):
     print(json.dumps(next_action(args),ensure_ascii=False,indent=2))
+
+
+def package_receipt(args):
+    from .runtime import get, lock
+    from .v3 import is_v3, stage_name, require_dependencies
+    with lock(C.workspace()):
+        _, _, run, manifest, pipe = get(args)
+        if not is_v3(pipe):
+            raise ValueError('Package receipts require Pipeline v3')
+        stage = stage_name(pipe, args.stage)
+        require_dependencies(run, manifest, pipe, stage)
+        draft = receipt_draft(run, manifest, pipe['stages'][stage], Path(args.file).absolute())
+    print(json.dumps(draft, ensure_ascii=False, indent=2))
 
 
 def report(args):
@@ -62,6 +77,9 @@ def register(sp):
     p.add_argument('stage')
     p.add_argument('--by',required=True)
     p.add_argument('--note',required=True)
+    p=cmd('package-receipt', package_receipt, 'Show a Bambu package receipt draft and observed object metadata; does not approve')
+    p.add_argument('file', help='Actual unsliced Bambu Studio 3MF to inspect')
+    p.add_argument('--stage', default='package')
     cmd('validate',validate,'Check hashes and artifact structure')
     cmd('next',agent_next,'Emit read-only next-stage action as machine-readable JSON')
     p=sp.add_parser('report',help='Show Run progress, artifacts, checks, blockers and log paths')

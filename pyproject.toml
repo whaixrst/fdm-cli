@@ -13,6 +13,7 @@ Repository = "https://github.com/whaixrst/fdm-cli"
 Issues = "https://github.com/whaixrst/fdm-cli/issues"
 [project.optional-dependencies]
 dev = ["ruff==0.17.7"]
+recolor = ["numpy>=1.24", "Pillow>=10"]
 [project.scripts]
 fdm = "fdm.cli:main"
 [tool.setuptools.packages.find]

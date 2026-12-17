@@ -1,0 +1,195 @@
+{
+  "schema": "fdm.pipeline.v3",
+  "route": "recolor",
+  "stages": {
+    "source": {
+      "kind": "manual",
+      "depends_on": [],
+      "description": "Import an unsliced single-mesh Bambu project saved with the actual 2–8 filament slots.",
+      "outputs": [
+        {
+          "path": "source.3mf",
+          "role": "source-project",
+          "format": "3mf",
+          "units": "mm"
+        }
+      ],
+      "quality_gates": [
+        {
+          "kind": "structure",
+          "role": "source-project",
+          "package": true
+        }
+      ]
+    },
+    "color-plan": {
+      "kind": "manual",
+      "depends_on": [
+        "source"
+      ],
+      "description": "Review registered RGBA reference images, mesh-local view boxes, explicit reference RGB to filament slots and unresolved-face policy.",
+      "inputs": [
+        {
+          "from_stage": "source",
+          "role": "source-project"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "color-plan.json",
+          "role": "color-plan",
+          "format": "json",
+          "units": "unitless"
+        }
+      ]
+    },
+    "recolor": {
+      "kind": "recolor",
+      "operation": "paint",
+      "depends_on": [
+        "color-plan"
+      ],
+      "inputs": [
+        {
+          "from_stage": "source",
+          "role": "source-project"
+        },
+        {
+          "from_stage": "color-plan",
+          "role": "color-plan"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "model.3mf",
+          "role": "bambu-project",
+          "format": "3mf",
+          "units": "mm"
+        },
+        {
+          "path": "color-report.json",
+          "role": "color-report",
+          "format": "json",
+          "units": "unitless"
+        }
+      ],
+      "quality_gates": [
+        {
+          "kind": "structure",
+          "role": "bambu-project",
+          "package": true
+        }
+      ]
+    },
+    "slice": {
+      "kind": "bambu",
+      "depends_on": [
+        "recolor"
+      ],
+      "input": "{run}/recolor/model.3mf",
+      "output": "sliced.3mf",
+      "timeout": 1800,
+      "inputs": [
+        {
+          "from_stage": "recolor",
+          "role": "bambu-project"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "sliced.3mf",
+          "role": "sliced-project",
+          "format": "3mf",
+          "units": "mm"
+        }
+      ],
+      "quality_gates": [
+        {
+          "kind": "structure",
+          "role": "sliced-project",
+          "sliced": true
+        }
+      ]
+    },
+    "slice-audit": {
+      "kind": "recolor",
+      "operation": "audit",
+      "depends_on": [
+        "slice"
+      ],
+      "inputs": [
+        {
+          "from_stage": "source",
+          "role": "source-project"
+        },
+        {
+          "from_stage": "color-plan",
+          "role": "color-plan"
+        },
+        {
+          "from_stage": "recolor",
+          "role": "bambu-project"
+        },
+        {
+          "from_stage": "recolor",
+          "role": "color-report"
+        },
+        {
+          "from_stage": "slice",
+          "role": "sliced-project"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "slice-validation.json",
+          "role": "slice-report",
+          "format": "json",
+          "units": "unitless"
+        }
+      ],
+      "max_tool": 7,
+      "min_layer_count": 2,
+      "quality_gates": [
+        {
+          "kind": "json_equals",
+          "role": "slice-report",
+          "field": "basic_toolpath_ok",
+          "value": true
+        }
+      ]
+    },
+    "review": {
+      "kind": "manual",
+      "depends_on": [
+        "slice-audit"
+      ],
+      "inputs": [
+        {
+          "from_stage": "recolor",
+          "role": "bambu-project"
+        },
+        {
+          "from_stage": "recolor",
+          "role": "color-report"
+        },
+        {
+          "from_stage": "slice",
+          "role": "sliced-project"
+        },
+        {
+          "from_stage": "slice-audit",
+          "role": "slice-report"
+        }
+      ],
+      "description": "Review actual Bambu preview, reference alignment, unresolved face policy, filament assignment and support. Save review.md.",
+      "outputs": [
+        {
+          "path": "review.md",
+          "role": "review-evidence",
+          "format": "md",
+          "units": "unitless"
+        }
+      ]
+    }
+  }
+}

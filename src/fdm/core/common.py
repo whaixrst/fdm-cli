@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 STAGES = ('01_views','02_geometry','03_mesh','04_palette','05_parts','06_package','07_slice','08_review')
-ROUTES = ('reconstruction','parametric','hybrid')
+ROUTES = ('reconstruction','parametric','hybrid','recolor')
 def dump(p, obj):
     p.parent.mkdir(parents=True, exist_ok=True)
     # Atomic replacement within the same directory.

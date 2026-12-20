@@ -63,6 +63,10 @@ Web 会用同一个请求 ID 重试未确认的新建操作；脚本也可显式
 
 `fdm session --resume` 使用当前选中的 Run；遇到人工关卡会停止，**不会替你执行 `fdm approve`**。失败阶段是否可重试取决于适配器，必须先确认外部进程已经退出，必要时使用 `--retry`。
 
+若项目 `pipeline.json` 已更新某个失败/待执行阶段的选项（例如修正 `parts.material_map`、`filaments` 或加入 `auto_material_assignment`），`fdm refresh-pipeline PROJECT --run RUN` 会在当前 Run 原地刷新冻结快照并归档旧快照到 `pipeline-history/attempt-NNN/`，不新建 Run；`--retry` 与 Web 的失败阶段重试也会在需要时自动执行同样的刷新，但不会采纳已完成/已批准阶段的项目配置漂移，也不会重试未确认停止的外部进程。
+
+若方案是 `manual_required`，`fdm repair 项目 --run 运行ID` 会把项目里已经放好的修复 GLB（默认 `assets/repaired/source.glb`，否则 `assets/repaired/` 或 `assets/manual-repair/` 中唯一的 GLB）载入**当前 Run**。旧源模型和下游阶段产物归档到该 Run 的 `repair-history/attempt-NNN/`，analyze/plan 等下游阶段重置为 pending，manifest 的 `repair_history` 记录前后源哈希与归档路径。`fdm session --resume` 在这个文件存在时做同样的载入。新源模型停在待审核，仍用 `fdm approve` 确认；确认后 `fdm resume` 在当前 Run 内重新执行 analyze/plan。该命令不批准、不恢复制造，也不删除历史归档。若 GLB 与当前 Run、其 `repair_history` 或前驱链上已记录的源模型哈希相同会被拒绝；目录里有多份 GLB 且没有 `source.glb` 时也会拒绝。若 GLB 与当前 Run 或其修复链上任一 Run 已记录的源模型哈希相同，也会被拒绝：未改变几何的文件无法产生新的分析结果，需要先完成新的修复。
+
 ## 文件如何存储
 
 ```text

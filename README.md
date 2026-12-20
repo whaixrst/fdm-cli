@@ -26,7 +26,7 @@ FDM CLI 将三维模型生成、面向增材制造的几何处理（DFAM）、�
 fdm web
 ```
 
-浏览器自动打开 **http://127.0.0.1:8765/**。按当前 Run 的真实 Pipeline 展示阶段、产物和错误；独立展示「项目待用参考图」与「当前 Run 冻结参考图」，并按项目 Workflow 的实际绑定提示必填素材。网页不会自动代替用户审核或向打印机发起任务。
+浏览器自动打开 **http://127.0.0.1:8765/**。按当前 Run 的真实 Pipeline 展示阶段、产物和错误；独立展示「项目待用参考图」与「当前 Run 冻结参考图」，并按项目 Workflow 的实际绑定提示必填素材。制造方案停在人工处理时，页面会显示 AI 修复进度（已评估候选数、通过数、最近壁厚/悬垂指标）；流程产出的修复候选 GLB 会自动被识别（`assets/repaired/source.glb`，兼容 `assets/repaired/` 或 `assets/manual-repair/` 中唯一的 GLB）；页面渲染候选四视图，人工只需点击确认是否加载。确认后在**当前 Run 内原地迭代**：归档上一轮源模型、分析与制造方案，替换源模型并自动重新运行 analyze/plan（及后续自动阶段直到下一关卡），不新建 Run。阶段关卡已接入页面：人工阶段可导入声明的产物；待确认阶段会在页面渲染当前产物（GLB 四视图由本地 Blender 离线渲染并缓存，3MF 读取内嵌预览图）并显示制造筛查指标，人工查看后点击确认即可通过；自动阶段在后台继续执行并在下一人工/方案关卡停止，失败阶段需确认外部进程已停止后重试；人工验收阶段可直接提交确认（可选填写验收记录自动生成 `review.md`）；最终校验与版本发布也可在页面完成。网页不会自动代替用户审核、向打印机发起任务或自动发布。
 
 [查看 FDM Workbench 使用与设计说明](docs/web-ui.md)
 
@@ -167,6 +167,8 @@ generate → analyze → plan → manufacture → verify
 **已有单色 3MF → 多色 3MF（Recolor v1）**：使用 `fdm new <model> --route recolor`，基于已配准的透明参考图为原始网格分配原生 Bambu 面级颜色，保留几何并复用切片与审核。当前只支持单网格单实例、整面涂装，尚未完成自动配准和实机验收。参见 [Recolor 操作指南](docs/recolor.md)。
 
 **已有 GLB → DFAM**：导入模型，执行 Analyze / Plan；确认安全制造方案后继续 Manufacture / Verify。适合作为第一轮本机联调与几何算子验收。
+
+**AI 几何修复 Harness**：`plan` 返回 `manual_required` 时，使用 `fdm repair-brief` 读取修复要求与失败证据，AI 生成候选 GLB 后用 `fdm repair-eval` 按官方 analyze Profile 与 plan 门禁评估并渲染四视图预览；只有通过筛查且保留贴图/UV/材质的候选才可提升并经 `fdm repair` 进入后继 Run 等待人工确认。参见 [几何修复 Harness](docs/geometry-repair-harness.md)。
 
 **参考图 → ComfyUI → DFAM**：注册 API Workflow 与输入/输出节点，将生成的 `source.glb` 接入同一制造流程。实际模型精度取决于工作流和模型本身，参见 [ComfyUI 集成](docs/p3-comfy-agent.md)。
 

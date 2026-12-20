@@ -1,11 +1,13 @@
 """Local browser dashboard tests: real HTTP, four PNG inputs and Run snapshot safety."""
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
 import struct
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 import unittest
 from unittest.mock import patch
@@ -343,6 +345,607 @@ class WebDashboard(unittest.TestCase):
         code, body = self.post_json('/api/select-run',
                                     {'project': 'panda/huahua', 'run': '../other'})
         self.assertEqual(code, 400, body)
+
+    def pause_manual_plan(self):
+        from fdm.core.v3 import check_outputs
+        from fdm.resources import __file__ as resources
+        from tests.test_run_visibility import source_glb
+        template = (Path(resources).parent /
+                    'templates/workspace/workflows/pipelines/operators.v3.json')
+        C.dump(self.project / 'pipeline.json', C.load(template))
+        with contextlib.redirect_stdout(__import__('io').StringIO()):
+            self.assertEqual(cli.main(['new-run', 'panda/huahua']), 0)
+        run = sorted(path for path in (self.project / 'runs').iterdir()
+                     if path.is_dir() and not path.name.startswith('.'))[-1]
+        pipe = C.load(run / 'pipeline.snapshot.json')
+        manifest = C.load(run / 'manifest.json')
+        run.joinpath('generate/source.glb').write_bytes(source_glb())
+        C.dump(run / 'analyze/analysis.json', {
+            'schema': 'fdm.dfam.analysis.v1',
+            'summary': {'objects': 2, 'faces': 420, 'components': 2,
+                        'boundary_edges': 0, 'non_manifold_edges': 0,
+                        'degenerate_faces': 0}})
+        C.dump(run / 'plan/manufacturing-plan.json', {
+            'schema': 'fdm.dfam.plan.v2', 'decision': 'manual_required',
+            'blockers': ['no_safe_geometry_operator'], 'operations': [],
+            'reason': 'No narrowly admissible automatic operator'})
+        for stage, status in [('generate', 'approved'), ('analyze', 'done'), ('plan', 'done')]:
+            record = manifest['stages'][stage]
+            record['status'] = status
+            record['artifacts'] = entries(run, stage)
+            record['typed_artifacts'] = check_outputs(run, stage, pipe['stages'][stage])
+            if status == 'approved':
+                record.update(manual_override=False,
+                              approval={'by': 'tester', 'note': 'Real source review'})
+        manifest['status'] = 'paused'
+        C.dump(run / 'manifest.json', manifest)
+        return run
+
+    def test_repair_source_confirms_auto_detected_candidate_in_place(self):
+        from tests.test_run_visibility import source_glb
+        run = self.pause_manual_plan()
+        original = (run / 'generate/source.glb').read_bytes()
+        folder = self.project / 'assets' / 'repaired'
+        folder.mkdir(parents=True)
+        payload = source_glb('r')
+        candidate = folder / 'source.glb'
+        candidate.write_bytes(payload)
+        digest = hashlib.sha256(payload).hexdigest()
+        code, body, _ = self.request('/api/session?project=panda%2Fhuahua')
+        info = json.loads(body)['repaired_source']
+        self.assertTrue(info['available'])
+        self.assertEqual(info['path'], 'assets/repaired/source.glb')
+        self.assertEqual(info['bytes'], len(payload))
+        self.assertEqual(info['sha256'], digest)
+        self.assertFalse(info['matches_source'])
+        png = make_png()
+        preview_file = self.root / 'candidate_preview.png'
+        preview_file.write_bytes(png)
+        calls = []
+
+        def fake_views(root, artifact, candidate_digest):
+            calls.append((Path(root), Path(artifact), candidate_digest))
+            return {name: preview_file for name in ('front', 'left', 'back', 'right')}
+
+        with patch('fdm.web.server.glb_views', side_effect=fake_views):
+            code, body, headers = self.request('/api/repair-preview?' + urlencode({
+                'project': 'panda/huahua', 'run': run.name, 'view': 'front'}))
+            self.assertEqual(code, 200, body)
+            self.assertEqual(body, png)
+            self.assertEqual(headers.get('Content-Type'), 'image/png')
+        self.assertEqual(calls, [(self.root, candidate, digest)])
+        code, body, headers = self.request('/api/repair-model?' + urlencode({
+            'project': 'panda/huahua', 'run': run.name, 'v': digest}))
+        self.assertEqual(code, 200, body)
+        self.assertEqual(body, payload)
+        self.assertEqual(headers.get('Content-Type'), 'model/gltf-binary')
+        path = '/api/repair-source?' + urlencode({'project': 'panda/huahua', 'run': run.name})
+        seen = {}
+
+        def fake_execute(args):
+            seen.update({'project': args.project, 'run': args.run,
+                         'until': args.until, 'retry': args.retry})
+
+        with patch('fdm.web.server.execute', side_effect=fake_execute):
+            code, body, _ = self.request(path, b'{}', content_type='application/json')
+            self.assertEqual(code, 200, body)
+            data = json.loads(body)
+            self.assertEqual(data['run_id'], run.name)
+            self.assertTrue(data['approved'])
+            self.assertEqual(data['attempt'], 1)
+            self.assertEqual(data['source_stage'], 'generate')
+            self.assertEqual(data['job']['until'], 'plan')
+            deadline = time.time() + 5
+            job = data['job']
+            while job['status'] == 'running' and time.time() < deadline:
+                time.sleep(0.02)
+                code, job_body, _ = self.request('/api/job?id=' + job['id'])
+                job = json.loads(job_body)
+            self.assertEqual(job['status'], 'done', job)
+        self.assertEqual(seen, {'project': 'panda/huahua', 'run': run.name,
+                                'until': 'plan', 'retry': False})
+        self.assertEqual(data['session']['active_run'], run.name)
+        manifest = C.load(run / 'manifest.json')
+        generate = manifest['stages']['generate']
+        self.assertEqual(generate['status'], 'approved')
+        self.assertEqual(generate['approval']['by'], 'web')
+        self.assertEqual(generate['approval']['note'], '网页人工确认加载修复模型')
+        self.assertEqual((run / 'generate/source.glb').read_bytes(), payload)
+        self.assertEqual(manifest['stages']['analyze']['status'], 'pending')
+        self.assertEqual(manifest['stages']['plan']['status'], 'pending')
+        history = manifest['repair_history']
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]['previous_source_sha256'],
+                         hashlib.sha256(original).hexdigest())
+        self.assertEqual(history[0]['source_sha256'], digest)
+        archived = run / history[0]['archived'] / 'generate/source.glb'
+        self.assertEqual(archived.read_bytes(), original)
+        runs = [item for item in (self.project / 'runs').iterdir()
+                if item.is_dir() and not item.name.startswith('.')]
+        self.assertEqual(len(runs), 1)
+        code, body, _ = self.request('/api/session?project=panda%2Fhuahua')
+        info = json.loads(body)['repaired_source']
+        self.assertTrue(info['matches_source'])
+        code, body, _ = self.request(path, b'{}', content_type='application/json')
+        self.assertEqual(code, 400, body)
+        self.assertIn(b'manual_required', body)
+        self.assertEqual(self.request(path, b'{}', token=False,
+                                      content_type='application/json')[0], 403)
+        self.assertEqual(self.request(path, b'x', content_type='text/plain')[0], 400)
+        script = self.request('/app.js')[1]
+        for marker in (b'assets/repaired/source.glb', b'/api/repair-source',
+                       b'/api/repair-preview', b'/api/repair-model', b'FdmViewer',
+                       b'renderSourceCandidateCard', b'renderGenerateSourceCandidate',
+                       b'confirmLoadRepair', b'matches_source'):
+            self.assertIn(marker, script)
+        self.assertNotIn('选择修复后的 GLB'.encode('utf-8'), script)
+        self.assertNotIn(b'uploadRepairSource', script)
+
+    def test_repair_source_binary_upload_and_missing_candidate(self):
+        from tests.test_run_visibility import source_glb
+        run = self.pause_manual_plan()
+        original = (run / 'generate/source.glb').read_bytes()
+        path = '/api/repair-source?' + urlencode({'project': 'panda/huahua', 'run': run.name})
+        code, body, _ = self.request(path, b'{}', content_type='application/json')
+        self.assertEqual(code, 400, body)
+        self.assertIn(b'assets/repaired/source.glb', body)
+        payload = source_glb('b')
+        seen = {}
+
+        def fake_execute(args):
+            seen.update({'until': args.until, 'retry': args.retry})
+
+        with patch('fdm.web.server.execute', side_effect=fake_execute):
+            code, body, _ = self.request(path, payload, content_type='model/gltf-binary')
+            self.assertEqual(code, 200, body)
+            data = json.loads(body)
+            self.assertEqual(data['run_id'], run.name)
+            self.assertTrue(data['approved'])
+            deadline = time.time() + 5
+            job = data['job']
+            while job['status'] == 'running' and time.time() < deadline:
+                time.sleep(0.02)
+                code, job_body, _ = self.request('/api/job?id=' + job['id'])
+                job = json.loads(job_body)
+            self.assertEqual(job['status'], 'done', job)
+        self.assertEqual(seen, {'until': 'plan', 'retry': False})
+        manifest = C.load(run / 'manifest.json')
+        self.assertEqual((run / 'generate/source.glb').read_bytes(), payload)
+        self.assertEqual(len(manifest['repair_history']), 1)
+        archived = run / manifest['repair_history'][0]['archived'] / 'generate/source.glb'
+        self.assertEqual(archived.read_bytes(), original)
+        runs = [item for item in (self.project / 'runs').iterdir()
+                if item.is_dir() and not item.name.startswith('.')]
+        self.assertEqual(len(runs), 1)
+
+    def test_repair_source_refuses_identical_source(self):
+        from tests.test_run_visibility import source_glb
+        run = self.pause_manual_plan()
+        folder = self.project / 'assets' / 'manual-repair'
+        folder.mkdir(parents=True)
+        payload = source_glb()
+        (folder / 'source-topology.glb').write_bytes(payload)
+        code, body, _ = self.request('/api/session?project=panda%2Fhuahua')
+        info = json.loads(body)['repaired_source']
+        self.assertTrue(info['available'])
+        self.assertTrue(info['matches_source'])
+        path = '/api/repair-source?' + urlencode({'project': 'panda/huahua', 'run': run.name})
+        code, body, _ = self.request(path, b'{}', content_type='application/json')
+        self.assertEqual(code, 400, body)
+        self.assertIn(b'matches the source already recorded in run ' + run.name.encode(), body)
+        code, body, _ = self.request(path, payload, content_type='model/gltf-binary')
+        self.assertEqual(code, 400, body)
+        runs = [item for item in (self.project / 'runs').iterdir()
+                if item.is_dir() and not item.name.startswith('.')]
+        self.assertEqual(len(runs), 1)
+        self.assertNotIn('repair_history', C.load(run / 'manifest.json'))
+        script = self.request('/app.js')[1]
+        self.assertIn(b'matches_source', script)
+
+    def test_session_reports_repair_harness_progress(self):
+        run = self.pause_manual_plan()
+        code, body, _ = self.request('/api/session?project=panda%2Fhuahua')
+        progress = json.loads(body)['repair_progress']
+        self.assertEqual(progress['attempts'], 0)
+        self.assertIsNone(progress['latest'])
+        folder = self.project / 'assets' / 'repair-harness' / ('a' * 64)
+        folder.mkdir(parents=True)
+        C.dump(folder / 'evaluation.json', {
+            'schema': 'fdm.repair-harness.v1', 'ready': True,
+            'candidate': {'sha256': 'a' * 64, 'path': 'candidate.glb'},
+            'plan': {'decision': 'no_change', 'blockers': []},
+            'screen_blockers': [],
+            'manufacturability': {
+                'wall_samples': {'min_opposing_surface_mm': 1.87},
+                'overhang': {'area_ratio': 0.0716}}})
+        C.dump(self.project / 'assets' / 'repair-harness' / ('b' * 64) / 'evaluation.json', {
+            'schema': 'fdm.repair-harness.v1', 'ready': False,
+            'candidate': {'sha256': 'b' * 64},
+            'plan': {'decision': 'manual_required', 'blockers': ['wall_thickness_candidate']},
+            'screen_blockers': ['wall_thickness_candidate'],
+            'manufacturability': {
+                'wall_samples': {'min_opposing_surface_mm': 0.25},
+                'overhang': {'area_ratio': 0.08}}})
+        code, body, _ = self.request('/api/session?project=panda%2Fhuahua')
+        progress = json.loads(body)['repair_progress']
+        self.assertEqual(progress['attempts'], 2)
+        self.assertEqual(progress['ready'], 1)
+        self.assertTrue(progress['latest']['ready'] in (True, False))
+        self.assertEqual(progress['latest_ready']['sha256'], 'a' * 64)
+        self.assertEqual(progress['latest_ready']['wall_min_mm'], 1.87)
+        self.assertEqual(progress['latest_ready']['overhang_ratio'], 0.0716)
+        self.assertEqual(run.name, json.loads(body)['session']['active_run'])
+
+    def multipart_body(self, fields, files):
+        boundary = '----fdmworkbenchtests'
+        chunks = []
+        for key, value in fields.items():
+            chunks.append(('--' + boundary + '\r\n'
+                           'Content-Disposition: form-data; name="' + key + '"\r\n\r\n'
+                           + value + '\r\n').encode('utf-8'))
+        for name, payload in files:
+            chunks.append(('--' + boundary + '\r\n'
+                           'Content-Disposition: form-data; name="files"; filename="' + name + '"\r\n'
+                           'Content-Type: application/octet-stream\r\n\r\n').encode('utf-8'))
+            chunks.append(payload)
+            chunks.append(b'\r\n')
+        chunks.append(('--' + boundary + '--\r\n').encode('utf-8'))
+        return 'multipart/form-data; boundary=' + boundary, b''.join(chunks)
+
+    def manual_template_run(self):
+        from fdm.resources import __file__ as resources
+        template = (Path(resources).parent /
+                    'templates/workspace/workflows/pipelines/operators.v3.json')
+        C.dump(self.project / 'pipeline.json', C.load(template))
+        code, data = self.post_json('/api/new-run', {'project': 'panda/huahua'})
+        self.assertEqual(code, 200, data)
+        return data['run_id']
+
+    def test_web_import_approve_and_execute_wire_manual_gates(self):
+        from tests.test_run_visibility import source_glb
+        run_id = self.manual_template_run()
+        code, body, _ = self.request('/api/session?project=panda%2Fhuahua')
+        session = json.loads(body)
+        self.assertEqual(session['stage_info']['generate']['kind'], 'manual')
+        self.assertEqual([row['path'] for row in session['stage_info']['generate']['outputs']],
+                         ['source.glb'])
+        self.assertEqual(session['session']['progress']['stages'][0]['status'], 'pending')
+        code, err = self.post_json('/api/execute', {'project': 'panda/huahua', 'run': run_id})
+        self.assertEqual(code, 400, err)
+        self.assertIn('Cannot execute the next stage now', err['error'])
+        media, payload = self.multipart_body(
+            {'project': 'panda/huahua', 'run': run_id, 'stage': 'generate'},
+            [('other.glb', source_glb('o'))])
+        code, body, _ = self.request('/api/import', payload, content_type=media)
+        self.assertEqual(code, 400, body)
+        self.assertIn(b'Files must match stage outputs', body)
+        media, payload = self.multipart_body(
+            {'project': 'panda/huahua', 'run': run_id, 'stage': 'generate'},
+            [('../source.glb', source_glb('o'))])
+        code, body, _ = self.request('/api/import', payload, content_type=media)
+        self.assertEqual(code, 400, body)
+        glb = source_glb('i')
+        media, payload = self.multipart_body(
+            {'project': 'panda/huahua', 'run': run_id, 'stage': 'generate'},
+            [('source.glb', glb)])
+        code, body, _ = self.request('/api/import', payload, content_type=media)
+        self.assertEqual(code, 200, body)
+        result = json.loads(body)
+        self.assertEqual(result['stage'], 'generate')
+        self.assertEqual(result['imported'], ['source.glb'])
+        self.assertEqual(result['session']['progress']['stages'][0]['status'], 'awaiting_review')
+        self.assertEqual(result['session']['next']['action'], 'human_import_and_approve')
+        run = self.project / 'runs' / run_id
+        self.assertEqual((run / 'generate/source.glb').read_bytes(), glb)
+        manifest = C.load(run / 'manifest.json')
+        self.assertEqual(manifest['stages']['generate']['status'], 'awaiting_review')
+        self.assertEqual(manifest['stages']['generate']['manual_override'], False)
+        self.assertNotIn('approval', manifest['stages']['generate'])
+        media, payload = self.multipart_body(
+            {'project': 'panda/huahua', 'run': run_id, 'stage': 'analyze'},
+            [('analysis.json', b'{}')])
+        code, body, _ = self.request('/api/import', payload, content_type=media)
+        self.assertEqual(code, 400, body)
+        self.assertIn(b'Only manual stages', body)
+        for bad in ({'project': 'panda/huahua', 'run': run_id, 'stage': 'analyze'},
+                    {'project': 'panda/huahua', 'run': run_id, 'stage': 'generate', 'note': 'x' * 2001}):
+            code, err = self.post_json('/api/approve', bad)
+            self.assertEqual(code, 400, err)
+        code, err = self.post_json('/api/approve', {'project': 'panda/huahua', 'run': run_id,
+                                                    'stage': 'generate'},
+                                   token=False)
+        self.assertEqual(code, 403)
+        code, body, _ = self.request('/api/approve', json.dumps({
+            'project': 'panda/huahua', 'run': run_id, 'stage': 'generate'}).encode(),
+            content_type='application/json')
+        self.assertEqual(code, 200, body)
+        result = json.loads(body)
+        self.assertTrue(result['approved'])
+        self.assertEqual(result['session']['progress']['stages'][0]['status'], 'approved')
+        self.assertEqual(result['session']['next']['action'], 'execute_pending_stage')
+        approved = C.load(run / 'manifest.json')['stages']['generate']
+        self.assertEqual(approved['approval']['by'], 'web')
+        self.assertEqual(approved['approval']['note'], '网页人工确认')
+        seen = {}
+
+        def fake_execute(args):
+            seen.update({'project': args.project, 'run': args.run, 'until': args.until})
+            print('fake stage output line')
+
+        with patch('fdm.web.server.execute', side_effect=fake_execute):
+            code, err = self.post_json('/api/execute', {'project': 'panda/huahua', 'run': run_id})
+            self.assertEqual(code, 200, err)
+            job_id = err['id']
+            self.assertEqual(err['until'], 'plan')
+            deadline = time.time() + 5
+            job = err
+            while job['status'] == 'running' and time.time() < deadline:
+                time.sleep(0.02)
+                code, body, _ = self.request('/api/job?id=' + job_id)
+                self.assertEqual(code, 200, body)
+                job = json.loads(body)
+            self.assertEqual(job['status'], 'done', job)
+            self.assertIn('fake stage output line', job['output'])
+            self.assertEqual(seen, {'project': 'panda/huahua', 'run': run_id, 'until': 'plan'})
+        code, body, _ = self.request('/api/session?project=panda%2Fhuahua')
+        data = json.loads(body)
+        self.assertEqual(data['execution']['id'], job_id)
+        self.assertEqual(data['execution']['status'], 'done')
+        script = self.request('/app.js')[1]
+        for marker in (b'/api/approve', b'/api/import', b'/api/execute', b'/api/job', b'/api/preview',
+                       b'/api/validate', b'/api/release', b'renderFinalActions', b'renderRetryForm',
+                       b'confirmLoadRepair', b'/api/repair-preview', b'min_opposing_surface_mm'):
+            self.assertIn(marker, script)
+        self.assertIn('人工确认通过'.encode('utf-8'), script)
+        self.assertNotIn('审核人（必填）'.encode('utf-8'), script)
+
+    def test_preview_endpoint_serves_recorded_glb_views_and_rejects_unknown(self):
+        from tests.test_run_visibility import source_glb
+        run_id = self.manual_template_run()
+        media, payload = self.multipart_body(
+            {'project': 'panda/huahua', 'run': run_id, 'stage': 'generate'},
+            [('source.glb', source_glb('v'))])
+        code, body, _ = self.request('/api/import', payload, content_type=media)
+        self.assertEqual(code, 200, body)
+        run = self.project / 'runs' / run_id
+        entry = C.load(run / 'manifest.json')['stages']['generate']['artifacts'][0]
+        png = make_png()
+        views = {}
+
+        def fake_glb_views(root, artifact, digest):
+            self.assertEqual(digest, entry['sha256'])
+            folder = self.root / 'runtime' / 'previews' / digest
+            folder.mkdir(parents=True, exist_ok=True)
+            for name in ('front', 'left', 'back', 'right'):
+                path = folder / (name + '.png')
+                path.write_bytes(png)
+                views[name] = path
+            return views
+
+        with patch('fdm.web.server.glb_views', side_effect=fake_glb_views):
+            for view in ('front', 'left', 'back', 'right'):
+                code, body, headers = self.request('/api/preview?' + urlencode({
+                    'project': 'panda/huahua', 'run': run_id,
+                    'path': 'generate/source.glb', 'view': view}))
+                self.assertEqual(code, 200)
+                self.assertEqual(body, png)
+                self.assertEqual(headers.get('Content-Type'), 'image/png')
+            code, body, _ = self.request('/api/preview?' + urlencode({
+                'project': 'panda/huahua', 'run': run_id,
+                'path': 'generate/source.glb', 'view': 'top'}))
+            self.assertEqual(code, 400)
+        code, body, _ = self.request('/api/preview?' + urlencode({
+            'project': 'panda/huahua', 'run': run_id,
+            'path': 'generate/other.glb', 'view': 'front'}))
+        self.assertEqual(code, 400)
+        self.assertIn(b'Only recorded Run artifacts', body)
+        code, body, headers = self.request('/api/model?' + urlencode({
+            'project': 'panda/huahua', 'run': run_id,
+            'path': 'generate/source.glb'}))
+        self.assertEqual(code, 200)
+        self.assertEqual(headers.get('Content-Type'), 'model/gltf-binary')
+        self.assertEqual(body, (run / 'generate/source.glb').read_bytes())
+        code, body, _ = self.request('/api/model?' + urlencode({
+            'project': 'panda/huahua', 'run': run_id,
+            'path': 'generate/other.glb'}))
+        self.assertEqual(code, 400)
+        self.assertIn(b'Only recorded Run artifacts', body)
+        # Extra query parameters are ignored; static viewer assets are served locally.
+        code, body, _ = self.request('/api/model?' + urlencode({
+            'project': 'panda/huahua', 'run': run_id,
+            'path': 'generate/source.glb', 'extra': 'x'}))
+        self.assertEqual(code, 200)
+        for path, marker in (('/viewer.js', b'window.FdmViewer'),
+                             ('/vendor/fdm-three.js', b'FdmThree')):
+            code, body, headers = self.request(path)
+            self.assertEqual(code, 200, path)
+            self.assertEqual(headers.get('Content-Type'), 'text/javascript; charset=utf-8')
+            self.assertIn(marker, body)
+        code, body, headers = self.request('/')
+        self.assertIn("connect-src 'self' blob: data:", headers.get('Content-Security-Policy', ''))
+
+    def minimal_manual_pipeline(self):
+        C.dump(self.project / 'pipeline.json', {
+            'schema': 'fdm.pipeline.v3',
+            'route': 'reconstruction',
+            'stages': {
+                'generate': {
+                    'kind': 'manual', 'depends_on': [],
+                    'outputs': [{'path': 'source.glb', 'role': 'source-mesh',
+                                 'format': 'glb', 'units': 'unitless'}],
+                },
+                'review': {
+                    'kind': 'manual', 'depends_on': ['generate'],
+                    'inputs': [{'from_stage': 'generate', 'role': 'source-mesh'}],
+                    'outputs': [{'path': 'review.md', 'role': 'review-evidence',
+                                 'format': 'md', 'units': 'unitless'}],
+                },
+            },
+        })
+        code, data = self.post_json('/api/new-run', {'project': 'panda/huahua'})
+        self.assertEqual(code, 200, data)
+        return data['run_id']
+
+    def test_review_confirmation_generates_review_md_and_publishes(self):
+        from tests.test_run_visibility import source_glb
+        run_id = self.minimal_manual_pipeline()
+        run = self.project / 'runs' / run_id
+        media, payload = self.multipart_body(
+            {'project': 'panda/huahua', 'run': run_id, 'stage': 'generate'},
+            [('source.glb', source_glb('m'))])
+        code, body, _ = self.request('/api/import', payload, content_type=media)
+        self.assertEqual(code, 200, body)
+        code, body, _ = self.request('/api/approve', json.dumps({
+            'project': 'panda/huahua', 'run': run_id, 'stage': 'generate'}).encode(),
+            content_type='application/json')
+        self.assertEqual(code, 200, body)
+        code, body, _ = self.request('/api/approve', json.dumps({
+            'project': 'panda/huahua', 'run': run_id, 'stage': 'review',
+            'text': '外观、颜色与支撑确认通过'}).encode(),
+            content_type='application/json')
+        self.assertEqual(code, 200, body)
+        result = json.loads(body)
+        self.assertEqual(result['review_file'], 'review.md')
+        self.assertEqual(result['session']['progress']['stages'][-1]['status'], 'approved')
+        review = (run / 'review/review.md').read_text(encoding='utf-8')
+        self.assertIn('外观、颜色与支撑确认通过', review)
+        self.assertIn(run_id, review)
+        self.assertEqual(C.load(run / 'manifest.json')['status'], 'completed')
+        self.assertEqual(result['session']['next']['action'], 'validate_run')
+        code, body, _ = self.request('/api/validate', json.dumps({
+            'project': 'panda/huahua', 'run': run_id}).encode(),
+            content_type='application/json')
+        self.assertEqual(code, 200, body)
+        validation = json.loads(body)['validation']
+        self.assertTrue(validation['ok'], validation)
+        self.assertTrue((run / 'validation.json').is_file())
+        code, body, _ = self.request('/api/release', json.dumps({
+            'project': 'panda/huahua', 'run': run_id, 'version': 'v1.0'}).encode(),
+            content_type='application/json')
+        self.assertEqual(code, 200, body)
+        released = json.loads(body)
+        self.assertEqual(released['version'], 'v1.0')
+        release_dir = self.project / 'releases' / 'v1.0'
+        self.assertTrue((release_dir / 'release.json').is_file())
+        self.assertTrue((release_dir / 'review/review.md').is_file())
+        code, body, _ = self.request('/api/release', json.dumps({
+            'project': 'panda/huahua', 'run': run_id, 'version': 'v1.0'}).encode(),
+            content_type='application/json')
+        self.assertEqual(code, 400, body)
+        self.assertIn(b'Release exists', body)
+
+    def test_execute_retry_requires_confirmation_and_runs_with_retry(self):
+        from fdm.resources import __file__ as resources
+        template = (Path(resources).parent /
+                    'templates/workspace/workflows/pipelines/operators.v3.json')
+        C.dump(self.project / 'pipeline.json', C.load(template))
+        code, created = self.post_json('/api/new-run', {'project': 'panda/huahua'})
+        self.assertEqual(code, 200, created)
+        run_id = created['run_id']
+        run = self.project / 'runs' / run_id
+        manifest = C.load(run / 'manifest.json')
+        manifest['status'] = 'failed'
+        manifest['stages']['generate'].update(status='approved')
+        manifest['stages']['analyze'].update(status='failed', error='Blender failed')
+        C.dump(run / 'manifest.json', manifest)
+        code, err = self.post_json('/api/execute', {'project': 'panda/huahua', 'run': run_id,
+                                                    'retry': True, 'confirmed_stopped': False})
+        self.assertEqual(code, 400, err)
+        self.assertIn('Confirm the external process', err['error'])
+        seen = {}
+
+        def fake_execute(args):
+            seen.update({'retry': args.retry, 'until': args.until, 'run': args.run})
+
+        with patch('fdm.web.server.execute', side_effect=fake_execute):
+            code, job = self.post_json('/api/execute', {'project': 'panda/huahua', 'run': run_id,
+                                                        'retry': True, 'confirmed_stopped': True})
+            self.assertEqual(code, 200, job)
+            deadline = time.time() + 5
+            while job['status'] == 'running' and time.time() < deadline:
+                time.sleep(0.02)
+                code, body, _ = self.request('/api/job?id=' + job['id'])
+                job = json.loads(body)
+            self.assertEqual(job['status'], 'done', job)
+        self.assertEqual(seen, {'retry': True, 'until': 'plan', 'run': run_id})
+        manifest = C.load(run / 'manifest.json')
+        manifest['stages']['analyze']['prompt_id'] = 'still-running'
+        C.dump(run / 'manifest.json', manifest)
+        code, err = self.post_json('/api/execute', {'project': 'panda/huahua', 'run': run_id,
+                                                    'retry': True, 'confirmed_stopped': True})
+        self.assertEqual(code, 400, err)
+        self.assertIn('uncertain', err['error'])
+
+    def test_retry_refreshes_changed_failed_stage_pipeline_in_place(self):
+        from fdm.resources import __file__ as resources
+        template = (Path(resources).parent /
+                    'templates/workspace/workflows/pipelines/operators.v3.json')
+        C.dump(self.project / 'pipeline.json', C.load(template))
+        code, created = self.post_json('/api/new-run', {'project': 'panda/huahua'})
+        self.assertEqual(code, 200, created)
+        run_id = created['run_id']
+        run = self.project / 'runs' / run_id
+        manifest = C.load(run / 'manifest.json')
+        manifest['status'] = 'failed'
+        manifest['stages']['generate'].update(status='approved')
+        manifest['stages']['analyze'].update(status='failed', error='Blender failed')
+        C.dump(run / 'manifest.json', manifest)
+        pipeline = C.load(self.project / 'pipeline.json')
+        pipeline['stages']['analyze']['manufacturability']['min_wall_mm'] = 1.7
+        C.dump(self.project / 'pipeline.json', pipeline)
+        seen = {}
+
+        def fake_execute(args):
+            seen.update({'retry': args.retry, 'until': args.until, 'run': args.run})
+
+        with patch('fdm.web.server.execute', side_effect=fake_execute):
+            code, job = self.post_json('/api/execute', {'project': 'panda/huahua', 'run': run_id,
+                                                        'retry': True, 'confirmed_stopped': True})
+            self.assertEqual(code, 200, job)
+            deadline = time.time() + 5
+            while job['status'] == 'running' and time.time() < deadline:
+                time.sleep(0.02)
+                code, body, _ = self.request('/api/job?id=' + job['id'])
+                job = json.loads(body)
+            self.assertEqual(job['status'], 'done', job)
+        self.assertEqual(seen, {'retry': True, 'until': 'plan', 'run': run_id})
+        manifest = C.load(run / 'manifest.json')
+        snapshot = C.load(run / 'pipeline.snapshot.json')
+        self.assertEqual(snapshot['stages']['analyze']['manufacturability']['min_wall_mm'], 1.7)
+        self.assertEqual(manifest['pipeline_history'][0]['changed_stages'], ['analyze'])
+        self.assertEqual(manifest['pipeline_history'][0]['reason'], 'retry failed stage')
+        self.assertTrue((run / 'pipeline-history/attempt-001/pipeline.snapshot.json').is_file())
+
+    def test_approval_continue_starts_background_execution_server_side(self):
+        from tests.test_run_visibility import source_glb
+        run_id = self.manual_template_run()
+        media, payload = self.multipart_body(
+            {'project': 'panda/huahua', 'run': run_id, 'stage': 'generate'},
+            [('source.glb', source_glb('c'))])
+        code, body, _ = self.request('/api/import', payload, content_type=media)
+        self.assertEqual(code, 200, body)
+        seen = {}
+
+        def fake_execute(args):
+            seen.update({'retry': args.retry, 'until': args.until, 'run': args.run})
+
+        with patch('fdm.web.server.execute', side_effect=fake_execute):
+            code, body, _ = self.request('/api/approve', json.dumps({
+                'project': 'panda/huahua', 'run': run_id, 'stage': 'generate',
+                'continue': True}).encode(), content_type='application/json')
+            self.assertEqual(code, 200, body)
+            result = json.loads(body)
+            self.assertTrue(result['approved'])
+            self.assertIsNotNone(result['job'])
+            job_id = result['job']['id']
+            deadline = time.time() + 5
+            job = result['job']
+            while job['status'] == 'running' and time.time() < deadline:
+                time.sleep(0.02)
+                code, body, _ = self.request('/api/job?id=' + job_id)
+                job = json.loads(body)
+            self.assertEqual(job['status'], 'done', job)
+        self.assertEqual(seen, {'retry': False, 'until': 'plan', 'run': run_id})
 
 
 if __name__ == '__main__':

@@ -20,7 +20,7 @@ FDM CLI 面向 **AI 生成的三维视觉模型向 FDM 制造工程的转换**�
 
 ### Web UI · 表现层适配器
 
-`fdm web` 提供仅监听本机的轻量级 HTTP 服务，负责项目/运行进度展示、报告与产物预览、项目参考图输入及显式新建 Run。它与 CLI 共享 Run 创建和输入规则，不复制执行状态机或审核门禁，详见 [Web 工作台](web-ui.md)。
+`fdm web` 提供仅监听本机的轻量级 HTTP 服务，负责项目/运行进度展示、报告与产物预览、项目参考图输入、显式新建 Run。制造方案为 `manual_required` 时，流程在项目内产出的修复候选 GLB 会被自动识别并渲染四视图，操作者只需确认是否加载；加载在当前 Run 内原地迭代：上一轮源模型与下游阶段产物归档到 Run 的 `repair-history/`，分析/方案阶段重置并自动重跑，不新建 Run，保留每次尝试的哈希与归档证据。页面的阶段关卡直接调用同一套 core 审核、导入与执行入口：人工阶段按声明的输出导入文件，待确认阶段在页面渲染当前产物（GLB 由本地 Blender 离线渲染并缓存，3MF 读取内嵌预览图）后由操作者显式确认，自动阶段在后台任务中执行并在关卡间自动续跑，停在下一人工或方案关卡。网页不会自动批准、发布或向打印机发起任务。它与 CLI 共享锁、快照、审核门禁和产物契约，不复制执行状态机，详见 [Web 工作台](web-ui.md)。
 
 ## 2. 系统上下文与边界
 
@@ -50,6 +50,7 @@ FDM CLI 面向 **AI 生成的三维视觉模型向 FDM 制造工程的转换**�
 | Bambu + Slice Audit | `adapters/bambu/`、`slicing/` | 切片外部调用、逐盘 G-code 审计和切片证据关联 |
 | Validator / Release | `validators/`、`core/release.py` | 阶段质量门禁、当前产物复核、最终人工审核与版本化交付 |
 | Agent handoff | `core/agent_handoff.py` | 只读运行状态协议；不执行未审批的发布操作 |
+| Geometry repair harness | `core/repair_harness.py` | AI 修复需求摘要、候选 GLB 的官方分析/方案模拟/保真检查、通过候选提升；不修改历史 Run、不批准 |
 
 当前代码中制造业务逻辑由 DFAM 模块维护；外部软件调用通过 Adapter 隔离。新增制造能力应先定义制造策略、算子前置条件及后验验证，再考虑在 Blender Worker 中实现具体操作。
 
@@ -103,7 +104,7 @@ FDM CLI 面向 **AI 生成的三维视觉模型向 FDM 制造工程的转换**�
 | `plan` | `dfam` | 源 GLB、分析报告 | `manufacturing-plan.json` | 白名单操作与策略 |
 | `manufacture` | `dfam` | 源模型、分析与方案 | `model.glb`、`execution.json` | 源哈希、算子前置条件 |
 | `verify` | `dfam` | 制造模型、执行记录、原分析 | `verification.json`、`scan.json` | 修改有效及几何复检 |
-| `parts` | `parts` | 通过复检的制造模型 | `parts.json`、零件 GLB | 完整材料映射、文件哈希 |
+| `parts` | `parts` | 通过复检的制造模型 | `parts.json`、零件 GLB | 完整材料映射、文件哈希；可选自动纹理分色 |
 | `package` | `manual` | 模型、零件及验证证据 | `model.3mf` | 人工 Bambu 工程审核 |
 | `slice` | `bambu` | Bambu 3MF | `sliced.3mf` | 切片结构检查 |
 | `slice-audit` | `slice-audit` | `sliced.3mf`、`parts.json` | `slice-validation.json` | 实际刀路证据 |

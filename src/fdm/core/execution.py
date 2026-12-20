@@ -21,6 +21,12 @@ def execute(a,only=None):
     with lock(w):
         w,p,r,m,pipe = get(a)
         recover_transactions(r, m)
+        if getattr(a, 'retry', False):
+            from .pipeline_refresh import refresh_run_pipeline_locked
+            if refresh_run_pipeline_locked(
+                    w, p, r, m, pipe, reason='retry failed stage') is not None:
+                m = C.load(r / 'manifest.json')
+                pipe = C.load(r / 'pipeline.snapshot.json')
         until = only or getattr(a,'until',None)
         order=stage_order(pipe)
         limit = order.index(stage_name(pipe,until)) if until else len(order)-1
@@ -144,10 +150,12 @@ def execute(a,only=None):
         print_progress_table(run_snapshot(r,m,pipe))
 
 
-def import_artifacts(a):
-    w = C.workspace()
-    with lock(w):
-        w,p,r,m,pipe = get(a)
+def import_artifacts(a, *, locked=False, workspace=None):
+    """Import stage files. locked=True means the caller already holds the workspace lock."""
+    w = workspace or C.workspace()
+
+    def publish():
+        _, _, r, m, pipe = get(a, workspace=w)
         recover_transactions(r, m)
         s = stage_name(pipe,a.stage)
         kind = pipe['stages'][s]['kind']
@@ -188,6 +196,12 @@ def import_artifacts(a):
         rec = m['stages'][s]
         event('stage.imported',stage=s,artifact_count=len(rec['artifacts']),manual_override=rec['manual_override'])
         print('Imported; explicit approval required: '+s)
+
+    if locked:
+        publish()
+    else:
+        with lock(w):
+            publish()
 
 
 def approve(a):

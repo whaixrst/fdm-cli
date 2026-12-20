@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#111d2f">
   <title>FDM Workbench · 本地模型生产工作台</title>
   <link rel="stylesheet" href="/style.css">
+  <script src="/workflow.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -13,9 +14,9 @@
     <aside class="sidebar" aria-label="项目导航">
       <div class="brand">
         <div class="brand-symbol" aria-hidden="true"><span></span><span></span><span></span></div>
-        <div><strong>FDM Workbench</strong><small>LOCAL PRODUCTION</small></div>
+        <div><strong>FDM Workbench</strong><small>本地制作工作台</small></div>
       </div>
-      <div class="side-caption">WORKSPACE</div>
+      <div class="side-caption">工作空间</div>
       <div id="workspacePath" class="workspace-path" title="当前工作空间">正在连接...</div>
       <div class="side-caption projects-caption">项目 <span id="projectCount"></span></div>
       <nav id="projects" class="project-list" aria-label="项目列表">
@@ -29,32 +30,61 @@
 
     <div class="main-column">
       <header class="topbar">
-        <div class="breadcrumb"><span>Projects</span><span class="crumb-separator">/</span><strong id="projectBreadcrumb">选择项目</strong></div>
+        <div class="breadcrumb"><button class="button subtle" id="home">项目首页</button><span class="crumb-separator">/</span><strong id="projectBreadcrumb">新建或继续制作</strong></div>
         <div class="top-actions">
           <span id="lastUpdated" class="updated-at">未连接</span>
           <button id="refreshButton" class="button subtle" type="button">↻ 刷新</button>
         </div>
       </header>
       <main>
-        <section id="emptyState" class="empty-state">
-          <div class="empty-symbol">⬡</div>
-          <h1>选择一个项目开始</h1>
-          <p>从左侧进入已有模型工程。页面会直接读取本地 Run、产物和质量报告。</p>
-          <code>fdm new huahua --series panda</code>
+        <section id="emptyState" class="start">
+          <h1>新建项目</h1>
+          <p>根据手头的素材选择制作方式。已有项目可以从下方继续。</p>
+          <div class="routes">
+            <button data-route="reconstruction">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3 44 14v21L24 46 4 35V14zM4 14l20 11 20-11M24 25v21M14 9l20 11v10"/></svg>
+              <strong>图片建模</strong>准备参考图，导入或生成模型，检查结构并制作多色工程。
+              <b>新建建模项目 →</b>
+            </button>
+            <button data-route="recolor">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="16" cy="17" r="12"/><circle cx="32" cy="17" r="12"/><circle cx="24" cy="31" r="12"/></svg>
+              <strong>模型上色</strong>保留单色 3MF 的几何结构，按对齐的参考图分配耗材颜色。
+              <b>新建上色项目 →</b>
+            </button>
+          </div>
+          <h2>继续制作</h2>
+          <div id="resumeList"></div>
         </section>
+        <dialog id="createDialog">
+          <form id="createForm">
+            <h2 id="createHeading"></h2>
+            <label>项目名称<input name="title" required maxlength="80" placeholder="例如，熊猫花花"></label>
+            <label>项目目录名（可留空自动生成）<input name="name" maxlength="63" placeholder="例如，huahua"></label>
+            <label>系列目录<input name="series" value="misc" required maxlength="63"></label>
+            <label id="preset">建模方式<select name="preset">
+              <option value="manual">导入 GLB，使用新版模型优化流程</option>
+              <option value="comfy">ComfyUI 四视图建模（需注册 Pixal3D 工作流）</option>
+              <option value="workspace">使用工作空间流程（需自行配置自动建模）</option>
+            </select></label>
+            <p id="routeHelp"></p>
+            <div role="alert" id="creationError"></div>
+            <div class="top-actions"><button type="button" id="cancelCreate" class="button subtle">取消</button>
+              <button class="button primary" type="submit">创建项目</button></div>
+          </form>
+        </dialog>
         <section id="dashboard" class="dashboard is-hidden">
           <div class="project-heading">
             <div>
-              <div class="eyebrow">MODEL PROJECT</div>
+
               <h1 id="projectTitle"></h1>
               <p id="projectSubtitle"></p>
             </div>
             <div class="project-actions">
               <label class="field-run">
-                <span>当前 Run</span>
-                <select id="runSelect" aria-label="选择 Run"></select>
+                <span>当前版本</span>
+                <select id="runSelect" aria-label="选择版本"></select>
               </label>
-              <button id="newRunButton" type="button" class="button primary">+ 新建 Run</button>
+              <button id="newRunButton" type="button" class="button primary">+ 新建版本</button>
             </div>
           </div>
 
@@ -63,25 +93,25 @@
           <div class="summary-strip">
             <div class="summary-metric"><span>执行进度</span><strong id="progressText">0 / 0</strong></div>
             <div class="summary-metric"><span>当前阶段</span><strong id="currentStageName">—</strong></div>
-            <div class="summary-metric"><span>Run 状态</span><strong id="runStatus">—</strong></div>
+            <div class="summary-metric"><span>版本状态</span><strong id="runStatus">—</strong></div>
             <div class="summary-metric"><span>下一步</span><strong id="nextAction">—</strong></div>
           </div>
           <div class="progress-rail" id="progressRail" aria-label="流程进度"></div>
 
           <section id="referencePanel" class="details-card reference-panel" aria-label="参考素材">
-            <div class="section-heading"><h2>参考素材</h2><small>REFERENCES</small></div>
+            <div class="section-heading"><h2>参考素材</h2></div>
             <div id="referenceDetails"></div>
           </section>
 
           <div class="work-grid">
             <section class="stage-column" aria-label="生产阶段">
-              <div class="section-heading"><h2>生产流程</h2><small id="stageCounter">Pipeline</small></div>
+              <div class="section-heading"><h2>制作流程</h2><small id="stageCounter"></small></div>
               <div id="stageList" class="stage-list"></div>
-              <div class="stage-help">阶段顺序来自当前 Run 的 Pipeline 快照，手动关卡不会自动批准。</div>
+              <div class="stage-help">展开步骤可查看各项检查和产物。需要人工确认时，流程会暂停。</div>
             </section>
 
             <section class="details-column" aria-label="阶段详情">
-              <div class="section-heading"><h2>阶段详情</h2><small id="detailsTag">ARTIFACTS & REPORTS</small></div>
+              <div class="section-heading"><h2>阶段详情</h2><button id="follow" class="button subtle" hidden>返回当前步骤</button><small id="detailsTag"></small></div>
               <div id="stageDetails" class="details-card"></div>
               <section class="logs-card">
                 <div class="logs-heading">

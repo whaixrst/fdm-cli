@@ -1,19 +1,19 @@
 "use strict";
 
 const STAGE_META = {
-  generate:      {name:"模型生成",     group:"01 · MODEL GENERATION", brief:"参考图片 / ComfyUI / source.glb",description:"查看 ComfyUI 生成模型或人工导入的 GLB；参考素材在独立面板管理。"},
-  source:        {name:"源 3MF",      group:"01 · RECOLOR",brief:"人工导入原始 Bambu 工程",description:"在 Bambu Studio 确认单网格与实际耗材槽后导入原始工程。"},
-  "color-plan":  {name:"上色方案",     group:"01 · RECOLOR",brief:"配准 / 颜色到耗材槽 / 未决面",description:"以冻结视图的路径填写 color-plan.json，人工核对配准、耗材映射及未决面策略。"},
-  recolor:       {name:"面级上色",     group:"01 · RECOLOR",brief:"保留原始几何",description:"按人工审核过的方案上色；无法确定的面不能自动猜色。"},
-  analyze:       {name:"几何分析",     group:"02 · DFAM ENGINE",      brief:"Blender · 网格检测",description:"检查模型拓扑、连通组件、非流形边和制造风险。"},
-  plan:          {name:"制造方案",     group:"02 · DFAM ENGINE",      brief:"算子适用性与阻断原因",description:"根据分析与制造策略判断是否可以安全自动修改。"},
-  manufacture:   {name:"制造处理",     group:"02 · DFAM ENGINE",      brief:"Blender · 几何修改",description:"执行受支持、经过约束检查的几何操作。"},
-  verify:        {name:"改造复检",     group:"02 · DFAM ENGINE",      brief:"模型重新扫描与验证",description:"比较制造前后模型并检查几何结果。"},
-  parts:         {name:"零件与耗材",   group:"02 · DFAM ENGINE",      brief:"Parts GLB / 材质映射",description:"导出独立零件，记录材质与实际耗材的映射。"},
-  package:       {name:"Bambu 工程",  group:"03 · SLICING & VALIDATION",brief:"人工生成 model.3mf",description:"当前需要在 Bambu Studio 中人工创建及检查项目文件。"},
-  slice:         {name:"切片",         group:"03 · SLICING & VALIDATION",brief:"Bambu Studio · 刀路",description:"调用切片引擎生成 sliced.3mf。"},
-  "slice-audit": {name:"切片审计",     group:"03 · SLICING & VALIDATION",brief:"G-code / 层与挤出统计",description:"检查当前 3MF 的真实刀路和逐盘基础挤出证据。"},
-  review:        {name:"人工验收",     group:"03 · SLICING & VALIDATION",brief:"外观 / 颜色 / 支撑",description:"人工复核 Bambu 预览、材料与支撑，不自动批准。"}
+  generate:      {name:"模型生成",     brief:"参考图片 / ComfyUI / source.glb",description:"导入 GLB 或查看自动生成的模型，核对轮廓、比例和细节。"},
+  source:        {name:"源 3MF",      brief:"人工导入原始 Bambu 工程",description:"在 Bambu Studio 确认单网格与实际耗材槽后导入原始工程。"},
+  "color-plan":  {name:"上色方案",     brief:"配准 / 颜色到耗材槽 / 未决面",description:"核对参考图投影范围，选择对应的耗材槽，并决定如何处理无法判断的区域。"},
+  recolor:       {name:"面级上色",     brief:"保留原始几何",description:"按人工审核过的方案上色；无法确定的面不能自动猜色。"},
+  analyze:       {name:"几何分析",     brief:"Blender · 网格检测",description:"检查模型拓扑、连通组件、非流形边和制造风险。"},
+  plan:          {name:"制造方案",     brief:"算子适用性与阻断原因",description:"根据分析与制造策略判断是否可以安全自动修改。"},
+  manufacture:   {name:"制造处理",     brief:"Blender · 几何修改",description:"执行受支持、经过约束检查的几何操作。"},
+  verify:        {name:"改造复检",     brief:"模型重新扫描与验证",description:"比较制造前后模型并检查几何结果。"},
+  parts:         {name:"零件与耗材",   brief:"Parts GLB / 材质映射",description:"导出独立零件，记录材质与实际耗材的映射。"},
+  package:       {name:"Bambu 工程",  brief:"人工生成 model.3mf",description:"当前需要在 Bambu Studio 中人工创建及检查项目文件。"},
+  slice:         {name:"切片",         brief:"Bambu Studio · 刀路",description:"调用切片引擎生成 sliced.3mf。"},
+  "slice-audit": {name:"切片审计",     brief:"G-code / 层与挤出统计",description:"检查当前 3MF 的真实刀路和逐盘基础挤出证据。"},
+  review:        {name:"人工验收",     brief:"外观 / 颜色 / 支撑",description:"人工复核 Bambu 预览、材料与支撑，不自动批准。"}
 };
 const STATUS_META = {
   pending:["未开始","pending"],
@@ -70,7 +70,11 @@ async function api(url,options={}){
   }
   return response.json();
 }
-function meta(stage){return STAGE_META[stage]||{name:stage,group:"OTHER STAGES",brief:"Pipeline stage",description:"按项目 Pipeline 配置执行。"};}
+function meta(stage){
+  const legacy=legacySteps[stage];
+  if(legacy)return {name:legacy[0],description:legacy[1]};
+  return STAGE_META[stage]||{name:"自定义步骤",description:"按项目配置执行，步骤标识为 "+stage};
+}
 function statusView(row,progress){
   if(row.id==="plan"&&progress.plan?.decision==="manual_required"&&
      row.id===progress.current_stage)return ["需要人工处理","alert"];
@@ -84,8 +88,6 @@ async function init(){
     state.token=bootstrap.token;
     $("#workspacePath").textContent=bootstrap.workspace;
     await refreshProjects();
-    if(state.projects.length)await selectProject(state.projects[0].id);
-    else{$("#emptyState").querySelector("p").textContent="当前工作空间还没有 Project。可先使用 fdm new 创建模型项目。";}
     $("#lastUpdated").textContent="已连接";
   }catch(err){toast("连接失败："+err.message,true);$("#lastUpdated").textContent="连接失败";}
 }
@@ -93,6 +95,7 @@ async function refreshProjects(){
   const result=await api("/api/projects");
   state.projects=result.projects;
   renderProjects();
+  renderResume();
 }
 function renderProjects(){
   const container=clear($("#projects"));
@@ -103,7 +106,7 @@ function renderProjects(){
     btn.type="button";
     const avatar=node("span","project-avatar",(project.title||project.id).slice(0,1).toUpperCase());
     const label=node("div","project-label");
-    add(label,node("strong","",project.title||project.id),node("small","",project.id));
+    add(label,node("strong","",project.title||project.id),node("small","",routeNames[project.route]||project.id));
     add(btn,avatar,label);
     btn.onclick=()=>selectProject(project.id).catch(e=>toast(e.message,true));
     container.append(btn);
@@ -111,8 +114,11 @@ function renderProjects(){
 }
 async function selectProject(projectId){
   if(state.busy)return;
+  clearJobWatch();
   state.project=projectId;
-  state.selectedStage=null;
+  state.session=null;
+  $("#dashboard").classList.add("is-hidden");
+  resetSelection();
   state.repairAttempt=null;
   state.repairedSource=null;
   state.repairProgress=null;
@@ -130,6 +136,7 @@ async function refreshSession(){
   const refresh=++state.refreshSequence;
   const response=await api("/api/session?"+params({project:current}));
   if(current!==state.project||refresh!==state.refreshSequence)return;
+  if(state.session?.active_run!==response.session.active_run)resetSelection();
   state.session=response.session;
   state.refs=response.references;
   state.runRefs=response.run_references;
@@ -138,11 +145,11 @@ async function refreshSession(){
   state.stageInfo=response.stage_info||{};
   state.execution=response.execution||null;
   if(state.validationRun!==state.session.active_run){state.validationRun=null;state.validation=null;}
-  if(!state.selectedStage ||
-      !state.session.progress.stages.some(s=>s.id===state.selectedStage)){
-    state.selectedStage=state.session.progress.current_stage ||
-      state.session.progress.stages[0]?.id||null;
-  }
+  const progress=state.session.progress;
+  state.route=state.runRefs?.route||state.refs.route;
+  state.groups=workflowGroups(progress,state.route,!!state.session.active_run);
+  state.focus=state.session.active_run?(progress.current_stage||progress.stages.at(-1)?.id):"references";
+  if(state.selectedStage===state.focus)state.selectedStage=null;
   renderDashboard();
   if(state.execution&&state.execution.status==="running"&&state.jobId!==state.execution.id){
     watchJob(state.execution.id,state.execution);
@@ -157,17 +164,20 @@ function renderDashboard(){
   const project=state.projects.find(p=>p.id===state.project);
   const data=state.session,progress=data.progress;
   $("#projectTitle").textContent=project?.title||state.project;
-  $("#projectSubtitle").textContent=state.project+"  ·  "+(project?.route||"reconstruction")+"  ·  "+data.run_count+" 次运行";
+  $("#projectSubtitle").textContent=(routeNames[state.route]||"自定义流程")+" · "+data.run_count+" 个版本";
   $("#projectBreadcrumb").textContent=state.project;
   const warnings=data.warnings||[];
   $("#sessionWarnings").textContent=warnings.join(" · ");
   $("#sessionWarnings").classList.toggle("is-hidden",!warnings.length);
-  $("#progressText").textContent=progress.completed+" / "+progress.total;
-  $("#currentStageName").textContent=progress.current_stage?meta(progress.current_stage).name:"—";
-  $("#runStatus").textContent=({created:"未开始",not_started:"未开始",running:"执行中",blocked:"已暂停",completed:"已完成",failed:"执行失败",paused:"已暂停",unavailable:"无法读取"})[progress.status]||progress.status;
-  $("#nextAction").textContent=actionLabel(data.next?.action);
+  $("#progressText").textContent=state.groups.filter(g=>g.done).length+" / "+state.groups.length;
+  $("#currentStageName").textContent=state.groups.find(g=>g.active)?.name||(progress.total?"阶段已完成":"无法读取");
+  $("#runStatus").textContent=versionStates[progress.status]||"查看详情";
+  const current=progress.stages.find(row=>row.id===state.focus);
+  const waiting=data.next?.action==="human_import_and_approve";
+  const confirm=waiting&&(current?.artifacts?.length||isTextEvidenceStage(stageConfig(state.focus)||{}));
+  $("#nextAction").textContent=confirm?"查看并确认":waiting&&state.focus==="color-plan"?"配置耗材颜色":actionLabel(data.next?.action);
   $("#nextAction").title=data.next?.reason||"";
-  $("#stageCounter").textContent=progress.total+" STAGES";
+  $("#stageCounter").textContent=state.groups.length+" 个阶段";
   renderRunSelector(data);
   renderProgress(progress);
   renderStages(progress);
@@ -175,106 +185,98 @@ function renderDashboard(){
   renderReferences();
 }
 function actionLabel(action){
-  const labels={create_run:"新建 Run",execute_pending_stage:"继续执行",human_import_and_approve:"等待人工导入",
+  const labels={create_run:"新建版本",execute_pending_stage:"继续执行",human_import_and_approve:"等待人工导入",
     manual_manufacturing_required:"人工处理模型",review_repaired_run:"查看修复运行",
     approve_repaired_source:"确认修复模型",inspect_invalid_evidence:"检查产物证据",
     validate_run:"最终校验与发布",release_reviewed_run:"发布前复核",inspect_failed_stage:"排查失败",
     recover_stage_commit:"恢复阶段提交",
     inspect_ambiguous_submission:"检查 ComfyUI 队列",inspect_or_resume_existing:"检查执行或恢复"};
-  return labels[action]||short(action||"查看建议",20);
+  return labels[action]||"查看详情";
 }
 function renderRunSelector(data){
   const select=clear($("#runSelect"));
   if(!data.runs.length){
-    const opt=new Option("尚未创建 Run","");select.append(opt);select.disabled=true;
+    const opt=new Option("尚未创建版本","");select.append(opt);select.disabled=true;
   }else{
     select.disabled=false;
-    for(const r of data.runs)select.add(new Option(r.id,r.id));
+    for(const r of data.runs)select.add(new Option("版本 "+r.id,r.id));
     select.value=data.active_run||"";
   }
 }
 function renderProgress(progress){
   const container=clear($("#progressRail"));
-  progress.stages.forEach(row=>{
-    const bar=node("span");
-    if(["done","approved","skipped"].includes(row.status))bar.classList.add("complete");
-    if(row.id===progress.current_stage)bar.classList.add("current");
-    if(row.status==="failed")bar.classList.add("failed");
-    bar.title=meta(row.id).name+" · "+statusView(row,progress)[0];
+  for(const group of state.groups){
+    const bar=node("span",group.failed?"failed":group.active?"current":group.done?"complete":"");
+    bar.title=group.name;
     container.append(bar);
-  });
-}
-function renderStages(progress){
-  const list=clear($("#stageList"));
-  let group=null;
-  for(const item of progress.stages){
-    const info=meta(item.id);
-    if(info.group!==group){
-      group=info.group;
-      list.append(node("div","stage-group-name",group));
-    }
-    const [status,kind]=statusView(item,progress);
-    const className="stage-item"+(state.selectedStage===item.id?" selected":"")+
-       (kind==="done"?" complete":kind==="alert"?" alert":kind==="failed"?" failed":"");
-    const btn=node("button",className);btn.type="button";
-    const number=node("span","stage-number",String(item.number).padStart(2,"0"));
-    const summary=node("span","stage-info");
-    add(summary,node("strong","",info.name),node("small","",info.brief));
-    const badge=node("span","status-text "+kind,status);
-    add(btn,number,summary,badge);
-    btn.onclick=()=>{state.selectedStage=item.id;renderStages(progress);renderDetails(progress);};
-    list.append(btn);
   }
 }
 function renderDetails(progress){
-  const row=progress.stages.find(x=>x.id===state.selectedStage);
+  const row=progress.stages.find(x=>x.id===(state.selectedStage||state.focus));
   const container=clear($("#stageDetails"));
   currentViewerSeen=new Set();
-  if(!row){pruneViewers(currentViewerSeen);currentViewerSeen=null;return add(container,node("p","muted","请先创建 Run。"));}
+  if((state.selectedStage||state.focus)==="references"){
+    pruneViewers(currentViewerSeen);currentViewerSeen=null;
+    const open=node("button","button primary","查看参考素材");
+    open.onclick=()=>{
+      const scope=state.session.active_run?"run":"next";
+      const panel=document.querySelector('#referenceDetails [data-scope="'+scope+'"]');
+      if(panel){panel.open=true;panel.scrollIntoView({block:"center"});}
+    };
+    return add(container,node("h3","","准备参考图"),node("p","hint",state.session.active_run?
+      "本版本的图片已固定。修改待用图片后，请新建版本。":state.route==="recolor"?
+      "先上传至少一张对齐的透明参考图，再点击「新建版本」，导入单色 3MF。":
+      "在参考素材区检查图片要求，再点击「新建版本」。默认建模流程需要导入 GLB。"),open);
+  }
+  if(!row){pruneViewers(currentViewerSeen);currentViewerSeen=null;return add(container,node("p","muted","请先创建版本。"));}
   const info=meta(row.id),[status,kind]=statusView(row,progress);
   const cfg=stageConfig(row.id);
   const next=state.session?.next||{};
   const head=node("div","details-head");
   const text=node("div");
-  add(text,node("p","eyebrow","STAGE "+String(row.number).padStart(2,"0")+" / "+progress.total),
+  add(text,node("p","eyebrow",state.selectedStage?"浏览步骤":"当前步骤"),
        node("h3","",info.name),node("p","",info.description));
   add(head,text,node("span","tag "+kind,status));
   container.append(head);
   renderExecutionBanner(container);
-  renderExecuteAction(container);
+  if(!state.selectedStage)renderExecuteAction(container);
   renderPreviews(container,row,cfg,progress);
 
-  if(row.status==="failed"&&row.error)container.append(node("div","hint error",row.error));
-  if(row.status==="failed"&&cfg&&cfg.kind!=="manual"){
-    container.append(node("div","hint","自动阶段失败后请先查看最近日志，并确认对应外部引擎或进程已经停止后再重试。"));
-    if(row.id===next.stage&&next.action==="inspect_failed_stage")renderRetryForm(container,row,false);
-  }
-  if(row.status==="running"&&row.id===next.stage&&next.action==="inspect_or_resume_existing"&&cfg&&cfg.kind!=="manual"){
-    container.append(node("div","hint warning","阶段处于中断运行状态，重新执行会先归档未完成产物。"));
-    renderRetryForm(container,row,true);
-  }
-  if(row.status==="running"&&row.id===next.stage&&next.action==="inspect_ambiguous_submission"){
-    container.append(node("div","hint warning","ComfyUI 任务提交状态不确定，可能已在外部队列中运行；请在 ComfyUI 检查队列，不要重复提交，必要时使用命令行处理或新建 Run。"));
-  }
-  const manualStage=!!cfg&&cfg.kind==="manual";
-  const textEvidence=manualStage&&isTextEvidenceStage(cfg);
-  const needsImport=manualStage&&!textEvidence&&(row.status==="pending"||row.status==="failed"||
-    (row.status==="awaiting_review"&&!row.artifacts.length));
-  const needsTextEvidence=textEvidence&&row.status==="awaiting_review"&&!row.artifacts.length;
-  const textReviewPending=textEvidence&&!row.artifacts.length&&["pending","failed"].includes(row.status);
-  if((row.status==="awaiting_review"&&!needsImport)||textReviewPending){
-    const repaired=next.action==="approve_repaired_source" && row.id===next.stage;
-    container.append(node("div","hint warning",repaired
-      ?"修复后的 source.glb 已进入本 Run。请查看上方渲染预览，确认后点击下方「人工确认通过」；网页不会自动批准。"
-      :(textReviewPending
-        ?"此人工验收阶段等待确认。请查看上方切片预览与上游产物，确认后点击下方「人工确认通过」；网页不会自动批准。"
-        :(needsTextEvidence
+  if(state.selectedStage){
+    container.append(node("p","hint","正在浏览其他步骤。返回当前步骤后可继续操作。"));
+  }else{
+    if(row.status==="failed"&&row.error)container.append(node("div","hint error",row.error));
+    if(row.status==="failed"&&cfg&&cfg.kind!=="manual"){
+      container.append(node("div","hint","自动阶段失败后请先查看最近日志，并确认对应外部引擎或进程已经停止后再重试。"));
+      if(row.id===next.stage&&next.action==="inspect_failed_stage")renderRetryForm(container,row,false);
+    }
+    if(row.status==="running"&&row.id===next.stage&&next.action==="inspect_or_resume_existing"&&cfg&&cfg.kind!=="manual"){
+      container.append(node("div","hint warning","阶段处于中断运行状态，重新执行会先归档未完成产物。"));
+      renderRetryForm(container,row,true);
+    }
+    if(row.status==="running"&&row.id===next.stage&&next.action==="inspect_ambiguous_submission"){
+      container.append(node("div","hint warning","ComfyUI 任务提交状态不确定，可能已在外部队列中运行；请在 ComfyUI 检查队列，不要重复提交，必要时使用命令行处理或新建版本。"));
+    }
+    const manualStage=!!cfg&&cfg.kind==="manual";
+    const textEvidence=manualStage&&isTextEvidenceStage(cfg);
+    const needsImport=manualStage&&!textEvidence&&(row.status==="pending"||row.status==="failed"||
+      (row.status==="awaiting_review"&&!row.artifacts.length));
+    const needsTextEvidence=textEvidence&&row.status==="awaiting_review"&&!row.artifacts.length;
+    const textReviewPending=textEvidence&&!row.artifacts.length&&["pending","failed"].includes(row.status);
+    if((row.status==="awaiting_review"&&!needsImport)||textReviewPending){
+      const repaired=next.action==="approve_repaired_source" && row.id===next.stage;
+      container.append(node("div","hint warning",repaired
+        ?"修复后的 source.glb 已进入本版本。请查看上方渲染预览，确认后点击下方「人工确认通过」；网页不会自动批准。"
+        :(textReviewPending
           ?"此人工验收阶段等待确认。请查看上方切片预览与上游产物，确认后点击下方「人工确认通过」；网页不会自动批准。"
-          :"此阶段产物等待人工确认。请查看上方渲染预览，确认后点击下方「人工确认通过」；网页不会自动批准，也不会绕过门禁。"))));
-    renderApproveForm(container,row,cfg);
+          :(needsTextEvidence
+            ?"此人工验收阶段等待确认。请查看上方切片预览与上游产物，确认后点击下方「人工确认通过」；网页不会自动批准。"
+            :"此阶段产物等待人工确认。请查看上方渲染预览，确认后点击下方「人工确认通过」；网页不会自动批准，也不会绕过门禁。"))));
+      renderApproveForm(container,row,cfg);
+    }
+    if(needsImport)renderImportForm(container,row,cfg);
+    if(next.action==="validate_run"||next.action==="release_reviewed_run")renderFinalActions(container,progress);
   }
-  if(needsImport)renderImportForm(container,row,cfg);
-  if(next.action==="validate_run"||next.action==="release_reviewed_run")renderFinalActions(container,progress);
   if(row.id==="analyze"&&progress.analysis)renderAnalysis(container,progress.analysis);
   if(row.id==="plan"&&progress.plan)renderPlan(container,progress.plan);
   if(row.id==="generate")renderGenerateSourceCandidate(container,progress);
@@ -284,7 +286,7 @@ function renderDetails(progress){
   if(!row.artifacts.length)container.append(node("p","muted","该阶段尚未生成已登记的产物。"));
   for(const artifact of row.artifacts)renderArtifact(container,artifact);
   if(!state.session.active_run){
-    container.append(node("div","hint","尚无 Run。上传参考图片后，点击顶部「新建 Run」可将输入固定为本次执行快照。"));
+    container.append(node("div","hint","尚无版本。上传参考图片后，点击顶部「新建版本」可将输入固定为本次执行快照。"));
   }
   pruneViewers(currentViewerSeen);
   currentViewerSeen=null;
@@ -300,7 +302,7 @@ function renderExecutionBanner(container){
   if(!job)return;
   const box=node("div","action-card job-card");
   add(box,node("div","subheading","正在执行"),
-      node("div","hint","Run "+job.run_id+" 正在后台执行"+(job.until?("至「"+meta(job.until).name+"」为止"):"")+"；遇到人工关卡会停止，执行期间工作空间持写锁。"));
+      node("div","hint","版本 "+job.run_id+" 正在后台执行"+(job.until?("至「"+meta(job.until).name+"」为止"):"")+"；遇到人工关卡会停止，执行期间工作空间持写锁。"));
   const pre=node("pre","job-output",job.output||"等待输出…");
   pre.id="jobOutput";
   box.append(pre);container.append(box);
@@ -308,7 +310,7 @@ function renderExecutionBanner(container){
 function renderExecuteAction(container){
   const next=state.session?.next||{};
   if(next.action!=="execute_pending_stage"||runningJob())return;
-  const target=next.stage?(meta(next.stage).name+"（"+next.stage+"）"):"待处理阶段";
+  const target=next.stage?meta(next.stage).name:"待处理阶段";
   const box=node("div","action-card");
   const row=node("div","action-row");
   const copy=node("div","action-copy");
@@ -373,7 +375,7 @@ function renderApproveForm(container,row,cfg){
   box.append(node("div","subheading","人工确认关卡"));
   box.append(node("div","hint",showText
     ?"请查看上方切片预览与上游产物，确认外观、颜色、支撑与打印设置后通过。可选填写验收记录，确认时会自动生成 "+((cfg.outputs||[])[0]?.path||"review.md")+"。"
-    :"请先查看上方当前产物的渲染预览，确认外观、颜色和结构后再通过。确认会写入 Run 审计记录。"));
+    :"请先查看上方当前产物的渲染预览，确认外观、颜色和结构后再通过。确认会写入版本审计记录。"));
   let note=null;
   if(showText){
     const label=node("label","field");
@@ -401,7 +403,7 @@ function renderApproveForm(container,row,cfg){
       const result=await api("/api/approve",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify(payload)});
       delete state.drafts[stage];
-      toast("已完成人工确认："+stage);
+      toast("已完成人工确认："+meta(stage).name);
       await refreshSession();
       const next=(result.session&&result.session.next)||state.session?.next||{};
       if(result.job){
@@ -650,7 +652,7 @@ function renderGlbPreview(container,artifact,prefix){
     prepare:()=>({models,fallback,downloadName:filename.replace(/\.[^.]+$/,"")+".png"}),
     fallback
   }));
-  section.append(node("div","hint","由浏览器内本地 WebGL（离线 three.js）渲染，支持旋转/缩放/平移、视角预设、线框与截图；首次需解析模型，不会修改 Run 产物。失败时自动回退静态四视图。"));
+  section.append(node("div","hint","由浏览器内本地 WebGL（离线 three.js）渲染，支持旋转/缩放/平移、视角预设、线框与截图；首次需解析模型，不会修改版本产物。失败时自动回退静态四视图。"));
   container.append(section);
 }
 function renderPreviews(container,row,cfg,progress){
@@ -686,8 +688,18 @@ function renderPreviews(container,row,cfg,progress){
     }
     const prefix=source?("上游 "+meta(source).name+" · "):"";
     const section=node("div","preview-section");
+    if(ext==="3mf"&&artifact.path==="recolor/model.3mf"&&state.route==="recolor"){
+      const url="/api/paint-preview?"+params({project:state.project,run:state.session.active_run});
+      const fallback=()=>node("p","hint warning","无法预览整面涂装，请在拓竹软件中查看工程。");
+      section.append(node("div","subheading","模型上色结果"),
+        acquireViewer(url,{placeholder:"正在读取各面的耗材颜色…",fallback,
+          prepare:()=>({models:[{url,label:"上色模型"}],fallback,downloadName:"paint.png"})}),
+        node("p","hint","按工程耗材槽显示局部网格颜色。请在拓竹软件中核对摆放、实际耗材和切片。"));
+      container.append(section);
+      continue;
+    }
     if(ext==="3mf"){
-      section.append(node("div","subheading",prefix+"3MF 渲染预览 · "+artifact.path));
+      section.append(node("div","subheading",prefix+"3MF 工程缩略图 · "+artifact.path));
       const card=node("div","view-grid preview-single");
       const box=node("div","view-card");
       const image=node("div","view-image");
@@ -700,7 +712,7 @@ function renderPreviews(container,row,cfg,progress){
       const foot=node("div","view-footer");
       add(foot,node("strong","",artifact.path),node("small","","3MF 内嵌预览"));
       add(box,image,foot);card.append(box);section.append(card);
-      section.append(node("div","hint","从 3MF 归档中读取的内嵌预览图；如无预览图会显示不可用。"));
+      section.append(node("div","hint","工程缩略图可能仍是上色前的颜色。请在拓竹软件中重新打开工程，核对实际颜色和切片。"));
     }else{
       section.append(node("div","subheading",prefix+"图像预览 · "+artifact.path));
       const grid=node("div","view-grid preview-single");
@@ -732,12 +744,16 @@ function renderImportForm(container,row,cfg){
   const accept=outputs.map(p=>"."+String(p).split(".").pop().toLowerCase()).filter(x=>x.length>1).join(",");
   if(accept)input.accept=accept;
   const chosen=node("div","file-chosen","尚未选择文件");
-  input.onchange=()=>{chosen.textContent=[...input.files].map(f=>f.name).join("、")||"尚未选择文件";};
+  input.onchange=()=>{input.classList.toggle("has-file",!!input.files.length);chosen.textContent=[...input.files].map(f=>f.name).join("、")||"尚未选择文件";};
   const btn=node("button","button primary","导入并等待确认");
   btn.type="button";btn.disabled=!!runningJob();
   btn.onclick=async()=>{
     if(state.busy||runningJob())return;
-    const files=[...input.files];
+    let files=[...input.files];
+    if(files.length===1&&outputs.length===1&&["source","generate","package"].includes(stage)
+       &&files[0].name.toLowerCase().endsWith("."+outputs[0].split(".").pop())){
+      files=[new File(files,outputs[0])];
+    }
     if(!files.length){toast("请选择要导入的文件",true);return;}
     const names=files.map(f=>f.name);
     const missing=outputs.filter(p=>!names.includes(p));
@@ -751,11 +767,12 @@ function renderImportForm(container,row,cfg){
       form.append("project",state.project);form.append("run",state.session.active_run);form.append("stage",stage);
       files.forEach(f=>form.append("files",f,f.name));
       await api("/api/import",{method:"POST",body:form});
-      toast("已导入，等待人工确认："+stage);
+      toast("已导入，等待人工确认："+meta(stage).name);
       await refreshSession();
     }catch(e){toast("导入失败："+e.message,true);}
     finally{state.busy=false;btn.disabled=false;}
   };
+  if(stage==="color-plan")renderColorEditor(box,input,btn);
   box.append(input,chosen,btn);container.append(box);
 }
 function referenceGrid(items,run){
@@ -782,7 +799,7 @@ function referenceGrid(items,run){
       input.setAttribute("aria-label","上传"+label);
       input.addEventListener("change",async()=>{
         const file=input.files?.[0];if(!file||state.busy)return;
-        if(record.exists&&!window.confirm("替换 "+label+"？旧图将归档，已创建的 Run 不会改变。"))return;
+        if(record.exists&&!window.confirm("替换 "+label+"？旧图将归档，已创建的版本不会改变。"))return;
         await upload(record.path,file);
       });
       labelEl.append(input);foot.append(labelEl);
@@ -799,17 +816,17 @@ function renderReferences(){
   clear(container);container.dataset.signature=signature;
   const current=state.runRefs;
   if(current){
-    const section=node("details");section.dataset.scope="run";section.open=saved.run??true;
-    add(section,node("summary","","当前 Run 的冻结参考图（只读）"),
+    const section=node("details");section.dataset.scope="run";section.open=saved.run??false;
+    add(section,node("summary","","当前版本的冻结参考图（只读）"),
         node("p","muted",current.run_id+" · 预览时核对文件 SHA-256"));
-    section.append(current.items.length?referenceGrid(current.items,current.run_id):node("p","muted","此 Run 未冻结参考图片。"));
+    section.append(current.items.length?referenceGrid(current.items,current.run_id):node("p","muted","此版本未冻结参考图片。"));
     container.append(section);
   }
   const next=node("details");next.dataset.scope="next";next.open=saved.next??!current;
-  add(next,node("summary","","项目待用参考图（新建 Run 时冻结）"),referenceGrid(state.refs.items,null));
+  add(next,node("summary","","项目待用参考图（新建版本时冻结）"),referenceGrid(state.refs.items,null));
   const note=state.refs.route==="recolor"?
-    "上色使用已配准的 RGBA PNG（每边最多 2048 像素），可选 1–6 个方向。仍需在 color-plan.json 人工填写投影框、颜色与耗材槽映射、未决面策略。":
-    "必填项来自项目当前 Pipeline 的图片绑定，不影响已创建的 Run。";
+    "上色使用已配准的 RGBA PNG（每边最多 2048 像素），可选 1–6 个方向。创建版本后，在「配置颜色」中设置投影框与耗材槽。":
+    "必填项来自项目当前制作流程的图片绑定，不影响已创建的版本。";
   next.append(node("div","hint",note));
   for(const issue of state.refs.issues||[])next.append(node("p","hint warning",issue));
   container.append(next);
@@ -871,7 +888,7 @@ function renderAnalysis(container,analysis){
 function renderPlan(container,plan){
   container.append(node("div","divider"),node("div","subheading","制造方案"));
   const decision=node("div","hint"+(plan.decision==="manual_required"?" warning":""),
-    "决策："+(plan.decision||plan.unavailable||"未确定")+
+    "处理建议："+({manual_required:"需要人工处理",no_change:"无需修改",auto:"自动处理",automatic:"自动处理"}[plan.decision]||plan.decision||plan.unavailable||"未确定")+
     (plan.reason?" · "+plan.reason:""));
   container.append(decision);
   if(plan.blockers?.length){
@@ -901,14 +918,14 @@ function renderPlan(container,plan){
     const progressBox=node("div","action-card repair-progress");
     progressBox.append(node("div","subheading","AI 修复进度"));
     progressBox.append(node("div","hint",progress.attempts
-      ?"流程已自动评估 "+progress.attempts+" 个修复候选，其中 "+progress.ready+" 个通过官方 analyze/plan 筛查。"
+      ?"流程已自动评估 "+progress.attempts+" 个修复候选，其中 "+progress.ready+" 个通过几何分析与制造方案筛查。"
       :"尚未记录修复评估；AI 修复流程产出候选并通过 fdm repair-eval 后，评估进度与结果会显示在这里。"));
     if(progress.latest){
       const l=progress.latest;
       const detail=[];
       if(l.wall_min_mm!==null&&l.wall_min_mm!==undefined)detail.push("壁厚采样最小 "+Number(l.wall_min_mm).toFixed(3)+" mm");
       if(l.overhang_ratio!==null&&l.overhang_ratio!==undefined)detail.push("悬垂比 "+Number(l.overhang_ratio).toFixed(4));
-      const status=l.ready?"通过（ready）":("未通过"+(l.blockers?.length?"："+l.blockers.join("、"):""));
+      const status=l.ready?"通过":("未通过"+(l.blockers?.length?"："+l.blockers.join("、"):""));
       progressBox.append(node("div","hint"+(l.ready?"":" warning"),
         "最近评估（"+String(l.sha256||"").slice(0,12)+"…）："+status+
         (detail.length?" · "+detail.join(" · "):"")+
@@ -925,15 +942,15 @@ function renderPlan(container,plan){
     const source=state.repairedSource||{};
     const where=source.path||"assets/repaired/source.glb";
     if(source.matches_source===true){
-      container.append(node("div","hint warning","当前 Run 的源模型已经是检测到的修复模型 "+where+"。等待流程产出新的修复候选（评估通过后自动写入 assets/repaired/source.glb）；页面会自动识别并在此请求你确认是否加载。"));
+      container.append(node("div","hint warning","当前版本的源模型已经是检测到的修复模型 "+where+"。等待流程产出新的修复候选（评估通过后自动写入 assets/repaired/source.glb）；页面会自动识别并在此请求你确认是否加载。"));
     }else if(source.available){
       const box=node("div","action-card repair-candidate");
       box.append(node("div","subheading","检测到修复候选模型"));
       box.append(node("div","hint warning","流程已自动识别项目内的修复 GLB："+where+
         (source.sha256?"（SHA-256 "+String(source.sha256).slice(0,12)+"…）":"")+
-        "。确认加载将在当前 Run 内原地迭代：归档当前源模型、分析与制造方案，替换源模型并自动重新运行 analyze 与 plan，不新建 Run。请查看预览后确认是否加载。"));
+        "。确认加载将在当前版本内原地迭代：归档当前源模型、分析与制造方案，替换源模型并自动重新运行 几何分析与制造方案，不新建版本。请查看预览后确认是否加载。"));
       renderRepairCandidatePreview(box,source);
-      const btn=node("button","button primary","确认加载修复模型到当前 Run");
+      const btn=node("button","button primary","确认加载修复模型到当前版本");
       btn.type="button";btn.disabled=!!runningJob();
       btn.onclick=confirmLoadRepair;
       box.append(btn);container.append(box);
@@ -948,11 +965,11 @@ function renderPlan(container,plan){
       renderSourceCandidateCard(container, source, "检测到新的源模型修正候选",
         "流程已在项目内生成新的源模型候选："+where+
         (source.sha256?"（SHA-256 "+String(source.sha256).slice(0,12)+"…）":"")+
-        "，当前 Run 的源模型与它不同。确认加载将在当前 Run 内原地迭代：归档当前源模型及全部下游阶段到 repair-history，替换源模型并自动重新运行 analyze/plan 及后续自动阶段，不新建 Run。请查看 3D 预览后确认是否加载。");
+        "，当前版本的源模型与它不同。确认加载将在当前版本内原地迭代：归档当前源模型及全部下游阶段到 repair-history，替换源模型并自动重新运行 几何分析与制造方案 及后续自动阶段，不新建版本。请查看 3D 预览后确认是否加载。");
     }
   }
   if(next.action==="review_repaired_run" && next.repair_run){
-    container.append(node("div","hint warning","修复后的模型在 Run "+next.repair_run+"。当前运行仍保留原来的制造方案。打开该 Run 后确认源模型；此页面不会批准。"));
+    container.append(node("div","hint warning","修复后的模型在版本 "+next.repair_run+"。当前运行仍保留原来的制造方案。打开该版本后确认源模型；此页面不会批准。"));
     const open=node("button","button","打开修复运行");
     open.type="button";
     open.style.marginTop="10px";
@@ -965,7 +982,7 @@ function renderSourceCandidateCard(container,source,title,message){
   box.append(node("div","subheading",title||"检测到源模型修正候选"));
   box.append(node("div","hint warning",message));
   renderRepairCandidatePreview(box,source);
-  const btn=node("button","button primary","确认加载修复模型到当前 Run");
+  const btn=node("button","button primary","确认加载修复模型到当前版本");
   btn.type="button";btn.disabled=!!runningJob();
   btn.onclick=confirmLoadRepair;
   box.append(btn);container.append(box);
@@ -977,10 +994,10 @@ function renderGenerateSourceCandidate(container,progress){
   box.append(node("div","subheading","检测到新的源模型修正候选"));
   box.append(node("div","hint warning","AI 已在项目内准备新的源模型候选 "+
     (source.path||"assets/repaired/source.glb")+
-    "，与当前 Run 的 source.glb 不同。请前往「制造方案」阶段查看 3D 预览并确认是否替换当前 Run 源模型（原地迭代，不新建 Run）。"));
+    "，与当前版本的 source.glb 不同。请前往「制造方案」阶段查看 3D 预览并确认是否替换当前版本源模型（原地迭代，不新建版本）。"));
   const btn=node("button","button primary","前往制造方案查看候选");
   btn.type="button";
-  btn.onclick=()=>{state.selectedStage="plan";renderStages(progress);renderDetails(progress);};
+  btn.onclick=()=>{showStep("plan");};
   box.append(btn);container.append(box);
 }
 function renderRepairCandidatePreview(container,source){
@@ -1000,7 +1017,7 @@ function renderRepairCandidatePreview(container,source){
     prepare:()=>({models,fallback,downloadName:"repair-candidate.png"}),
     fallback
   }));
-  section.append(node("div","hint","由浏览器内本地 WebGL 渲染当前修复候选；可旋转/缩放核对造型与分色。确认后仅替换当前 Run 的源模型并自动重跑 analyze / plan。"));
+  section.append(node("div","hint","由浏览器内本地 WebGL 渲染当前修复候选；可旋转/缩放核对造型与分色。确认后仅替换当前版本的源模型并自动重跑 几何分析与制造方案。"));
   container.append(section);
 }
 async function confirmLoadRepair(){
@@ -1008,7 +1025,7 @@ async function confirmLoadRepair(){
   const run=state.session?.active_run;
   const source=state.repairedSource||{};
   if(!run)return;
-  if(!window.confirm("确认加载修复候选 "+(source.path||"")+" 到当前 Run？将归档当前源模型、分析与制造方案并在当前 Run 内自动重新运行 analyze / plan，不新建 Run。"))return;
+  if(!window.confirm("确认加载修复候选 "+(source.path||"")+" 到当前版本？将归档当前源模型、分析与制造方案并在当前版本内自动重新运行 几何分析与制造方案，不新建版本。"))return;
   state.busy=true;
   try{
     const result=await api("/api/repair-source?"+params({project:state.project,run}),{
@@ -1029,9 +1046,9 @@ async function selectExistingRun(runId){
   try{
     await api("/api/select-run",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({project:state.project,run:runId})});
-    state.selectedStage=null;
+    resetSelection();
     await refreshSession();
-  }catch(e){toast("切换 Run 失败："+e.message,true);}
+  }catch(e){toast("切换版本失败："+e.message,true);}
   finally{state.busy=false;}
 }
 function renderArtifact(container,artifact){
@@ -1068,7 +1085,7 @@ async function previewDocument(paramsObj){
 async function refreshLogs(refresh){
   const logs=clear($("#logs"));
   const run=state.session?.active_run;
-  if(!run){logs.append(node("p","muted","创建 Run 后将显示最近执行事件。"));return;}
+  if(!run){logs.append(node("p","muted","创建版本后将显示最近执行事件。"));return;}
   try{
     const result=await api("/api/logs?"+params({project:state.project,run}));
     if(refresh!==state.refreshSequence)return;
@@ -1088,10 +1105,13 @@ async function refreshLogs(refresh){
 function newRequestId(){return [...crypto.getRandomValues(new Uint8Array(16))].map(n=>n.toString(16).padStart(2,"0")).join("");}
 async function createRun(){
   if(!state.project||state.busy)return;
+  if(state.refs.route==="recolor"&&!state.refs.items.some(i=>i.exists&&!i.invalid)){
+    toast("请先上传至少一张已对齐的透明参考图。",true);return;
+  }
   const key="fdm.create:"+$("#workspacePath").textContent+":"+state.project;
   const pending=sessionStorage.getItem(key);
-  if(!window.confirm(pending?"确认重试上次创建？已提交的 Run 将直接返回，不会重复创建。":
-    "确认创建新的 Run？将快照当前参考图片与 Pipeline，历史运行不变。"))return;
+  if(!window.confirm(pending?"确认重试上次创建？已提交的版本将直接返回，不会重复创建。":
+    "确认创建新的版本？将快照当前参考图片与制作流程，历史运行不变。"))return;
   state.busy=true;$("#newRunButton").disabled=true;
   try{
     const requestId=pending||newRequestId();
@@ -1100,9 +1120,9 @@ async function createRun(){
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({project:state.project,request_id:requestId,start:true})});
     sessionStorage.removeItem(key);
-    toast(result.job?"已确认 Run 并开始自动执行："+result.run_id:"已确认 Run："+result.run_id+(result.warning?"（请刷新查看）":""));
+    toast(result.job?"已确认版本并开始自动执行："+result.run_id:"已确认版本："+result.run_id+(result.warning?"（请刷新查看）":""));
     await refreshProjects().catch(()=>{});
-    await refreshSession().catch(()=>toast("Run 已创建，但页面未刷新："+result.run_id,true));
+    await refreshSession().catch(()=>toast("版本已创建，但页面未刷新："+result.run_id,true));
     if(result.job&&state.session?.progress){
       state.execution=null;state.job=result.job;
       renderDetails(state.session.progress);
@@ -1110,7 +1130,7 @@ async function createRun(){
     }
   }catch(e){
     if(e.status===400)sessionStorage.removeItem(key);
-    toast((e.status===400||e.status===409?"未能创建 Run：":"创建结果未确认，可重试上次请求：")+e.message,true);
+    toast((e.status===400||e.status===409?"未能创建版本：":"创建结果未确认，可重试上次请求：")+e.message,true);
   }
   finally{state.busy=false;$("#newRunButton").disabled=false;}
 }
@@ -1123,12 +1143,13 @@ $("#newRunButton").onclick=createRun;
 $("#runSelect").onchange=changeRun;
 $("#closeDialog").onclick=()=>$("#documentDialog").close();
 document.addEventListener("DOMContentLoaded",()=>{
+  bindWorkflow();
   init();
   setInterval(async()=>{
     if(state.busy||state.refreshing||!state.project||!state.token||document.hidden)return;
     const active=document.activeElement;
     if(active&&active.closest&&active.closest("#stageDetails")&&["INPUT","TEXTAREA","SELECT"].includes(active.tagName))return;
-    if(document.querySelector("dialog[open]"))return;
+    if(document.querySelector('dialog[open], #stageDetails input[type="file"].has-file'))return;
     state.refreshing=true;
     try{await refreshSession();if(++state.refreshNumber%5===0)await refreshProjects();}
     catch(e){$("#lastUpdated").textContent="更新失败"; }

@@ -13,7 +13,7 @@ fdm web
 
 默认打开 **http://127.0.0.1:8765/**。也可以使用 `fdm web --port 8766` 或 `fdm web --no-open`。按 Ctrl+C 关闭服务。
 
-网页仅运行在本机，使用 Python 标准库，不需要 Docker、Node.js 或第三方 CDN。不能仅双击 `index.html`：浏览器的 `file://` 模式无法安全地读取工程目录及接收图片上传，因此需要轻量级 Loopback HTTP 服务。
+网页仅运行在本机，使用 Python 标准库，不需要 Docker、Node.js 或第三方 CDN；交互式 3D 查看器使用随包分发的离线 three.js 打包文件。不能仅双击 `index.html`：浏览器的 `file://` 模式无法安全地读取工程目录及接收图片上传，因此需要轻量级 Loopback HTTP 服务。
 
 ## 操作界面与数据来源
 
@@ -22,7 +22,7 @@ fdm web
 | 项目侧边栏 | 选择花花、艾斯、萌可等模型 | `projects/*/*/design.json` |
 | Run 工具栏 | 查看当前 Run，切换历史 Run，显式新建 Run | `session/session.json`、`runs/` |
 | 全流程进度 | 完整 Stage 清单、当前阶段、状态和完成比例 | 当前 Run 的 `pipeline.snapshot.json` 与 `manifest.json` |
-| 阶段详情 | 产物文件、分析概要、制造方案、阻断原因、报告文本 | Run 的已登记 Artifact、`analysis.json`、`manufacturing-plan.json` |
+| 阶段详情 | 产物文件、页面内交互式 3D 预览与四视图回退、分析概要与制造筛查指标、制造方案与证据、阻断原因、报告文本；人工阶段导入、待确认阶段确认、失败重试、最终校验与发布 | Run 的已登记 Artifact、`analysis.json`、`manufacturing-plan.json`、Run Manifest 与 Pipeline 快照、`runtime/previews/` 缓存 |
 | 参考素材 | 上传项目待用图片、只读预览当前 Run 的冻结图片 | 项目 `references/`、Run `inputs/` 与 Manifest |
 | 最近日志 | 读取已保存的执行事件 | `runs/<RUN_ID>/logs/cli-*.jsonl` |
 
@@ -44,7 +44,14 @@ fdm web
 | slice-audit | `slice-validation.json`、刀路数据 |
 | review | `review.md` 与人工审批状态 |
 
-当前支持 JSON、Markdown 和文本报告的内嵌预览；GLB/3MF 提供下载。**浏览器内的三维交互与 Bambu 切片画面不是本次已经实现的功能**，应使用 Blender 或 Bambu Studio 打开真实模型。
+当前支持 JSON、Markdown 和文本报告的内嵌预览。已登记的 GLB 产物在阶段详情中直接显示**页面内交互式 3D 查看器**：
+
+- 查看器由本地静态资源 `/vendor/fdm-three.js`（three.js 0.187.0，MIT，含 GLTFLoader / OrbitControls / RoomEnvironment 的离线打包文件，许可证见 `static/vendor/THREE-LICENSE.txt`）和 `/viewer.js` 组成，通过页面内 WebGL 渲染，渲染时不会访问 CDN 或外部网络，也不写回 Run 快照或登记为 Run 产物。
+- 使用适中强度的 PBR 环境光/主光、ACES 色调映射和 sRGB 输出（避免深灰毛色被过曝成白色）；支持拖动旋转、滚轮缩放、右键平移、正面/左侧/背面/右侧/复位视角、线框、全屏和保存截图，并显示加载进度、字节数、面数与模型图例。
+- 模型通过只读 GET `/api/model?project=...&run=...&path=...` 读取已登记且哈希校验通过的 GLB（上限 512 MiB）；修复候选通过 `/api/repair-model` 读取项目 `assets/repaired/source.glb`（同样限制大小）。
+- `parts` 阶段及包含 Parts 输入的 `package` 阶段会把 `parts/parts/part-*.glb` 按原始坐标组合为一个场景，并按 `parts.json` 的耗材映射显示颜色图例与单件显隐开关，便于检查分色壳体的接缝和缺口。
+- 切换阶段或 Run 会释放旧 WebGL 上下文；页面 7 秒轮询只重新挂载同一个查看器节点，不重复下载或解析模型。模型在阶段详情中首次打开时加载，超过大小限制、WebGL 不可用、脚本加载失败或解析失败时，自动回退到服务端静态四视图与错误原因。
+- 回退四视图仍由配置的本地 Blender（Headless Workbench）离线渲染正/左/背/右四个视角，按产物 SHA-256 缓存在工作空间 `runtime/previews/`；已调整为 960×960、中性背景、阴影/腔体/高光与 Standard 色彩变换，首次渲染需要数秒。3MF 产物读取归档内嵌的预览图（优先 `plate` 图）显示；没有内嵌图或未配置 Blender 时显示「预览不可用」。Bambu 切片画面仍不属于 Web 能力，应使用 Bambu Studio 打开真实工程。
 
 ## 项目待用素材与 Run 冻结素材
 
@@ -55,17 +62,34 @@ fdm web
 
 CLI 与 Web 用同一入口冻结输入。新建与上传相撞返回忙锁，等写操作完成后重试；同一个创建请求的重试不会多建 Run。
 
-## 执行、日志和人工审核
+## 阶段关卡、执行与人工审核
 
-网页初版负责输入、查看状态、浏览结果与新建/选择 Run；引擎执行继续使用现有 CLI：
+阶段关卡已接入页面，所有写入都调用与 CLI 相同的 core 入口和工作空间锁，并继续受 CSRF token、Host/Origin 检查和产物哈希校验约束：
+
+- **人工导入**：`kind=manual` 的阶段（如 `package` 的 `model.3mf`、`review` 的 `review.md`，以及手工 `generate` 的 `source.glb`）在待处理、失败，或自动执行停在 `awaiting_review` 但尚无产物时显示导入表单。上传文件名必须与该阶段在 Pipeline 快照中声明的输出一致；导入后阶段停在 `awaiting_review`，不会自动批准。
+- **人工确认**：`awaiting_review` 阶段在产物渲染预览下方显示单个「人工确认通过」按钮，不需要填写审核人或审批意见；页面可选「确认后自动继续执行后续自动阶段」，由服务端在审批成功后直接启动下一自动阶段的后台任务（不再依赖浏览器保持打开）。点击确认后由 core 记录审批人（`web`）、备注（`网页人工确认`）、时间与哈希校验结果；错误阶段、非 `awaiting_review` 状态或过长文本仍会被拒绝，CLI 的 `fdm approve` 继续要求 `--by` / `--note`。
+- **人工验收记录**：输出为单个 `.md`/`.txt` 的人工阶段（如 `review` 的 `review.md`）不再要求先上传文件：页面显示上游切片预览与可选验收记录文本框，点击「人工确认通过」时由服务端生成 `review.md`（包含 Run、阶段、确认方式与可选记录）并走同一导入与确认门禁；也可继续沿用 CLI/上传方式提供文件。
+- **制造方案证据与修复模型**：`analyze`/`plan` 阶段显示壁厚采样最小值、向下悬垂面积比、尺寸及对应 Profile 门槛，未达标项标红；`plan` 为 `manual_required` 时由流程自动检测项目内修复候选并在页面内以交互式 3D 预览/四视图展示，人工只需点击「确认加载修复模型到当前 Run」（不提供文件选择框，不新建 Run）。
+- **失败重试**：自动阶段 `failed` 或中断 `running` 时，选中该阶段可勾选「已确认外部引擎/进程已经停止」并点击重试；服务端校验后以 `--retry` 语义归档未完成产物并重跑。ComfyUI 提交状态不确定或带 `prompt_id` 的阶段会被拒绝，避免重复提交。
+- **最终校验与发布**：全部阶段完成后，页面可「运行最终校验」（写入 `validation.json` 并显示等级/问题），校验通过后可填写版本号、选择是否包含离线证据包并「发布版本」（生成不可覆盖的 Release 目录）。
+- **自动开始与续跑**：点击「新建 Run」时页面会请求服务端在创建后立即开始执行待处理自动阶段；审批勾选自动继续时也由服务端启动任务。
+- **继续执行**：当下一步是 `execute_pending_stage` 时显示「继续执行」。任务在服务端后台线程中运行 `execute`，前端轮询 `/api/job` 显示进度输出；执行会在下一个人工确认/导入阶段或制造方案关卡停止。执行期间工作空间写锁阻止其他写入，页面也会刷新显示执行中状态；空跑或失败会记录在任务结果和 Run 日志中。审批通过后的自动继续与新建 Run 的自动开始也使用同一后台执行入口，由 `/api/approve` 的 `continue` 和 `/api/new-run` 的 `start` 触发。
+- **制造方案阻断与原地修复迭代**：方案为 `manual_required` 时仍不会自动制造；页面显示「AI 修复进度」：读取 `assets/repair-harness/*/evaluation.json`，展示已自动评估候选数、通过数、最近候选与最近通过候选的壁厚/悬垂指标和状态。页面自动检测项目里的修复候选 `assets/repaired/source.glb`（兼容 `assets/repaired/` 或 `assets/manual-repair/` 中唯一的 GLB），通过 `/api/repair-model` 提供页面内 3D 预览、`/api/repair-preview` 提供四视图回退，**不提供文件选择框**。人工只需查看预览后点击「确认加载修复模型到当前 Run」；服务端在当前 Run 内归档上一轮源模型、分析与制造方案到 `repair-history/attempt-NNN/`，把项目当前 `pipeline.json` 重新冻结为本次迭代的 Pipeline 快照（旧快照一并归档，使升级后的门禁如 `allow_no_change` 生效），替换源模型，记录 `repair_history`，通过正常审批门禁记录「网页人工确认加载修复模型」，然后自动重跑 analyze/plan 并继续后续自动阶段直到下一关卡（若 plan 仍为 `manual_required` 则等待下一候选）。不会新建 Run；同一 Run 内可连续迭代。对于计划已为 `no_change` 且已有下游完成阶段的 Run，若检测到与当前源模型不同的新候选，01 阶段显示前往提示、03 阶段同样显示 3D 候选预览与确认按钮；人工确认后归档当前源模型与全部下游阶段（`repair-history`）并原地重跑 analyze/plan/后续自动阶段，未确认前不会修改当前 Run。
+- **失败阶段**：自动阶段失败后不会自动重试；页面显示错误、日志入口与需显式确认外部进程已停止的重试按钮。`fdm validate` / `fdm release` 的同等操作已在页面提供，网页仍不会自动批准、自动重试或自动发布。
+
+制造方案为 `manual_required` 且项目里已有修复后的 GLB 时，页面会自动识别该候选并请求确认（不再直接创建新 Run）。CLI 的 `fdm repair` 会把候选载入当前 Run 并停在待确认，仍需 `fdm approve`：
 
 ```powershell
 # 在同一工作空间内打开另一个 PowerShell 终端
 fdm session panda/huahua --context
+fdm repair panda/huahua --run <运行ID>
+fdm approve panda/huahua --run <新运行ID> generate --by NAME --note "确认修复后的源模型"
 fdm session panda/huahua --resume --until plan
 ```
 
-网页在打开期间约每 7 秒读取一次 Manifest 摘要。阶段大文件不在每次轮询时重新计算哈希，预览或下载时才核对；最终刀路、上色和发布证据仍由 `fdm validate` / `fdm release` 检查。它不会调用 `approve`、`release`，不会绕过 `manual_required`。如果当前步骤等待人工审核，请依据现有 CLI 审核流程处理。
+`fdm repair` 不带文件路径时，和页面识别的是同一份修复 GLB（优先 `assets/repaired/source.glb`，否则 `assets/repaired/` 或 `assets/manual-repair/` 中唯一的 GLB）。它把候选载入**当前 Run** 的源阶段：把旧源模型和下游产物归档到 Run 的 `repair-history/attempt-NNN/`，重置 analyze/plan 等下游阶段为 pending，并在 manifest 的 `repair_history` 记录前后源哈希与归档路径。命令本身不调用 `approve`，也不恢复制造；源模型等待人工确认（CLI 用 `fdm approve`，网页确认按钮则在同一请求里记录审批并自动续跑）。若候选与当前 Run 或其修复历史/前驱链中已记录的源模型哈希相同会被拒绝，避免无效重复迭代。
+
+网页在打开期间约每 7 秒读取一次 Manifest 摘要，焦点位于阶段输入控件或弹窗打开时暂停自动刷新。阶段大文件不在每次轮询时重新计算哈希，预览或下载时才核对；最终刀路、上色和发布证据仍由 `fdm validate` / `fdm release` 检查。网页只会在操作者点击「人工确认通过」后记录 `approve`，不会自动批准、不会调用 `release`，也不会绕过 `manual_required`。
 
 ## API 与本地安全约束
 
@@ -73,9 +97,19 @@ fdm session panda/huahua --resume --until plan
 Browser → http://127.0.0.1:8765 → FDM Web Adapter
                                   ├─ GET  projects / session / references
                                   ├─ GET  artifacts / reports / recent logs
+                                  ├─ GET  recorded GLB bytes for the 3D viewer (/api/model, /api/repair-model)
+                                  ├─ GET  static viewer assets (/viewer.js, /vendor/fdm-three.js)
+                                  ├─ GET  fallback rendered previews (Blender four views / 3MF image)
+                                  ├─ GET  execution job status
+                                  ├─ POST run final validation / publish release
                                   ├─ POST upload one PNG reference
                                   ├─ POST create new Run
-                                  └─ POST select existing Run
+                                  ├─ POST select existing Run
+                                  ├─ GET  repair candidate previews
+                                  ├─ POST confirm loading the auto-detected repaired GLB into the current Run
+                                  ├─ POST import declared files for a manual stage
+                                  ├─ POST record explicit human approval (single confirm button; optional review note and server-side continue)
+                                  └─ POST start background execution up to the next gate
                                              ↓
                        FDM Core (Project / Session / Run / Artifact)
                                              ↓
@@ -88,6 +122,6 @@ Browser → http://127.0.0.1:8765 → FDM Web Adapter
 - 没有远程请求或外部脚本依赖；不会自动上传数据到大模型服务。
 - 不承诺当前 CLI 已自动解决复杂语义拆件、纹理分色、支撑拆除或物理打印质量。
 
-未来可在同一表现层增加离线 GLB 3D 查看、3MF 刀路可视化，以及通过安全任务队列控制 Stage 执行，但它们不属于本版已实现能力。
+未来可在同一表现层增加离线 GLB 3D 查看、3MF 刀路可视化、更细粒度的后台任务取消与重试、以及终审后的校验/发布表单，但它们不属于本版已实现能力。
 
 [返回 README](../README.md) · [命令行使用指南](quickstart.md) · [项目会话](session.md) · [技术架构](architecture.md)

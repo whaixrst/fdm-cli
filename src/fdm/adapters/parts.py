@@ -55,8 +55,11 @@ class PartsAdapter(EngineAdapter):
             raise ValueError('Blender executable is missing')
         worker = Path(__file__).resolve().parents[1] / 'parts' / 'blender_worker.py'
         conf = safe(ctx.run / ctx.stage, 'material-config.json')
-        C.dump(conf, {'material_map': ctx.options['material_map'],
-                      'filaments': ctx.options['filaments']})
+        material_config = {'material_map': ctx.options['material_map'],
+                           'filaments': ctx.options['filaments']}
+        if 'auto_material_assignment' in ctx.options:
+            material_config['auto_material_assignment'] = ctx.options['auto_material_assignment']
+        C.dump(conf, material_config)
         result = safe(ctx.run / ctx.stage, 'parts.json')
         part_dir = safe(ctx.run / ctx.stage, 'parts')
         log_command([str(exe), '--background', '--factory-startup',

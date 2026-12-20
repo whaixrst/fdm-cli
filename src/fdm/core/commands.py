@@ -4,6 +4,9 @@ from pathlib import Path
 from . import common as C
 from .pipeline import pipeline
 from .execution import execute, import_artifacts, approve
+from .geometry_repair import submit_repaired_source
+from .pipeline_refresh import refresh_run_pipeline
+from .repair_harness import repair_brief as harness_brief, evaluate_repair_candidate
 from .release import compare, release, verify_release
 from .agent_handoff import next_action, action_for_run
 from .run_view import run_snapshot, print_report
@@ -54,6 +57,41 @@ def report(args):
         print_report(data, next_step)
 
 
+def repair_brief(args):
+    print(json.dumps(harness_brief(C.workspace(), args.project, args.run), indent=2))
+
+
+def repair_eval(args):
+    report = evaluate_repair_candidate(
+        C.workspace(), args.project, args.run, args.file,
+        render=args.render, promote=args.promote)
+    print(json.dumps(report, indent=2))
+    if args.require_pass and not report['ready']:
+        raise ValueError('Repair candidate is not ready: ' +
+                         ', '.join(report.get('screen_blockers') or
+                                   [w for w in report.get('warnings', [])] or
+                                   [(report.get('plan') or {}).get('decision', 'unknown')]))
+
+
+def refresh_pipeline_cmd(args):
+    result = refresh_run_pipeline(C.workspace(), args.project, args.run,
+                                  reason=getattr(args, 'reason', None))
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+def repair(args):
+    result = submit_repaired_source(C.workspace(), args.project, args.run, args.file or None)
+    print('Loaded repaired GLB into run ' + result['run_id'])
+    if result['approved']:
+        print('Source stage is already approved. This command did not resume manufacture.')
+        return
+    print('Explicit approval is required. This command did not approve or resume manufacture.')
+    print('  Approve: fdm approve ' + args.project + ' --run ' + result['run_id'] +
+          ' ' + result['source_stage'] + ' --by NAME --note "..."')
+    print('  Then: fdm resume ' + args.project + ' --run ' + result['run_id'] + ' --until plan')
+    print('  A plan that still requires manual geometry review will stop there.')
+
+
 def register(sp):
     p=sp.add_parser('plan',help='Show design and resolved route plan')
     p.add_argument('project')
@@ -70,9 +108,29 @@ def register(sp):
         p.add_argument('--retry',action='store_true',help='Retry failed external command after verifying it stopped; archives partial outputs')
     p=cmd('slice',lambda a:execute(a,only='slice'),'Run through slicing; respects preceding gates')
     p.add_argument('--retry',action='store_true',help='Retry failed external command after verifying it stopped')
+    p=cmd('refresh-pipeline', refresh_pipeline_cmd,
+          'Refresh frozen Run pipeline options for failed or pending stages; does not execute')
+    p.add_argument('--reason', help='Optional audit reason recorded in pipeline_history')
+    p=sp.add_parser('repair', help='Load the project repaired GLB into the current Run; does not approve or manufacture')
+    p.add_argument('project')
+    p.add_argument('--run', required=True)
+    p.add_argument('file', nargs='?', help='Defaults to assets/repaired/source.glb, or the single repaired GLB already in the project')
+    p.set_defaults(fn=repair)
     p=cmd('import',import_artifacts,'Import manual outputs')
     p.add_argument('stage')
     p.add_argument('files',nargs='+')
+    p=sp.add_parser('repair-brief', help='Show repair requirements, analysis metrics and plan blockers for a manual_required Run')
+    p.add_argument('project')
+    p.add_argument('--run', required=True)
+    p.set_defaults(fn=repair_brief)
+    p=sp.add_parser('repair-eval', help='Evaluate a repaired GLB with the DFAM analyze profile and plan gate')
+    p.add_argument('project')
+    p.add_argument('--run', required=True)
+    p.add_argument('file')
+    p.add_argument('--render', action='store_true', help='Render cached four-view previews for source and candidate')
+    p.add_argument('--promote', action='store_true', help='Copy a passing candidate to assets/repaired/source.glb')
+    p.add_argument('--require-pass', action='store_true', help='Exit nonzero unless the candidate passes the screen and plan gate')
+    p.set_defaults(fn=repair_eval)
     p=cmd('approve',approve,'Record actual human review')
     p.add_argument('stage')
     p.add_argument('--by',required=True)

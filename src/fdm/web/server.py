@@ -1,34 +1,51 @@
 """Offline, loopback-only FDM dashboard.
 
 Read-only Run introspection plus explicit user actions: upload project reference PNGs,
-switch the active Run or create a new Run. Does not bypass CLI approval gates,
-execute external engines, or expose the workspace beyond loopback.
+switch the active Run, create a new Run, or submit a repaired GLB when a plan is
+manual_required. Does not approve, bypass CLI gates, execute external engines,
+or expose the workspace beyond loopback.
 """
+import contextlib
 import hashlib
+import io
 import json
 import os
 import secrets
 import shutil
+import tempfile
+import threading
 import uuid
 import webbrowser
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
+from itertools import count
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from ..core import common as C
+from ..core.agent_handoff import action_for_run
 from ..core.artifact import reject_link, safe, sha
-from ..core.runtime import WorkspaceLocked, lock, read_run
+from ..core.diagnostics import event, invocation
+from ..core.execution import approve, execute, import_artifacts
+from ..core.geometry_repair import (REPAIR_MAX_BYTES, candidate_source, repaired_source_info,
+                                    source_digest, submit_repaired_source)
+from ..core.runtime import WorkspaceLocked, load_run, lock, read_run
 from ..core.session import append_event, ensure, project_update, select_run, view
 from ..core.project import create_run
 from ..core.pipeline import resolved_pipeline
+from ..core.release import release as release_run
 from ..core.references import (MAX_UPLOAD_BYTES, RECOLOR_VIEWS, VIEWS, image_requirements,
                                png_header, png_metadata, reference_name)
+from ..core.v3 import require_dependencies, stage_name, stage_order
+from ..validators.gate import report as validation_report
+from .preview import GLB_VIEWS, embedded_3mf_preview, glb_views
 
 REFERENCE_IMAGES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
                     '.webp': 'image/webp', '.gif': 'image/gif'}
 MAX_JSON_PREVIEW = 2 * 1024 * 1024
+MODEL_MAX_BYTES = 512 * 1024 * 1024
 MAX_LOG_TAIL = 512 * 1024
 
 
@@ -168,8 +185,8 @@ def project_path(root, ident):
     return safe(root, C.project(root, ident).relative_to(root))
 
 
-def saved_artifact(project, run_id, relative):
-    """Only expose a recorded, unchanged artifact of the specified Run."""
+def recorded_artifact(project, run_id, relative):
+    """Return (path, manifest entry) for a recorded, unchanged Run artifact."""
     if not isinstance(relative, str):
         raise ValueError('Artifact path is required')
     run, manifest = read_run(project, run_id)
@@ -183,7 +200,12 @@ def saved_artifact(project, run_id, relative):
     if (not path.is_file() or path.stat().st_size != entry['bytes']
             or sha(path) != entry['sha256']):
         raise ValueError('Artifact changed or missing; inspect the Run')
-    return path
+    return path, entry
+
+
+def saved_artifact(project, run_id, relative):
+    """Only expose a recorded, unchanged artifact of the specified Run."""
+    return recorded_artifact(project, run_id, relative)[0]
 
 
 def upload_view(root, ident, side, payload, *, relative=None):
@@ -255,6 +277,420 @@ def tail_log(project, run_id):
     return {'events': items, 'file': str(path)}
 
 
+MAX_IMPORT_BYTES = REPAIR_MAX_BYTES
+
+
+def repair_progress(project):
+    try:
+        folder = safe(Path(project), 'assets/repair-harness')
+    except ValueError:
+        folder = None
+    empty = {'attempts': 0, 'ready': 0, 'latest': None, 'latest_ready': None}
+    if folder is None or not folder.is_dir():
+        return empty
+    rows = []
+    for child in sorted(folder.iterdir()):
+        if not child.is_dir():
+            continue
+        try:
+            evaluation = safe(child, 'evaluation.json')
+            if not evaluation.is_file():
+                continue
+            data = C.load(evaluation)
+            modified = evaluation.stat().st_mtime
+        except (ValueError, OSError, KeyError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        candidate = data.get('candidate') if isinstance(data.get('candidate'), dict) else {}
+        mfg = data.get('manufacturability') if isinstance(data.get('manufacturability'), dict) else {}
+        wall = mfg.get('wall_samples') if isinstance(mfg.get('wall_samples'), dict) else {}
+        overhang = mfg.get('overhang') if isinstance(mfg.get('overhang'), dict) else {}
+        plan = data.get('plan') if isinstance(data.get('plan'), dict) else {}
+        blockers = data.get('screen_blockers') or plan.get('blockers') or data.get('warnings') or []
+        rows.append({
+            'sha256': candidate.get('sha256'),
+            'ready': data.get('ready') is True,
+            'decision': plan.get('decision'),
+            'blockers': blockers[:6] if isinstance(blockers, list) else [],
+            'wall_min_mm': wall.get('min_opposing_surface_mm'),
+            'overhang_ratio': overhang.get('area_ratio'),
+            'evaluated_at': datetime.fromtimestamp(modified, timezone.utc).isoformat(),
+        })
+    rows.sort(key=lambda row: row['evaluated_at'])
+    ready = [row for row in rows if row['ready']]
+    return {'attempts': len(rows), 'ready': len(ready),
+            'latest': rows[-1] if rows else None,
+            'latest_ready': ready[-1] if ready else None}
+_JOBS = {}
+_JOBS_LOCK = threading.Lock()
+_JOB_SEQ = count(1)
+
+
+class _JobOutput(io.TextIOBase):
+    def __init__(self, job, limit=64 * 1024):
+        self.job = job
+        self.limit = limit
+
+    def write(self, text):
+        text = str(text)
+        with _JOBS_LOCK:
+            self.job['output'] = (self.job.get('output', '') + text)[-self.limit:]
+        return len(text)
+
+    def flush(self):
+        return None
+
+
+def _job_public(job):
+    return {key: job.get(key) for key in (
+        'id', 'project', 'run_id', 'until', 'status', 'started_at',
+        'finished_at', 'error', 'output')}
+
+
+def latest_job(root, project_id, run_id):
+    with _JOBS_LOCK:
+        matches = [job for job in _JOBS.values()
+                   if job['root'] == str(root) and job['project'] == project_id
+                   and job['run_id'] == run_id]
+        if not matches:
+            return None
+        return _job_public(max(matches, key=lambda job: job['seq']))
+
+
+def next_gate_stage(manifest, pipe):
+    """Stop the Web execution at the next human-review or planning gate."""
+    for name in stage_order(pipe):
+        if manifest['stages'][name]['status'] in ('done', 'approved', 'skipped'):
+            continue
+        cfg = pipe['stages'][name]
+        if cfg.get('kind') == 'manual':
+            return name
+        if cfg.get('kind') == 'dfam' and cfg.get('operation') in ('plan', 'plan_v2'):
+            return name
+    return None
+
+
+def _stage_statuses(root, project_id, run_id):
+    project = project_path(root, project_id)
+    _, manifest, pipe = load_run(project, run_id, verify_inputs=False)
+    return tuple((name, manifest['stages'][name]['status']) for name in stage_order(pipe))
+
+
+def _run_execute_job(root, job, project_id, run_id, until, retry):
+    stream = _JobOutput(job)
+    status, error = 'done', None
+    try:
+        with invocation(SimpleNamespace(cmd='web-execute', project=project_id,
+                                        run=run_id, verbose=False)):
+            with contextlib.redirect_stdout(stream):
+                current_until = until
+                for step_index in range(8):
+                    before = _stage_statuses(root, project_id, run_id)
+                    execute(SimpleNamespace(project=project_id, run=run_id,
+                                            retry=retry if step_index == 0 else False,
+                                            until=current_until))
+                    after = _stage_statuses(root, project_id, run_id)
+                    if after == before:
+                        break
+                    project = project_path(root, project_id)
+                    run, manifest, pipe = load_run(project, run_id, verify_inputs=False)
+                    step = action_for_run(run, manifest, pipe)
+                    if step.get('action') != 'execute_pending_stage':
+                        break
+                    current_until = next_gate_stage(manifest, pipe)
+                    with _JOBS_LOCK:
+                        job['until'] = current_until
+    except Exception as exc:  # Background jobs record failures for the dashboard.
+        status, error = 'failed', str(exc)
+    with _JOBS_LOCK:
+        job['status'] = status
+        job['error'] = error
+        job['finished_at'] = datetime.now(timezone.utc).isoformat()
+
+
+def start_execution(root, project_id, run_id, *, retry=False, confirmed_stopped=False):
+    project = project_path(root, project_id)
+    run, manifest, pipe = load_run(project, run_id, verify_inputs=False)
+    if retry:
+        if confirmed_stopped is not True:
+            raise ValueError('Confirm the external process or engine has stopped before retrying')
+        stage = next((name for name in stage_order(pipe)
+                      if manifest['stages'][name]['status'] not in ('done', 'approved', 'skipped')), None)
+        if stage is None or manifest['stages'][stage]['status'] not in ('failed', 'running'):
+            raise ValueError('No failed or interrupted stage to retry')
+        cfg = pipe['stages'][stage]
+        if cfg.get('kind') == 'manual':
+            raise ValueError('Manual stages use artifact import and confirmation instead of retry')
+        record = manifest['stages'][stage]
+        if record.get('prompt_id') or record.get('submission_uncertain'):
+            raise ValueError('ComfyUI job state is uncertain; inspect the external queue before retrying')
+        from ..core.pipeline_refresh import refresh_run_pipeline_if_needed
+        if refresh_run_pipeline_if_needed(
+                root, project_id, run_id, reason='retry failed stage') is not None:
+            run, manifest, pipe = load_run(project, run_id, verify_inputs=False)
+    else:
+        step = action_for_run(run, manifest, pipe)
+        if step.get('action') != 'execute_pending_stage':
+            raise ValueError('Cannot execute the next stage now: ' +
+                             (step.get('reason') or str(step.get('action'))))
+    with _JOBS_LOCK:
+        for existing in _JOBS.values():
+            if existing['status'] == 'running' and existing['root'] == str(root):
+                raise WorkspaceLocked('A stage execution job is already running in this workspace')
+        until = next_gate_stage(manifest, pipe)
+        job = {'seq': next(_JOB_SEQ), 'id': uuid.uuid4().hex, 'root': str(root),
+               'project': project_id, 'run_id': run_id, 'until': until,
+               'retry': bool(retry),
+               'status': 'running', 'started_at': datetime.now(timezone.utc).isoformat(),
+               'finished_at': None, 'error': None, 'output': ''}
+        _JOBS[job['id']] = job
+        finished = sorted((item for item in _JOBS.values() if item['status'] != 'running'),
+                          key=lambda item: item['seq'])
+        for old in finished[:-32]:
+            _JOBS.pop(old['id'], None)
+    threading.Thread(target=_run_execute_job,
+                     args=(root, job, project_id, run_id, until, bool(retry)), daemon=True).start()
+    with _JOBS_LOCK:
+        return _job_public(job)
+
+
+def _text_field(data, name, limit):
+    value = data.get(name)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(name + ' is required')
+    value = value.strip()
+    if len(value) > limit:
+        raise ValueError(name + ' is too long')
+    return value
+
+
+def approve_stage(root, data):
+    project_id = data['project']
+    run_id = data['run']
+    stage = data['stage']
+    if not isinstance(stage, str) or not stage:
+        raise ValueError('stage is required')
+    by = data.get('by')
+    note = data.get('note')
+    by = by.strip() if isinstance(by, str) and by.strip() else 'web'
+    note = note.strip() if isinstance(note, str) and note.strip() else '网页人工确认'
+    if len(by) > 120 or len(note) > 2000:
+        raise ValueError('Reviewer or note is too long')
+    project = project_path(root, project_id)
+    run, manifest, pipe = load_run(project, run_id, verify_inputs=False)
+    stage = stage_name(pipe, stage)
+    cfg = pipe['stages'][stage]
+    record = manifest['stages'][stage]
+    written = None
+    incoming = data.get('text')
+    if (cfg.get('kind') == 'manual' and not record.get('artifacts')
+            and record.get('status') in ('pending', 'awaiting_review', 'failed')):
+        declared = [spec for spec in cfg.get('outputs', [])
+                    if isinstance(spec, dict) and isinstance(spec.get('path'), str)]
+        if (len(declared) != 1
+                or PurePosixPath(declared[0]['path']).suffix.lower() not in ('.md', '.txt')):
+            raise ValueError('Import the declared stage artifacts before confirmation')
+        if incoming is not None and (not isinstance(incoming, str) or len(incoming.strip()) > 40000):
+            raise ValueError('Review note is too long')
+        require_dependencies(run, manifest, pipe, stage)
+        body = (incoming or '').strip() or '人工查看渲染预览后确认通过。'
+        content = ('# 人工验收记录\n\n'
+                   '- Run: ' + run_id + '\n'
+                   '- Stage: ' + stage + '\n'
+                   '- 确认方式: 本地网页工作台人工确认\n\n'
+                   + body + '\n')
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / PurePosixPath(declared[0]['path']).name
+            target.write_text(content, encoding='utf-8')
+            with invocation(SimpleNamespace(cmd='web-approve', project=project_id,
+                                            run=run_id, verbose=False)):
+                import_artifacts(SimpleNamespace(project=project_id, run=run_id,
+                                                 stage=stage, files=[str(target)]))
+                written = target.name
+    elif incoming is not None and not isinstance(incoming, str):
+        raise ValueError('Review note must be text')
+    args = SimpleNamespace(project=project_id, run=run_id, stage=stage, by=by, note=note)
+    with invocation(SimpleNamespace(cmd='web-approve', project=project_id,
+                                    run=run_id, verbose=False)):
+        approve(args)
+    result = {'stage': stage, 'approved': True}
+    if written:
+        result['review_file'] = written
+    return result
+
+
+def continuation_job(root, project_id, run_id):
+    """Start the next automatic stage after a gate resolution when allowed."""
+    try:
+        project = project_path(root, project_id)
+        run, manifest, pipe = load_run(project, run_id, verify_inputs=False)
+        step = action_for_run(run, manifest, pipe)
+        if step.get('action') != 'execute_pending_stage':
+            return None
+        return start_execution(root, project_id, run_id)
+    except (ValueError, KeyError, OSError):
+        return None
+
+
+def load_repair_candidate(root, project_id, run_id, candidate_path=None):
+    result = submit_repaired_source(root, project_id, run_id, candidate_path, allow_completed=True)
+    # This path is reached only from the explicit human "confirm load" action.
+    approved = approve_stage(root, {'project': project_id, 'run': run_id,
+                                    'stage': result['source_stage'],
+                                    'by': 'web', 'note': '网页人工确认加载修复模型'})
+    job = continuation_job(root, project_id, run_id)
+    return {**result, 'approved': True, 'approval': approved, 'job': job}
+
+
+def validate_run_now(root, project_id, run_id):
+    project = project_path(root, project_id)
+    run, manifest, _ = load_run(project, run_id, verify_inputs=False)
+    with invocation(SimpleNamespace(cmd='web-validate', project=project_id,
+                                    run=run_id, verbose=False)):
+        with lock(root):
+            value = validation_report(run, manifest)
+            C.dump(safe(run, 'validation.json'), value)
+            event('validation.finished', ok=value['ok'], issue_count=len(value['issues']),
+                  checked_stages=len(value['checks']))
+    return {'validation': value}
+
+
+def release_version(root, data):
+    project_id = data['project']
+    run_id = data['run']
+    version = data.get('version')
+    if not isinstance(version, str) or not version.strip():
+        raise ValueError('Release version is required (v1.0 or v1.0.0)')
+    version = version.strip()
+    include_evidence = data.get('include_evidence') is True
+    project = project_path(root, project_id)
+    args = SimpleNamespace(project=project_id, run=run_id, version=version,
+                           include_evidence=include_evidence)
+    with invocation(SimpleNamespace(cmd='web-release', project=project_id,
+                                    run=run_id, verbose=False)):
+        release_run(args)
+    return {'version': version, 'path': str(project / 'releases' / version),
+            'include_evidence': include_evidence}
+
+
+def _disposition_param(header, key):
+    for piece in header.split(';')[1:]:
+        if '=' not in piece:
+            continue
+        name, value = piece.split('=', 1)
+        if name.strip().lower() != key:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            value = value[1:-1].replace('\\"', '"')
+        return value
+    return None
+
+
+def parse_multipart(content_type, body):
+    media = [part.strip() for part in content_type.split(';')]
+    if not media or media[0].lower() != 'multipart/form-data':
+        raise ValueError('Expected multipart/form-data')
+    boundary = None
+    for part in media[1:]:
+        if part.lower().startswith('boundary='):
+            boundary = part.split('=', 1)[1].strip().strip('"')
+            break
+    if not boundary:
+        raise ValueError('Multipart boundary missing')
+    marker = b'--' + boundary.encode('latin-1')
+    if not body.startswith(marker):
+        raise ValueError('Malformed multipart body')
+    fields, files = {}, []
+    closed = False
+    for chunk in body.split(marker)[1:]:
+        if chunk.startswith(b'--'):
+            closed = True
+            break
+        if chunk.startswith(b'\r\n'):
+            chunk = chunk[2:]
+        elif chunk.startswith(b'\n'):
+            chunk = chunk[1:]
+        else:
+            raise ValueError('Malformed multipart boundary')
+        if chunk.endswith(b'\r\n'):
+            chunk = chunk[:-2]
+        elif chunk.endswith(b'\n'):
+            chunk = chunk[:-1]
+        sep = chunk.find(b'\r\n\r\n')
+        if sep < 0:
+            sep = chunk.find(b'\n\n')
+            if sep < 0:
+                raise ValueError('Multipart part has no headers')
+            header_bytes, payload = chunk[:sep], chunk[sep + 2:]
+        else:
+            header_bytes, payload = chunk[:sep], chunk[sep + 4:]
+        headers = {}
+        for line in header_bytes.replace(b'\r\n', b'\n').split(b'\n'):
+            if b':' in line:
+                key, _, value = line.partition(b':')
+                headers[key.decode('latin-1').strip().lower()] = value.decode('utf-8', 'replace').strip()
+        disposition = headers.get('content-disposition', '')
+        filename = _disposition_param(disposition, 'filename')
+        if filename is not None:
+            base = filename.replace('\\', '/').split('/')[-1]
+            if not base or base != filename or base in ('.', '..'):
+                raise ValueError('Invalid upload filename')
+            files.append((base, payload))
+        else:
+            name = _disposition_param(disposition, 'name')
+            if name is not None:
+                fields[name] = payload.decode('utf-8')
+    if not closed:
+        raise ValueError('Multipart body is incomplete')
+    return fields, files
+
+
+def import_stage_files(root, fields, files):
+    project_id = fields.get('project')
+    run_id = fields.get('run')
+    stage = fields.get('stage')
+    if not all(isinstance(value, str) and value for value in (project_id, run_id, stage)):
+        raise ValueError('project, run and stage are required')
+    project = project_path(root, project_id)
+    _, _, pipe = load_run(project, run_id, verify_inputs=False)
+    if stage not in pipe['stages']:
+        raise ValueError('Unknown stage: ' + stage)
+    cfg = pipe['stages'][stage]
+    if cfg.get('kind') != 'manual':
+        raise ValueError('Only manual stages accept dashboard imports; use the CLI for other stages')
+    declared = [PurePosixPath(spec['path']).name for spec in cfg.get('outputs', [])
+                if isinstance(spec, dict) and isinstance(spec.get('path'), str)]
+    names = [name for name, _ in files]
+    if not names:
+        raise ValueError('Select the stage artifacts to import')
+    if len({name.casefold() for name in names}) != len(names):
+        raise ValueError('Duplicate upload filenames')
+    missing = [name for name in declared if name not in names]
+    extra = [name for name in names if name not in declared]
+    if missing or extra:
+        detail = []
+        if missing:
+            detail.append('missing: ' + ', '.join(missing))
+        if extra:
+            detail.append('not declared: ' + ', '.join(extra))
+        raise ValueError('Files must match stage outputs (' + '; '.join(detail) + ')')
+    with tempfile.TemporaryDirectory() as folder:
+        paths = []
+        for name, payload in files:
+            if not payload:
+                raise ValueError('Empty upload: ' + name)
+            target = Path(folder) / name
+            target.write_bytes(payload)
+            paths.append(str(target))
+        with invocation(SimpleNamespace(cmd='web-import', project=project_id,
+                                        run=run_id, verbose=False)):
+            import_artifacts(SimpleNamespace(project=project_id, run=run_id,
+                                             stage=stage, files=paths))
+    return {'stage': stage, 'imported': names}
+
+
 class DashboardHandler(BaseHTTPRequestHandler):
     server_version = 'FDM-Local-Web/1.0'
 
@@ -269,29 +705,29 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         f'localhost:{self.server.server_port}',
                         '127.0.0.1', 'localhost')
 
-    def headers_common(self, content_type, length):
+    def headers_common(self, content_type, length, cache_control='no-store'):
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(length))
-        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Cache-Control', cache_control)
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
         self.send_header('X-Frame-Options', 'DENY')
         self.send_header('Content-Security-Policy',
                          "default-src 'self'; img-src 'self' blob: data:; "
-                         "script-src 'self'; style-src 'self'; connect-src 'self'; "
+                         "script-src 'self'; style-src 'self'; connect-src 'self' blob: data:; "
                          "base-uri 'none'; object-src 'none'; frame-ancestors 'none'")
 
     def send_bytes(self, payload, content_type='application/json; charset=utf-8',
-                   status=200, filename=None):
+                   status=200, filename=None, cache_control='no-store'):
         self.send_response(status)
-        self.headers_common(content_type, len(payload))
+        self.headers_common(content_type, len(payload), cache_control)
         if filename:
             self.send_header('Content-Disposition', 'attachment; filename="' +
                              filename.replace('"', '') + '"')
         self.end_headers()
         self.wfile.write(payload)
 
-    def send_file(self, path, content_type, filename=None, expected_sha=None):
+    def send_file(self, path, content_type, filename=None, expected_sha=None, cache_control='no-store'):
         import re
         with path.open('rb') as stream:
             if expected_sha is not None:
@@ -302,7 +738,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     raise ValueError('Frozen reference changed or is missing')
                 stream.seek(0)
             self.send_response(200)
-            self.headers_common(content_type, os.fstat(stream.fileno()).st_size)
+            self.headers_common(content_type, os.fstat(stream.fileno()).st_size, cache_control)
             if filename:
                 clean = re.sub(r'[^A-Za-z0-9._-]', '_', filename)
                 self.send_header('Content-Disposition', 'attachment; filename="' + clean + '"')
@@ -347,8 +783,47 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/session':
                 project = project_path(root, q['project'])
                 state = self.session_view(project)
+                active_source = None
+                stage_info = {}
+                execution = None
+                if state['active_run']:
+                    try:
+                        run_dir, active_manifest = read_run(project, state['active_run'])
+                        active_source = source_digest(active_manifest)
+                        snapshot = safe(run_dir, 'pipeline.snapshot.json')
+                        if snapshot.is_file():
+                            pipe = C.load(snapshot)
+                            for name, cfg in pipe.get('stages', {}).items():
+                                stage_info[name] = {
+                                    'kind': cfg.get('kind'),
+                                    'operation': cfg.get('operation'),
+                                    'description': cfg.get('description'),
+                                    'inputs': [{'from_stage': row.get('from_stage'),
+                                                'role': row.get('role')}
+                                               for row in cfg.get('inputs') or []
+                                               if isinstance(row, dict)],
+                                    'outputs': [{'path': row.get('path'), 'role': row.get('role'),
+                                                 'format': row.get('format')}
+                                                for row in cfg.get('outputs') or []
+                                                if isinstance(row, dict)],
+                                    'policy': cfg.get('policy'),
+                                    'operator_policy': cfg.get('operator_policy'),
+                                }
+                        execution = latest_job(root, state['project'], state['active_run'])
+                    except (ValueError, KeyError, OSError):
+                        active_source = None
                 return self.send_json({'session': state, 'references': refs(project, root),
-                                       'run_references': run_refs(project, state['active_run'])})
+                                       'run_references': run_refs(project, state['active_run']),
+                                       'repaired_source': repaired_source_info(project, active_source),
+                                       'repair_progress': repair_progress(project),
+                                       'stage_info': stage_info, 'execution': execution})
+            if path == '/api/job':
+                with _JOBS_LOCK:
+                    job = _JOBS.get(q.get('id', ''))
+                    payload = _job_public(job) if job is not None else None
+                if payload is None:
+                    raise ValueError('Execution job not found')
+                return self.send_json(payload)
             if path == '/api/reference':
                 project = project_path(root, q['project'])
                 source, digest = find_reference(root, project, q)
@@ -356,6 +831,49 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if media is None or not source.is_file():
                     raise ValueError('Reference view missing')
                 return self.send_file(source, media, expected_sha=digest)
+            if path == '/api/repair-preview':
+                project = project_path(root, q['project'])
+                view = q.get('view', 'front')
+                if view not in GLB_VIEWS:
+                    raise ValueError('Unknown preview view')
+                candidate_path, digest = candidate_source(project)
+                views = glb_views(root, candidate_path, digest)
+                return self.send_file(views[view], 'image/png',
+                                      cache_control='private, max-age=60')
+            if path == '/api/repair-model':
+                project = project_path(root, q['project'])
+                candidate_path, digest = candidate_source(project)
+                if candidate_path.stat().st_size > MODEL_MAX_BYTES:
+                    raise ValueError('Repair candidate GLB exceeds the 3D viewer size limit')
+                return self.send_file(candidate_path, 'model/gltf-binary',
+                                      cache_control='private, max-age=60')
+            if path == '/api/model':
+                project = project_path(root, q['project'])
+                source, entry = recorded_artifact(project, q['run'], q.get('path'))
+                if source.suffix.lower() != '.glb':
+                    raise ValueError('Only recorded GLB artifacts can be opened in the 3D viewer')
+                if source.stat().st_size > MODEL_MAX_BYTES:
+                    raise ValueError('Recorded GLB exceeds the 3D viewer size limit')
+                return self.send_file(source, 'model/gltf-binary',
+                                      cache_control='private, max-age=60')
+            if path == '/api/preview':
+                project = project_path(root, q['project'])
+                source, entry = recorded_artifact(project, q['run'], q.get('path'))
+                suffix = source.suffix.lower()
+                if suffix == '.glb':
+                    view = q.get('view', 'front')
+                    if view not in GLB_VIEWS:
+                        raise ValueError('Unknown preview view')
+                    views = glb_views(root, source, entry['sha256'])
+                    return self.send_file(views[view], 'image/png',
+                                          cache_control='private, max-age=60')
+                if suffix == '.3mf':
+                    mime, payload = embedded_3mf_preview(source)
+                    return self.send_bytes(payload, mime, cache_control='private, max-age=60')
+                if suffix in ('.png', '.jpg', '.jpeg'):
+                    mime = 'image/png' if suffix == '.png' else 'image/jpeg'
+                    return self.send_file(source, mime, cache_control='private, max-age=60')
+                raise ValueError('This artifact type has no rendered preview')
             if path in ('/api/artifact', '/api/document'):
                 project = project_path(root, q['project'])
                 source = saved_artifact(project, q['run'], q['path'])
@@ -371,13 +889,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/logs':
                 project = project_path(root, q['project'])
                 return self.send_json(tail_log(project, q['run']))
-            if path in ('/', '/index.html', '/app.js', '/style.css'):
+            if path in ('/', '/index.html', '/app.js', '/style.css', '/viewer.js'):
                 name = 'index.html' if path == '/' else path[1:]
                 mime = {'index.html': 'text/html; charset=utf-8',
                         'app.js': 'text/javascript; charset=utf-8',
-                        'style.css': 'text/css; charset=utf-8'}[name]
+                        'style.css': 'text/css; charset=utf-8',
+                        'viewer.js': 'text/javascript; charset=utf-8'}[name]
                 resource = files('fdm.web').joinpath('static', name)
                 return self.send_bytes(resource.read_bytes(), mime)
+            if path == '/vendor/fdm-three.js':
+                resource = files('fdm.web').joinpath('static', 'vendor', 'fdm-three.js')
+                return self.send_bytes(resource.read_bytes(), 'text/javascript; charset=utf-8',
+                                       cache_control='private, max-age=3600')
             return self.send_json({'error': 'Not found'}, 404)
         except (ValueError, KeyError, OSError, json.JSONDecodeError) as exc:
             self.handle_error(exc)
@@ -394,13 +917,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                       self.server.token):
             return self.send_json({'error': 'Invalid request token'}, 403)
         try:
+            path, q = self.query()
             length = int(self.headers.get('Content-Length', '-1'))
-            if length < 0 or length > MAX_UPLOAD_BYTES:
+            limit = (REPAIR_MAX_BYTES if path in ('/api/repair-source', '/api/import')
+                     else MAX_UPLOAD_BYTES)
+            if length < 0 or length > limit:
                 raise ValueError('Request exceeds maximum size or has no Content-Length')
             body = self.rfile.read(length)
             if len(body) != length:
                 raise ValueError('Incomplete request body')
-            path, q = self.query()
             root = self.server.workspace
             if path == '/api/reference':
                 if self.headers.get('Content-Type', '').split(';')[0] != 'image/png':
@@ -408,6 +933,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if 'run' in q:
                     raise ValueError('Frozen Run references are read-only')
                 return self.send_json(upload_view(root, q['project'], q.get('view'), body, relative=q.get('path')))
+            if path == '/api/import':
+                fields, files = parse_multipart(self.headers.get('Content-Type', ''), body)
+                result = import_stage_files(root, fields, files)
+                project = project_path(root, fields['project'])
+                return self.mutation_receipt(project, **result)
+            if path == '/api/repair-source':
+                media = self.headers.get('Content-Type', '').split(';')[0].strip().lower()
+                project = project_path(root, q['project'])
+                if length == 0 or media == 'application/json':
+                    result = load_repair_candidate(root, q['project'], q['run'])
+                elif media in ('application/octet-stream', 'model/gltf-binary'):
+                    with tempfile.TemporaryDirectory() as folder:
+                        target = Path(folder) / 'source.glb'
+                        target.write_bytes(body)
+                        result = load_repair_candidate(root, q['project'], q['run'], target)
+                else:
+                    raise ValueError('Repair loads the detected project candidate')
+                return self.mutation_receipt(project, **result)
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                 raise ValueError('Expected application/json')
             data = json.loads(body.decode('utf-8'))
@@ -416,11 +959,25 @@ class DashboardHandler(BaseHTTPRequestHandler):
             project = project_path(root, data['project'])
             if path == '/api/new-run':
                 result = create_run(root, data['project'], request_id=data.get('request_id'))
-                return self.mutation_receipt(project, run_id=result.name)
+                job = continuation_job(root, data['project'], result.name) if data.get('start') is True else None
+                return self.mutation_receipt(project, run_id=result.name, job=job)
             if path == '/api/select-run':
                 with lock(root):
                     select_run(project, data['run'])
                 return self.mutation_receipt(project, run_id=data['run'])
+            if path == '/api/approve':
+                result = approve_stage(root, data)
+                job = (continuation_job(root, data['project'], data['run'])
+                       if data.get('continue') is True else None)
+                return self.mutation_receipt(project, job=job, **result)
+            if path == '/api/execute':
+                return self.send_json(start_execution(root, data['project'], data['run'],
+                                                      retry=data.get('retry') is True,
+                                                      confirmed_stopped=data.get('confirmed_stopped') is True))
+            if path == '/api/validate':
+                return self.send_json(validate_run_now(root, data['project'], data['run']))
+            if path == '/api/release':
+                return self.send_json(release_version(root, data))
             raise ValueError('Unknown action')
         except (ValueError, KeyError, OSError, UnicodeError, json.JSONDecodeError) as exc:
             self.handle_error(exc)

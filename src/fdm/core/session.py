@@ -279,9 +279,35 @@ def command(args):
         if not data['active_run']:
             raise ValueError('No active Run; use --new-run')
         print_session(data)
-        if data['next']['action'] == 'manual_manufacturing_required':
+        action = data['next']['action']
+        if action == 'manual_manufacturing_required':
             print('  Automatic manufacture is blocked by the current Plan.')
-            print('  No stage was modified. Review the plan or create a new Run.')
+            from .geometry_repair import default_repaired_source, submit_repaired_source
+            found = default_repaired_source(project)
+            if found is None:
+                print('  No stage was modified. Review the plan or create a new Run.')
+                print('  fdm repair ' + args.project + ' --run ' + data['active_run'])
+                print('  That loads assets/repaired/source.glb when the repaired model is already in the project.')
+                return
+            try:
+                result = submit_repaired_source(w, args.project, data['active_run'], found)
+            except ValueError as exc:
+                print('  ' + str(exc))
+                print('  No stage was modified. Review the plan or create a new Run.')
+                return
+            print('  Loaded repaired GLB into run ' + result['run_id'])
+            print('  Explicit approval is still required. No manufacture was started.')
+            return
+        if action == 'review_repaired_run':
+            print('  A repaired source is waiting in run ' + str(data['next'].get('repair_run')))
+            print('  No stage was modified.')
+            return
+        if action == 'approve_repaired_source':
+            stage = data['next'].get('stage') or 'generate'
+            print('  The repaired source is waiting for explicit approval.')
+            print('  No stage was modified.')
+            print('  Approve: fdm approve ' + args.project + ' --run ' + data['active_run'] +
+                  ' ' + stage + ' --by NAME --note "..."')
             return
         execute(SimpleNamespace(project=args.project, run=data['active_run'],
                                 retry=args.retry, until=args.until))

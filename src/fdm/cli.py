@@ -10,8 +10,35 @@ __all__ = [
     "ROOT_AGENT", "init", "doctor", "PROJECT_AGENT", "new", "new_run", "status", "main",
 ]
 
+def _repair_file_before_run(args):
+    """Move an optional GLB so argparse can see it.
+
+    ``repair PROJECT --run RUN FILE`` puts the optional path after an option.
+    argparse then reports that path as unrecognized. The path before ``--run`` parses.
+    """
+    if '--run' not in args:
+        return args
+    at = args.index('--run')
+    if at + 1 >= len(args) or len(args[:at]) >= 2:
+        return args
+    tail = args[at + 2:]
+    files = [item for item in tail if not str(item).startswith('-')]
+    if len(files) != 1:
+        return args
+    chosen = files[0]
+    rest = [item for item in tail if item != chosen]
+    return args[:at] + [chosen] + args[at:at + 2] + rest
+
+
+class _CommandParser(argparse.ArgumentParser):
+    def parse_known_args(self, args=None, namespace=None):
+        if args is not None and self.prog.rsplit(maxsplit=1)[-1] == 'repair':
+            args = _repair_file_before_run(list(args))
+        return super().parse_known_args(args, namespace)
+
+
 def main(argv=None):
-    ap=argparse.ArgumentParser(prog='fdm',description='AI FDM production workbench')
+    ap=_CommandParser(prog='fdm',description='AI FDM production workbench')
     from . import __version__
     ap.add_argument('--version',action='version',version='fdm '+__version__)
     ap.add_argument('--verbose', action='store_true', help='Echo diagnostic events to stderr; JSONL logs are always saved')

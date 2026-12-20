@@ -1,7 +1,9 @@
 """Pipeline v3: dependency graph, typed artifact contracts and declarative quality gates.
 
-This module intentionally does not implement geometry repair. A passing structural
-gate is NOT proof of printability; the final human review remains mandatory.
+This module intentionally does not implement geometry repair. A human repair is
+submitted through core.geometry_repair as a successor Run and an ordinary source
+import. A passing structural gate is NOT proof of printability; the final human
+review remains mandatory.
 """
 from pathlib import Path, PurePosixPath
 

@@ -102,9 +102,19 @@ fdm next testing/demo --run $RUN_ID
 
 - `parts.material_map`：源模型的真实 Blender 材质名 → 耗材 ID。模板中的 `Test_Color`、`pla-red` 只是示例，不会自动为角色语义分色。
 - `parts.filaments`：填入真实耗材材料种类及颜色参考；不要把示例写成已确认的打印材料。
+- 单材质贴图模型如需按设计自动拆成多种耗材颜色，可配置 `parts.auto_material_assignment`（HSV 规则 + 三角形贴图采样 + 闭合壳体），详见 [P1 独立零件与自动纹理分色](p1-parts.md)。自动分色结果仍须人工核对语义颜色与 Bambu 工程。
 - `plan.operator_policy` 与 `analyze.manufacturability`：根据模型和打印目标调整；当前算子只支持受限的薄片加厚/已确认组件拆分。
 
 通过验证后，系统可以导出每个 Mesh 对象的 GLB 及 `parts.json`。`package` 仍需人工在 Bambu Studio 创建真实的 `model.3mf`；新版推荐模板同时要求 [Bambu 组装交接记录](package-receipt.md)。之后才能执行 `slice` 和 `slice-audit`，最后还须人工审核。
+
+如果失败阶段只是项目 `pipeline.json` 中该失败/待执行阶段的选项已更新（例如修正 `parts.material_map` 或加入 `auto_material_assignment`），可在当前 Run 原地刷新冻结配置，不新建 Run：
+
+```powershell
+fdm refresh-pipeline testing/demo --run $RUN_ID --reason "修正 parts 自动分色配置"
+fdm resume testing/demo --run $RUN_ID --retry --until package
+```
+
+`refresh-pipeline` 只更新冻结快照中状态为 `failed`/`pending` 的阶段选项；已完成/已批准阶段、DAG 依赖与输入输出声明保持不变，旧快照归档到 `pipeline-history/attempt-NNN/`。Web 重试失败阶段时也会在需要时自动做同样的原地刷新，并保留已完成阶段的冻结配置；外部进程未确认停止前仍不会重试。
 
 如需要继续：
 

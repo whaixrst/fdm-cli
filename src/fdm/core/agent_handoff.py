@@ -5,7 +5,7 @@ edits a Run, selects a filament, or submits a print.
 """
 from .runtime import get
 from .v3 import stage_order
-from .run_view import plan_detail
+from .run_view import plan_detail, source_mesh_stage
 from .stage_transactions import pending_transactions
 
 
@@ -60,6 +60,13 @@ def action_for_run(run, manifest, pipe, *, validate_completed=True):
         if kind == 'dfam' and pipe['stages'][name].get('operation') in ('manufacture', 'manufacture_v2'):
             plan = plan_detail(run, manifest, pipe)
             if plan and plan.get('decision') == 'manual_required':
+                repair = manifest.get('geometry_repair')
+                if isinstance(repair, dict) and repair.get('successor'):
+                    result.update(stage=plan['stage'], action='review_repaired_run',
+                                  requires_human=True, repair_run=repair['successor'],
+                                  reason='Repaired source is waiting in run ' +
+                                         str(repair['successor']))
+                    return result
                 result.update(stage=plan['stage'], action='manual_manufacturing_required',
                               requires_human=True,
                               reason='No safe automatic geometry operator: ' +
@@ -75,8 +82,21 @@ def action_for_run(run, manifest, pipe, *, validate_completed=True):
             result.update(action='inspect_or_resume_existing', requires_human=True,
                           reason='Check process state before resuming an interrupted stage')
         elif kind == 'manual' or status == 'awaiting_review':
-            result.update(action='human_import_and_approve', requires_human=True,
-                          reason='Manual evidence and explicit approval are required')
+            repair = manifest.get('geometry_repair')
+            source = None
+            repaired = (isinstance(repair, dict) and repair.get('predecessor')) or bool(
+                manifest.get('repair_history'))
+            if status == 'awaiting_review' and repaired:
+                try:
+                    source = source_mesh_stage(pipe)
+                except ValueError:
+                    source = None
+            if source and name == source:
+                result.update(action='approve_repaired_source', requires_human=True,
+                              reason='Repaired source.glb is waiting for human approval')
+            else:
+                result.update(action='human_import_and_approve', requires_human=True,
+                              reason='Manual evidence and explicit approval are required')
         else:
             result.update(action='execute_pending_stage', requires_human=False,
                           reason='Ready for normal FDM CLI dependency and quality checks')

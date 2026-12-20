@@ -43,6 +43,19 @@ def bytes_text(value):
     return f'{value / (1024 * 1024):.1f} MiB'
 
 
+def source_mesh_stage(pipe):
+    """The one stage whose declared output is the source GLB."""
+    found = []
+    for name, cfg in pipe.get('stages', {}).items():
+        for output in cfg.get('outputs') or []:
+            if (isinstance(output, dict) and output.get('role') == 'source-mesh'
+                    and output.get('path') == 'source.glb'):
+                found.append(name)
+    if len(found) != 1:
+        raise ValueError('Pipeline must declare exactly one source-mesh output named source.glb')
+    return found[0]
+
+
 def plan_detail(run, manifest, pipe):
     for stage, cfg in pipe['stages'].items():
         if cfg.get('kind') != 'dfam' or cfg.get('operation') not in ('plan_v2', 'plan'):

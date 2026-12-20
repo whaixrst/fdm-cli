@@ -38,15 +38,20 @@ def new_run(a):
     return r
 
 
-def create_run(w, ident, route=None, *, request_id=None):
-    """Freeze once under the same writer lock used by reference uploads."""
+def create_run(w, ident, route=None, *, request_id=None, locked=False):
+    """Freeze once under the same writer lock used by reference uploads.
+
+    The lock is not reentrant. Pass locked=True only when the caller already
+    holds it; the default still acquires the lock.
+    """
     from .pipeline import resolved_pipeline, snapshot
     from .session import project_update, record_new_run, runs
     from .v3 import is_v3, stage_order
 
     if request_id is not None and (not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id)):
         raise ValueError('Request ID must be 32 lowercase hexadecimal characters')
-    with lock(w):
+
+    def publish():
         p = safe(w, project(w, ident).relative_to(w))
         if request_id:
             for path in reversed(runs(p)):
@@ -89,6 +94,11 @@ def create_run(w, ident, route=None, *, request_id=None):
         project_update(record_new_run, p, r.name)
         event('run.created', route=selected, run_id=r.name)
         return r
+
+    if locked:
+        return publish()
+    with lock(w):
+        return publish()
 
 def status(a):
     w=workspace()

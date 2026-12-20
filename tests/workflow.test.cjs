@@ -1,0 +1,38 @@
+// Run with node --test tests/workflow.test.cjs. No npm dependencies.
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const path=require('node:path');
+const read=file=>fs.readFileSync(path.join(__dirname,'../src/fdm/web/static',file),'utf8');
+const context=vm.createContext({document:{querySelector:()=>({}),addEventListener(){}}});
+vm.runInContext(read('workflow.js')+'\n'+read('app.js'),context);
+const {workflowGroups,meta}=context;
+function groups(ids,current,started=true,route='reconstruction'){
+  const stages=ids.split(' ').map(id=>({id,status:id===current?'pending':'done'}));
+  return workflowGroups({stages,current_stage:current},route,started);
+}
+const model='generate analyze plan manufacture verify parts package slice slice-audit review';
+test('show preparation before freezing inputs and preserve all engine steps',()=>{
+  const first=groups(model,'generate',false);
+  assert.equal(first.length,5);
+  assert.ok(first[0].active);
+  const rows=groups(model,'verify');
+  assert.equal(rows.flatMap(g=>g.rows.map(r=>r.id)).join(' '),model);
+  assert.equal(rows[2].target.id,'verify');
+  assert.equal(rows[2].name,'优化模型');
+  assert.ok(rows[2].active);
+  assert.ok(groups(model,null).every(g=>g.done));
+});
+test('legacy project retains all steps and localizes them',()=>{
+  const rows=groups('01_views 02_geometry 03_mesh 04_palette 05_parts 06_package 07_slice 08_review','04_palette');
+  assert.equal(rows.length,5);
+  for(const row of rows.flatMap(g=>g.rows))assert.match(meta(row.id).name,/[一-龥]/);
+});
+test('paint pipeline and blocked plans retain the current operation',()=>{
+  const paint=groups('source color-plan recolor slice slice-audit review','color-plan',true,'recolor');
+  assert.equal(paint.length,4);
+  assert.equal(paint[1].name,'配置颜色');
+  const blocked=workflowGroups({current_stage:'plan',stages:[{id:'plan',status:'done'}]},'reconstruction',true);
+  assert.equal(blocked[0].done,false);
+});

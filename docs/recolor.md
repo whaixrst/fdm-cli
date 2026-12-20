@@ -30,7 +30,7 @@ fdm new ace --series ultraman --route recolor
 ~~~
 
 把对齐后的 front.png、back.png、left.png、right.png 等复制到
-projects/ultraman/ace/references/views/，然后创建 Run（参考图随 Run 快照冻结）。也可以在 Web 的「项目待用参考图」中上传六个方向的 RGBA PNG；网页不执行配准、不填写耗材槽或未决面策略。
+projects/ultraman/ace/references/views/，然后创建 Run（参考图随 Run 快照冻结）。也可以在 Web 的「项目待用参考图」中上传六个方向的 RGBA PNG；网页可在「配置颜色」步骤填写投影框、参考色、耗材槽和未决面策略，生成并导入方案。配准仍需人工完成。
 
 ~~~powershell
 fdm new-run ultraman/ace

@@ -33,7 +33,8 @@ from ..core.geometry_repair import (REPAIR_MAX_BYTES, candidate_source, repaired
                                     source_digest, submit_repaired_source)
 from ..core.runtime import WorkspaceLocked, load_run, lock, read_run
 from ..core.session import append_event, ensure, project_update, select_run, view
-from ..core.project import create_run
+from ..core.project import create_project, create_run
+from ..core.templates import template_json
 from ..core.pipeline import resolved_pipeline
 from ..core.release import release as release_run
 from ..core.references import (MAX_UPLOAD_BYTES, RECOLOR_VIEWS, VIEWS, image_requirements,
@@ -157,6 +158,41 @@ def project_reference_name(root, project, query):
     if name not in names:
         raise ValueError('Reference path is not a project input slot')
     return name
+
+
+def create_web_project(root, data):
+    route = data.get('route')
+    if route not in ('reconstruction', 'recolor'):
+        raise ValueError('请选择图片建模或模型上色')
+    title = data.get('title')
+    if not isinstance(title, str) or not 1 <= len(title.strip()) <= 80:
+        raise ValueError('请输入 1 到 80 个字符的项目名称')
+    series, name = data.get('series', 'misc'), data.get('name')
+    try:
+        if not isinstance(series, str) or not isinstance(name, str):
+            raise ValueError()
+        ident = C.slug(series) + '/' + C.slug(name)
+    except ValueError:
+        raise ValueError('目录名请使用小写字母、数字和短横线，避开系统保留名称') from None
+    preset = data.get('preset', 'manual')
+    if preset not in ('manual', 'workspace', 'comfy'):
+        raise ValueError('请选择有效的建模方式')
+    args = SimpleNamespace(series=series, name=name, title=title.strip(), route=route)
+    with lock(root):
+        if safe(root, 'projects/' + ident).exists():
+            raise ValueError('该项目目录已存在，请更换目录名')
+        pipeline = None
+        if route == 'reconstruction' and preset != 'workspace':
+            template = 'auto-generation' if preset == 'comfy' else 'operators'
+            pipeline = template_json('workspace', f'workflows/pipelines/{template}.v3.json')
+            if preset == 'comfy':
+                from ..core.pipeline import validate_pipeline
+                try:
+                    validate_pipeline(root, pipeline, route)
+                except ValueError as exc:
+                    raise ValueError('请先注册兼容的 Pixal3D 四视图工作流，或选择导入 GLB。' + str(exc)) from exc
+        create_project(root, args, pipeline=pipeline)
+    return {'project': ident}
 
 
 def list_projects(workspace):
@@ -847,6 +883,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     raise ValueError('Repair candidate GLB exceeds the 3D viewer size limit')
                 return self.send_file(candidate_path, 'model/gltf-binary',
                                       cache_control='private, max-age=60')
+            if path in ('/api/filaments', '/api/paint-preview'):
+                from .paint_preview import paint_data
+                project = project_path(root, q['project'])
+                preview = path == '/api/paint-preview'
+                relative = 'recolor/model.3mf' if preview else 'source/source.3mf'
+                source, _ = recorded_artifact(project, q['run'], relative)
+                result = paint_data(source, preview=preview)
+                if preview:
+                    return self.send_bytes(result, 'model/gltf-binary')
+                return self.send_json({'colors': result})
             if path == '/api/model':
                 project = project_path(root, q['project'])
                 source, entry = recorded_artifact(project, q['run'], q.get('path'))
@@ -889,10 +935,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/logs':
                 project = project_path(root, q['project'])
                 return self.send_json(tail_log(project, q['run']))
-            if path in ('/', '/index.html', '/app.js', '/style.css', '/viewer.js'):
+            if path in ('/', '/index.html', '/app.js', '/workflow.js', '/style.css', '/viewer.js'):
                 name = 'index.html' if path == '/' else path[1:]
                 mime = {'index.html': 'text/html; charset=utf-8',
                         'app.js': 'text/javascript; charset=utf-8',
+                        'workflow.js': 'text/javascript; charset=utf-8',
                         'style.css': 'text/css; charset=utf-8',
                         'viewer.js': 'text/javascript; charset=utf-8'}[name]
                 resource = files('fdm.web').joinpath('static', name)
@@ -956,6 +1003,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             data = json.loads(body.decode('utf-8'))
             if not isinstance(data, dict):
                 raise ValueError('Expected JSON object')
+            if path == '/api/projects':
+                return self.send_json(create_web_project(root, data))
             project = project_path(root, data['project'])
             if path == '/api/new-run':
                 result = create_run(root, data['project'], request_id=data.get('request_id'))

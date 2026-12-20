@@ -102,6 +102,73 @@ class WebDashboard(unittest.TestCase):
                                      content_type='application/json', **kwargs)
         return code, json.loads(body)
 
+    def test_web_project_creation_and_snapshot_selection(self):
+        payload = dict(title='花花', series='panda', name='new-model', route='reconstruction')
+        self.assertEqual(self.post_json('/api/projects', payload, token=False)[0], 403)
+        for change in (dict(route='unknown'), dict(name='../bad'), dict(series='CON'), dict(title='  ')):
+            self.assertEqual(self.post_json('/api/projects', {**payload, **change})[0], 400)
+        for preset, count in [('manual', 10), ('workspace', 8), ('comfy', 10)]:
+            data = dict(payload, name=preset, preset=preset)
+            if preset == 'comfy':
+                self.assertEqual(self.post_json('/api/projects', data)[0], 400)
+                self.assertFalse((self.root/'projects/panda/comfy').exists())
+                self.configure_comfy(('front', 'left', 'back', 'right'))
+                original = (self.project/'pipeline.json').read_bytes()
+            status, result = self.post_json('/api/projects', data)
+            self.assertEqual(status, 200, result)
+            self.assertEqual(self.post_json('/api/projects', data)[0], 400)
+            project = C.project(self.root, result['project'])
+            self.assertEqual(C.load(project/'design.json')['title'], '花花')
+            self.assertFalse(list((project/'runs').iterdir()))
+            pipe = pipeline.pipeline(self.root, project, 'reconstruction')
+            self.assertEqual(len(pipe['stages']), count)
+            if preset == 'comfy':
+                self.assertEqual(pipe['stages']['generate']['kind'], 'comfy')
+        self.assertEqual((self.project/'pipeline.json').read_bytes(), original)
+
+    def test_web_paint_project_and_filaments(self):
+        from tests.test_recolor import cube
+        payload = dict(title='上色', name='paint', route='recolor')
+        code, result = self.post_json('/api/projects', payload)
+        self.assertEqual(code, 200)
+        ident = result['project']
+        path = '/api/reference?' + urlencode({'project': ident, 'path': 'views/front.png'})
+        self.assertEqual(self.request(path, make_png(alpha=True), content_type='image/png')[0], 200)
+        code, result = self.post_json('/api/new-run', {'project': ident, 'start': True})
+        self.assertEqual(code, 200, result)
+        fields = dict(project=ident, run=result['run_id'])
+        endpoint = '/api/filaments?' + urlencode(fields)
+        self.assertEqual(self.request(endpoint)[0], 400)
+        source = cube(self.root/'example.3mf')
+        mime, body = self.multipart_body(dict(fields, stage='source'), [('source.3mf', source.read_bytes())])
+        code, result, _ = self.request('/api/import', body, content_type=mime)
+        self.assertEqual(code, 200, result)
+        self.assertEqual(json.loads(self.request(endpoint)[1])['colors'], ['#FF0000', '#0000FF'])
+        data = json.loads(self.request('/api/session?' + urlencode({'project': ident}))[1])
+        self.assertEqual(data['run_references']['items'][0]['path'], 'views/front.png')
+        self.assertEqual(data['session']['progress']['total'], 6)
+        self.assertEqual(data['session']['progress']['stages'][0]['status'], 'awaiting_review')
+        (C.project(self.root, ident)/'runs'/fields['run']/'source/source.3mf').write_bytes(b'edited')
+        self.assertEqual(self.request(endpoint)[0], 400)
+
+    @unittest.skipUnless(__import__('importlib.util').util.find_spec('numpy'), 'Needs numpy')
+    def test_preview_reads_face_colors_not_thumbnail(self):
+        from tests.test_recolor import cube
+        from fdm.recolor import compile_paint
+        from fdm.web.paint_preview import paint_data
+        source = cube(self.root/'example.3mf')
+        with self.assertRaises(ValueError):
+            paint_data(source, preview=True)
+        dest = self.root/'painted.3mf'
+        compile_paint(source, dest, [1, 1] + [2]*10)
+        glb = paint_data(dest, preview=True)
+        magic, version, length, size = struct.unpack_from('<4sIII', glb)
+        self.assertEqual((magic, version, length), (b'glTF', 2, len(glb)))
+        doc = json.loads(glb[20:20 + size])
+        offset = 28 + size + doc['bufferViews'][1]['byteOffset']
+        self.assertEqual(struct.unpack_from('<3f', glb, offset), (1, 0, 0))
+        self.assertEqual(struct.unpack_from('<3f', glb, offset + 6*12), (0, 0, 1))
+
     def test_bootstrap_and_read_only_session(self):
         code, body, _ = self.request('/api/bootstrap')
         self.assertEqual(code, 200)

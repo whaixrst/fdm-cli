@@ -2,6 +2,7 @@
 import shutil
 import re
 from datetime import datetime, timezone
+from pathlib import Path
 from uuid import uuid4
 from .common import slug, workspace, project, dump, load
 from .artifact import safe, sha
@@ -13,23 +14,34 @@ PROJECT_AGENT = template_text('project', 'AGENTS.md')
 REQUEST_ID = re.compile(r'[0-9a-f]{32}')
 
 def new(a):
-    w=workspace()
+    p = create_project(workspace(), a)
+    print(f'Created {a.series}/{a.name}: {p}')
+
+
+def create_project(w, a, *, pipeline=None):
+    """Create a project without starting a run or changing workspace defaults."""
     series=slug(a.series)
     name=slug(a.name)
-    p=w/'projects'/series/name
+    p=safe(w, Path('projects') / series / name)
     if p.exists():
         raise ValueError(f'Project directory already exists: {p}')
     p.mkdir(parents=True)
-    for d in ('references/original','references/views','assets/approved','runs','releases','notes'):
-        (p/d).mkdir(parents=True)
-    data = template_json('project', 'design.json')
-    data.update(id=f'{series}/{name}', title=a.title or name, route=a.route)
-    dump(p/'design.json', data)
-    install_file('project', 'AGENTS.md', p/'AGENTS.md')
-    from .session import ensure
-    ensure(p)
+    try:
+        for d in ('references/original','references/views','assets/approved','runs','releases','notes'):
+            (p/d).mkdir(parents=True)
+        data = template_json('project', 'design.json')
+        data.update(id=f'{series}/{name}', title=a.title or name, route=a.route)
+        if pipeline is not None:
+            dump(p/'pipeline.json', pipeline)
+        dump(p/'design.json', data)
+        install_file('project', 'AGENTS.md', p/'AGENTS.md')
+        from .session import ensure
+        ensure(p)
+    except Exception:
+        shutil.rmtree(p, ignore_errors=True)
+        raise
     event('project.created',project_id=f'{series}/{name}',route=a.route)
-    print(f'Created {series}/{name}: {p}')
+    return p
 
 def new_run(a):
     r = create_run(workspace(), a.project, a.route, request_id=getattr(a, 'request_id', None))

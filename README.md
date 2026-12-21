@@ -82,6 +82,12 @@ fdm resume examples/panda --run $RUN_ID --until plan --verbose
 
 如方案返回 `no_change`，表示闭合单壳通过指定 Profile 的保守筛查，原始 GLB 会逐字节保留并重新扫描；`manual_required` 则表示现有证据不足或没有适用处理方式。**CLI 会保留分析产物并阻断不合格的交付**，不以跳过复检代替验证。
 
+### 增量执行与重新配色
+
+使用 `fdm impact PROJECT --run ID --stage STAGE` 查看目标依赖和下游影响。使用 `fdm run PROJECT --run ID --target STAGE` 仅执行该阶段及所需依赖，仍须通过人工关卡。旧的 `--until` 行为保持不变。
+
+标准上色项目确认源工程后，可在 Web 选择「基于此版本重新配色」，复用冻结的原件和参考图，并保留历史版本。详见[配色分支与回退](docs/recolor.md)。
+
 ### 项目会话与恢复
 
 每个 Project 有独立的持久 Session，保留当前 Run、历史 Run、阶段进度和备注。重新打开 PowerShell 后直接恢复：

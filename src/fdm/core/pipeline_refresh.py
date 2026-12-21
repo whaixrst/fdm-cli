@@ -20,7 +20,7 @@ _STRUCTURAL = ('kind', 'depends_on', 'inputs', 'outputs')
 _REFRESHABLE = ('failed', 'pending')
 
 
-def write_refreshed_snapshot(workspace, project, run, manifest, archive_root, *, preserve=None):
+def write_refreshed_snapshot(workspace, project, run, manifest, archive_root, *, preserve=None, check_structure=False):
     """Freeze the project's current Pipeline into this Run, archiving the previous snapshot.
 
     Stage inventory must stay identical; structural Pipeline changes need a new Run.
@@ -30,6 +30,13 @@ def write_refreshed_snapshot(workspace, project, run, manifest, archive_root, *,
     new_pipe = resolved_pipeline(workspace, project, manifest['route'])
     if set(new_pipe['stages']) != set(manifest['stages']):
         raise ValueError('Pipeline stage inventory changed; create a new Run instead')
+    if check_structure:
+        # Validate the merged graph before touching the archived evidence.
+        frozen = C.load(safe(run, 'pipeline.snapshot.json'))
+        for name, config in new_pipe['stages'].items():
+            previous = frozen['stages'][name]
+            if any(config.get(key) != previous.get(key) for key in _STRUCTURAL):
+                raise ValueError('Pipeline structural change requires a new Run: ' + name)
     snapshot_path = safe(run, 'pipeline.snapshot.json')
     old_snapshot = snapshot_path.read_bytes() if snapshot_path.is_file() else None
     if old_snapshot is not None:

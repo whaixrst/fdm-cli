@@ -1006,6 +1006,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/projects':
                 return self.send_json(create_web_project(root, data))
             project = project_path(root, data['project'])
+            if path == '/api/recolor-impact':
+                from ..core.changes import preview
+                return self.send_json(preview(project, data['run'], 'color-plan'))
+            if path == '/api/fork-recolor':
+                from ..core.changes import fork_recolor
+                result = fork_recolor(root, data['project'], data['run'],
+                                      data['base_sha256'], data['request_id'])
+                return self.mutation_receipt(project, run_id=result.name)
             if path == '/api/new-run':
                 result = create_run(root, data['project'], request_id=data.get('request_id'))
                 job = continuation_job(root, data['project'], result.name) if data.get('start') is True else None

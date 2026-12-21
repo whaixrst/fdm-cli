@@ -1,6 +1,5 @@
 """Minimum triangle validity for 3MF and STL, not a manifold/printability proof."""
 import math
-import re
 import struct
 
 
@@ -84,16 +83,7 @@ def stl_triangles(p,size):
     return count
 
 
-# Strip comments, allow line numbers and compact words (G1X2E0.5).
-_MOTION=re.compile(r'^\s*(?:N\d+\s*)?G0?[01](?=\s|[A-Z]|$)',re.I)
-_EXTRUSION=re.compile(r'E\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?=\s|[A-Z*]|$)',re.I)
-
-
-def has_extrusion(stream):
-    for raw in stream:
-        line=raw.decode('ascii',errors='replace').split(';',1)[0]
-        line=re.sub(r'\([^)]*\)','',line)
-        match=_MOTION.match(line)
-        if match and _EXTRUSION.search(line[match.end():]):
-            return True
-    return False
+def has_extrusion(stream, *, bambu_profile=False):
+    from ..slicing.motion import MAX_GCODE_BYTES, scan_plate
+    metrics, _ = scan_plate(stream, MAX_GCODE_BYTES, 65535, bambu_profile)
+    return metrics['positive_extrusion_moves'] > 0

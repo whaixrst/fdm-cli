@@ -148,6 +148,17 @@ class WebDashboard(unittest.TestCase):
         self.assertEqual(data['run_references']['items'][0]['path'], 'views/front.png')
         self.assertEqual(data['session']['progress']['total'], 6)
         self.assertEqual(data['session']['progress']['stages'][0]['status'], 'awaiting_review')
+        self.assertEqual(self.post_json('/api/approve', dict(fields, stage='source'))[0], 200)
+        code, impact = self.post_json('/api/recolor-impact', fields)
+        self.assertEqual(code, 200, impact)
+        payload = dict(fields, request_id='a'*32, base_sha256=impact['base_sha256'])
+        code, branch = self.post_json('/api/fork-recolor', payload)
+        self.assertEqual(code, 200, branch)
+        self.assertNotEqual(fields['run'], branch['run_id'])
+        self.assertEqual(self.post_json('/api/fork-recolor', payload)[1]['run_id'], branch['run_id'])
+        child = C.load(C.project(self.root, ident)/'runs'/branch['run_id']/'manifest.json')
+        self.assertEqual(child['stages']['source']['status'], 'awaiting_review')
+        self.assertEqual(child['stages']['color-plan']['status'], 'pending')
         (C.project(self.root, ident)/'runs'/fields['run']/'source/source.3mf').write_bytes(b'edited')
         self.assertEqual(self.request(endpoint)[0], 400)
 
@@ -413,13 +424,21 @@ class WebDashboard(unittest.TestCase):
                                     {'project': 'panda/huahua', 'run': '../other'})
         self.assertEqual(code, 400, body)
 
-    def pause_manual_plan(self):
+    def pause_manual_plan(self, *, independent=False):
         from fdm.core.v3 import check_outputs
         from fdm.resources import __file__ as resources
         from tests.test_run_visibility import source_glb
         template = (Path(resources).parent /
                     'templates/workspace/workflows/pipelines/operators.v3.json')
-        C.dump(self.project / 'pipeline.json', C.load(template))
+        config = C.load(template)
+        if independent:
+            stages = config['stages']
+            review = stages.pop('review')
+            stages['notes'] = {'kind': 'manual', 'depends_on': [], 'outputs': [
+                {'path': 'notes.md', 'role': 'notes', 'format': 'md', 'units': 'unitless'}]}
+            review['depends_on'].append('notes')
+            stages['review'] = review
+        C.dump(self.project / 'pipeline.json', config)
         with contextlib.redirect_stdout(__import__('io').StringIO()):
             self.assertEqual(cli.main(['new-run', 'panda/huahua']), 0)
         run = sorted(path for path in (self.project / 'runs').iterdir()
@@ -447,6 +466,23 @@ class WebDashboard(unittest.TestCase):
         manifest['status'] = 'paused'
         C.dump(run / 'manifest.json', manifest)
         return run
+
+    def test_repair_preserves_independent_branch_after_source(self):
+        from fdm.core.geometry_repair import submit_repaired_source
+        from tests.test_run_visibility import source_glb
+        run = self.pause_manual_plan(independent=True)
+        note = self.root / 'notes.md'
+        note.write_text('keep this input')
+        self.assertEqual(cli.main(['import', 'panda/huahua', '--run', run.name,
+                                  'notes', str(note)]), 0)
+        prior = C.load(run / 'manifest.json')['stages']['notes']
+        candidate = self.root / 'candidate.glb'
+        candidate.write_bytes(source_glb('r'))
+        submit_repaired_source(self.root, 'panda/huahua', run.name, candidate)
+        current = C.load(run / 'manifest.json')
+        self.assertEqual(current['stages']['notes'], prior)
+        self.assertEqual((run / 'notes/notes.md').read_bytes(), note.read_bytes())
+        self.assertEqual(current['stages']['analyze']['status'], 'pending')
 
     def test_repair_source_confirms_auto_detected_candidate_in_place(self):
         from tests.test_run_visibility import source_glb

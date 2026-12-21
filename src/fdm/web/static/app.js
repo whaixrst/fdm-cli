@@ -178,6 +178,8 @@ function renderDashboard(){
   $("#nextAction").textContent=confirm?"查看并确认":waiting&&state.focus==="color-plan"?"配置耗材颜色":actionLabel(data.next?.action);
   $("#nextAction").title=data.next?.reason||"";
   $("#stageCounter").textContent=state.groups.length+" 个阶段";
+  $("#forkRecolor").classList.toggle("is-hidden",state.route!=="recolor"||
+    !progress.stages.some(s=>s.id==="source"&&s.status==="approved"));
   renderRunSelector(data);
   renderProgress(progress);
   renderStages(progress);
@@ -1103,6 +1105,38 @@ async function refreshLogs(refresh){
   }catch(e){if(refresh===state.refreshSequence)logs.append(node("p","muted","无法读取日志："+e.message));}
 }
 function newRequestId(){return [...crypto.getRandomValues(new Uint8Array(16))].map(n=>n.toString(16).padStart(2,"0")).join("");}
+async function forkRecolor(){
+  const project=state.project,run=state.session?.active_run;
+  if(!project||!run||state.busy)return;
+  const key=JSON.stringify(["fdm.recolor",$("#workspacePath").textContent,project,run]);
+  const post=(path,data)=>api(path,{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(data)});
+  state.busy=true;
+  try{
+    const pending=sessionStorage.getItem(key);
+    let payload;
+    if(pending){
+      if(!window.confirm("重试上次配色版本创建？已创建的版本会直接返回。"))return;
+      payload=JSON.parse(pending);
+    }else{
+      const impact=await post("/api/recolor-impact",{project,run});
+      if(state.project!==project||state.session?.active_run!==run)return;
+      if(!window.confirm("沿用此版本的原始 3MF 和冻结参考图？新版本需重新确认源工程、配置颜色并切片验收。原版本保持不变。"))return;
+      payload={project,run,base_sha256:impact.base_sha256,request_id:newRequestId()};
+      sessionStorage.setItem(key,JSON.stringify(payload));
+    }
+    const result=await post("/api/fork-recolor",payload);
+    sessionStorage.removeItem(key);
+    if(state.project===project){
+      resetSelection();
+      await refreshSession().catch(()=>toast("请刷新查看配色版本 "+result.run_id,true));
+    }
+    toast("配色版本已创建："+result.run_id);
+  }catch(e){
+    if(e.status===400)sessionStorage.removeItem(key);
+    toast("重新配色未完成："+e.message,true);
+  }finally{state.busy=false;}
+}
 async function createRun(){
   if(!state.project||state.busy)return;
   if(state.refs.route==="recolor"&&!state.refs.items.some(i=>i.exists&&!i.invalid)){
@@ -1139,6 +1173,7 @@ async function changeRun(event){
   await selectExistingRun(event.target.value);
 }
 $("#refreshButton").onclick=async()=>{try{await refreshProjects();await refreshSession();toast("已刷新");}catch(e){toast(e.message,true);}};
+$("#forkRecolor").onclick=forkRecolor;
 $("#newRunButton").onclick=createRun;
 $("#runSelect").onchange=changeRun;
 $("#closeDialog").onclick=()=>$("#documentDialog").close();

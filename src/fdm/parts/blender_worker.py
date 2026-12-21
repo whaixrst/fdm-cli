@@ -275,7 +275,6 @@ def _finalize_part(obj, class_id, material, auto, extent_world):
         bpy.ops.object.voxel_remesh()
     _set_single_material(obj, material)
     import bmesh
-    import numpy as np
     bm = bmesh.new()
     try:
         bm.from_mesh(obj.data)

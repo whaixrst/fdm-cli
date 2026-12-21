@@ -15,8 +15,8 @@ from . import common as C
 from .artifact import entries, reject_link, safe, sha
 from .pipeline_refresh import write_refreshed_snapshot
 from .run_view import plan_detail, source_mesh_stage
-from .runtime import load_run, location, lock, now, read_run, save
-from .v3 import stage_order
+from .runtime import load_run, lock, now, read_run, save
+from .changes import scope
 
 SCHEMA = 'fdm.geometry-repair.v1'
 MIN_GLB_BYTES = 20
@@ -250,12 +250,13 @@ def submit_repaired_source(workspace, project_id, run_id, glb_path=None, *, allo
             archive_root.mkdir(parents=True)
             # Refresh the frozen Pipeline from the current project config, keeping
             # the previous snapshot in the attempt archive.
-            new_pipe, previous_pipeline_sha = write_refreshed_snapshot(
-                workspace, project, run, manifest, archive_root)
-            pipe = new_pipe
             stage = source_mesh_stage(pipe)
-            order = stage_order(pipe)
-            downstream = order[order.index(stage) + 1:]
+            _, affected = scope(pipe, stage)
+            preserve = {key: config for key, config in pipe['stages'].items()
+                        if key not in affected}
+            _, previous_pipeline_sha = write_refreshed_snapshot(
+                workspace, project, run, manifest, archive_root, preserve=preserve, check_structure=True)
+            downstream = affected[1:]
             old_source_sha = _source_digest(run, stage) or source_digest(manifest)
             previous_stages = {}
             previous_stages[stage] = copy.deepcopy(manifest['stages'][stage])

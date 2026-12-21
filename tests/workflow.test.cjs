@@ -36,3 +36,34 @@ test('paint pipeline and blocked plans retain the current operation',()=>{
   const blocked=workflowGroups({current_stage:'plan',stages:[{id:'plan',status:'done'}]},'reconstruction',true);
   assert.equal(blocked[0].done,false);
 });
+
+test('recolor branch submits frozen baseline and retries a lost response with the same ID',async()=>{
+  const store=new Map(), calls=[];
+  const browser=vm.createContext({
+    document:{querySelector:()=>({textContent:'fixture'}),addEventListener(){}},
+    window:{confirm:()=>true},
+    sessionStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},
+    calls
+  });
+  vm.runInContext(read('workflow.js')+'\n'+read('app.js')+`
+    state.project='misc/test';
+    state.session={active_run:'base'};
+    toast=()=>{};
+    newRequestId=()=>'a'.repeat(32);
+    resetSelection=()=>{};
+    refreshSession=async()=>{};
+    api=async(url,opts)=>{
+      calls.push([url,JSON.parse(opts.body)]);
+      if(url==='/api/recolor-impact')return {base_sha256:'digest'};
+      if(calls.length===2)throw new Error('lost response');
+      return {run_id:'child'};
+    };`,browser);
+  await browser.forkRecolor();
+  assert.equal(store.size,1);
+  await browser.forkRecolor();
+  assert.equal(store.size,0);
+  assert.equal(calls.length,3);
+  assert.equal(calls[1][0],'/api/fork-recolor');
+  assert.equal(calls[1][1].base_sha256,'digest');
+  assert.deepEqual(calls[1],calls[2]);
+});

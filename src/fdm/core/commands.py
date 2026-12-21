@@ -102,9 +102,17 @@ def register(sp):
         p.add_argument('--run',required=True)
         p.set_defaults(fn=fn)
         return p
+    from .changes import impact_command, fork_command
+    p = cmd('impact', impact_command, 'Preview declared dependencies and downstream impact as JSON')
+    p.add_argument('--stage', required=True)
+    p = cmd('fork-recolor', fork_command, 'Branch a frozen recolor source for a new color plan')
+    p.add_argument('--base-sha256', required=True, help='Manifest digest from impact')
+    p.add_argument('--request-id', required=True, help='32 lowercase hex characters for idempotency')
     for name in ('run','resume'):
         p=cmd(name,execute,'Execute pending stages; stop at manual gates')
-        p.add_argument('--until',help='Stop after stage ID (v2 aliases or v3 stage name)')
+        goal = p.add_mutually_exclusive_group()
+        goal.add_argument('--target', help='Execute only this stage and its dependencies')
+        goal.add_argument('--until',help='Stop after stage ID (v2 aliases or v3 stage name)')
         p.add_argument('--retry',action='store_true',help='Retry failed external command after verifying it stopped; archives partial outputs')
     p=cmd('slice',lambda a:execute(a,only='slice'),'Run through slicing; respects preceding gates')
     p.add_argument('--retry',action='store_true',help='Retry failed external command after verifying it stopped')

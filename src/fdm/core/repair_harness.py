@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 
 from . import common as C
-from .artifact import reject_link, safe, sha
+from .artifact import safe, sha
 from .diagnostics import event
 from .geometry_repair import REPAIR_MAX_BYTES, _validate_glb, source_digest
 from .pipeline import pipeline

@@ -104,3 +104,28 @@ recolor 写入面级 paint_color；不重建/重网格化、不改变顶点、�
 实现依据：[Bambu Studio TriangleSelector](https://github.com/bambulab/BambuStudio/blob/master/src/libslic3r/TriangleSelector.cpp)。
 原生涂装编码采用整面状态，不进行几何细分。CI 的合成网格测试仅验证编码和投影机制，
 Bambu Studio/P3C 的真实多色验收仍待执行。
+
+## 从已有版本重新配色
+
+适用于内置标准 recolor.v3 流程。确认源工程后，可以在 Web 点击「基于此版本重新配色」。新版本复制旧版本冻结的原始 3MF、设计、流程与参考资料，不采用项目待用图片。新版本停在源工程待确认。重新确认原件后，配置并审核新的配色计划。旧面漆、审批、切片和验收结果不会继承。需要更换源工程或参考图时使用「新建版本」。
+
+PowerShell 下可通过同一接口预检并创建分支。先将变量换成已有项目和版本。
+
+```powershell
+$project = "examples/paint"
+$base = "<已有 Run ID>"
+$impact = fdm impact $project --run $base --stage color-plan | ConvertFrom-Json
+$impact.affected
+$request = [guid]::NewGuid().ToString("N")
+$child = fdm fork-recolor $project --run $base --base-sha256 $impact.base_sha256 --request-id $request | ConvertFrom-Json
+fdm status $project
+```
+
+如果响应丢失，使用原请求 ID 和原摘要重试最后的 fork-recolor 命令。基线发生变化时重新预检。新分支的 manifest.recolor_base 记录父 Run 和摘要。按上文完成 source 和 color-plan 两次人工确认后，可单独运行上色。
+
+```powershell
+fdm run $project --run $child.run_id --target recolor
+fdm session $project --use $base
+```
+
+最后一行切回旧版本，保留新分支。版本选择不会复原同一 Run 内的任意历史操作。发布前仍需实际切片、逐盘审计和人工验收。

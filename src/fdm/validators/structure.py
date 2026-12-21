@@ -48,9 +48,11 @@ def check_file(p,package=False,sliced=False):
                     gcodes=[n for n in names if n.lower().endswith('.gcode')]
                     if not gcodes:
                         raise ValueError('no embedded G-code')
+                    from ..slicing.motion import supports_bambu_controls
+                    bambu_profile = supports_bambu_controls(z)
                     for name in gcodes:
                         with z.open(name) as stream:
-                            if not has_extrusion(stream):
+                            if not has_extrusion(stream, bambu_profile=bambu_profile):
                                 raise ValueError('G-code contains no extrusion motion: '+name)
         elif ext=='.stl':
             result['triangles']=stl_triangles(p,result['bytes'])

@@ -8,3 +8,4 @@
 - 不提交个人参考图、模型资产、运行产物、本机配置或凭据。
 - 每次修改运行 python -m unittest discover -s tests -v，并检查安装后的 fdm --help / --version。
 - 不降低质量标准掩盖算法不足；记录已知缺陷和实机验证边界。
+- 增量执行保留 --until 兼容性，--target 仅使用已声明依赖。配色分支须校验冻结输入、保留来源和请求幂等，禁止继承审批或切片回执。修改前端时运行 node --test tests/workflow.test.cjs。

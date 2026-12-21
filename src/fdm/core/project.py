@@ -50,7 +50,7 @@ def new_run(a):
     return r
 
 
-def create_run(w, ident, route=None, *, request_id=None, locked=False):
+def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_base=None):
     """Freeze once under the same writer lock used by reference uploads.
 
     The lock is not reentrant. Pass locked=True only when the caller already
@@ -71,6 +71,8 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False):
                 if old.get('creation_request_id') == request_id:
                     if old.get('requested_route') != route:
                         raise ValueError('Request ID already used with a different route')
+                    if old.get('recolor_base') != recolor_base:
+                        raise ValueError('Request ID already used with a different base')
                     return path.parent
         parent = safe(p, 'runs')
         parent.mkdir(exist_ok=True)
@@ -82,19 +84,29 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False):
         staging.mkdir(parents=True)
         try:
             design_path = staging / 'design.snapshot.json'
-            shutil.copy2(safe(p, 'design.json'), design_path)
-            selected = route or load(design_path)['route']
-            pipe = resolved_pipeline(w, p, selected)
+            if recolor_base is None:
+                shutil.copy2(safe(p, 'design.json'), design_path)
+                selected = route or load(design_path)['route']
+                pipe = resolved_pipeline(w, p, selected)
+                design_hash = sha(design_path)
+            else:
+                from .changes import load_recolor_base, freeze_recolor
+                base_run, old, pipe = load_recolor_base(p, recolor_base)
+                selected = 'recolor'
+                design_hash = old['design_sha256']
             names = stage_order(pipe)
             for stage in names:
                 safe(staging, stage).mkdir()
             manifest = {'schema': 'fdm.run.v2' if is_v3(pipe) else 'fdm.run.v1',
                         'id': stamp, 'project': ident, 'route': selected, 'status': 'created',
-                        'created_at': now(), 'design_sha256': sha(design_path),
+                        'created_at': now(), 'design_sha256': design_hash,
                         'stages': {s: {'status': 'pending', 'artifacts': []} for s in names}}
             if request_id:
                 manifest.update(creation_request_id=request_id, requested_route=route)
-            snapshot(w, p, staging, pipe=pipe, manifest=manifest)
+            if recolor_base is None:
+                snapshot(w, p, staging, pipe=pipe, manifest=manifest)
+            else:
+                freeze_recolor(base_run, old, pipe, staging, manifest, recolor_base)
             staging.rename(r)
         finally:
             if staging.exists():

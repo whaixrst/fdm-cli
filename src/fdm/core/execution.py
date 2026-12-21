@@ -21,14 +21,22 @@ def execute(a,only=None):
     with lock(w):
         w,p,r,m,pipe = get(a)
         recover_transactions(r, m)
-        if getattr(a, 'retry', False):
+        target = getattr(a, 'target', None)
+        if target is not None:
+            from .changes import scope
+            selected, _ = scope(pipe, target)
+            for key, record in m['stages'].items():
+                if key not in selected and (record['status'] in ('running', 'failed')
+                                            or record.get('submission_uncertain')):
+                    raise ValueError('Resolve interrupted stage before targeted execution: ' + key)
+        if getattr(a, 'retry', False) and target is None:
             from .pipeline_refresh import refresh_run_pipeline_locked
             if refresh_run_pipeline_locked(
                     w, p, r, m, pipe, reason='retry failed stage') is not None:
                 m = C.load(r / 'manifest.json')
                 pipe = C.load(r / 'pipeline.snapshot.json')
         until = only or getattr(a,'until',None)
-        order=stage_order(pipe)
+        order = selected if target is not None else stage_order(pipe)
         limit = order.index(stage_name(pipe,until)) if until else len(order)-1
         print(f'FDM | {m["project"]} | Run {r.name}')
         print(f'Progress: {sum(m["stages"][n]["status"] in ("done", "approved", "skipped") for n in order)}/{len(order)} stages')
@@ -141,11 +149,13 @@ def execute(a,only=None):
                     event('run.state', status='blocked', reason='manual_manufacturing_required')
                     return
         m['status']='completed' if all(v['status'] in ('done','approved','skipped') for v in m['stages'].values()) else 'paused'
+        if target is not None and any(v['status'] == 'awaiting_review' for v in m['stages'].values()):
+            m['status'] = 'blocked'
         save(r,m)
         event('run.state',status=m['status'])
         print('\nRun status: ' + m['status'])
         print('  Completed: ' + str(run_snapshot(r, m, pipe)['completed']) +
-              '/' + str(len(order)) + ' stages')
+              '/' + str(len(pipe['stages'])) + ' stages')
         print('  Report: fdm report ' + a.project + ' --run ' + a.run)
         print_progress_table(run_snapshot(r,m,pipe))
 

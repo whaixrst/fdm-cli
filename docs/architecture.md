@@ -217,3 +217,10 @@ workspace/
 ---
 
 [返回 README](../README.md) · [Windows Quickstart](quickstart.md) · [Workflow Registry](workflow-registry.md) · [质量门禁](quality-gates.md)
+
+## 增量执行与配色分支
+
+- core/changes.py 按冻结流程的 depends_on、inputs 计算目标及其祖先、变化阶段及其后代。fdm impact 的 outside_graph_impact 只描述声明的图，不授权复用外部命令的隐式输入。旧 v2 按原有顺序解释。
+- run 和 resume 的 --target 只执行目标所需的子图。--until 保留原来的拓扑前缀语义。目标模式遇到其他分支运行中、失败或提交不确定时暂停。目标模式下 --retry 只重试冻结配置，如需更新请先显式 refresh-pipeline。最终 review 仍依赖所有分支。
+- 原地修复归档受影响的子图，保留其他分支的冻结配置。流程接线、Adapter 种类或输入输出结构变化时需新建 Run。
+- [配色分支](recolor.md) 沿用 Run 的原子发表与幂等机制。更广泛的版本、对话与建模路线见[演进设计提案](agent-harness-design.md)。

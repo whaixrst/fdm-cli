@@ -54,7 +54,7 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 .eyebrow{font-size:10px;font-weight:800;letter-spacing:1.8px;color:#58869e}
 .project-heading h1{margin:7px 0 6px;font-size:29px;letter-spacing:-.7px;color:#1b2f46}
 .project-heading p{margin:0;color:#7b8ba0;font-size:12px}
-.project-actions{display:flex;align-items:end;gap:12px}
+.project-actions{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
 .field-run{display:flex;flex-direction:column;gap:5px;color:#75869a;font-size:11px}
 .field-run select{width:248px;max-width:40vw;border:1px solid #d4dfea;background:#fff;padding:10px 12px;border-radius:9px;color:#28425e;outline:none}
 .button{border:1px solid #d8e2ec;background:white;border-radius:9px;padding:10px 15px;font-weight:650;color:#37536d;white-space:nowrap}

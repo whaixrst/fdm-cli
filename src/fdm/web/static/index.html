@@ -67,7 +67,7 @@
             <label>项目目录名（可留空自动生成）<input name="name" maxlength="63" placeholder="例如，huahua"></label>
             <label>系列目录<input name="series" value="misc" required maxlength="63"></label>
             <label id="preset">建模方式<select name="preset">
-              <option value="manual">导入 GLB，使用新版模型优化流程</option>
+              <option value="manual">本地轮廓候选或导入 GLB，使用新版模型优化流程</option>
               <option value="comfy">ComfyUI 四视图建模（需注册 Pixal3D 工作流）</option>
               <option value="workspace">使用工作空间流程（需自行配置自动建模）</option>
             </select></label>
@@ -124,6 +124,26 @@
             <div class="section-heading"><h2>参考素材</h2></div>
             <div id="referenceDetails"></div>
           </section>
+
+          <details id="candidatePanel" class="details-card is-hidden">
+            <summary>生成与比较候选模型</summary>
+            <p>请上传同尺寸的正方形透明 PNG，主体在各方向使用相同的比例和高度。拉伸仅使用正面建模，其余勾选视图用于比较。轮廓求交需要正背方向和侧面各至少一张。</p>
+            <div class="action-row candidate-tools">
+              <select id="draftEngine" aria-label="建模方式">
+                <option value="extrude">正面轮廓拉伸</option>
+                <option value="hull">多视图轮廓求交</option>
+                <option value="run">收录当前版本已完成的 GLB</option>
+              </select>
+              <label id="draftDepthLabel">厚度占画幅 <input id="draftDepth" type="number" value="25" min="5" max="100"> %</label>
+              <span id="draftViews"></span>
+              <button id="buildDraft" class="button primary">生成候选</button>
+              <button id="reloadDrafts" class="button">刷新列表</button>
+            </div>
+            <p id="draftStatus" class="hint" role="status"></p>
+            <div id="draftList"></div>
+            <p>轮廓交并比（IoU）仅衡量投影形状。深灰为重合，红色为缺失，青色为多出。请结合三维预览核对细节与材质。</p>
+            <div id="draftCompare"></div>
+          </details>
 
           <div id="cadNotice" class="details-card is-hidden">
             <h2>圆形变径转接头</h2>

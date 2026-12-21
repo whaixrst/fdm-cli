@@ -20,6 +20,14 @@ _STRUCTURAL = ('kind', 'depends_on', 'inputs', 'outputs')
 _REFRESHABLE = ('failed', 'pending')
 
 
+def _pipeline_for_refresh(workspace, project, run, manifest):
+    # Choosing a draft explicitly forks into a standalone operators graph.
+    # The active project's generation engine may use a different graph.
+    if manifest.get('candidate_id'):
+        return C.load(safe(run, 'pipeline.snapshot.json'))
+    return resolved_pipeline(workspace, project, manifest['route'])
+
+
 def write_refreshed_snapshot(workspace, project, run, manifest, archive_root, *, preserve=None, check_structure=False):
     """Freeze the project's current Pipeline into this Run, archiving the previous snapshot.
 
@@ -27,7 +35,7 @@ def write_refreshed_snapshot(workspace, project, run, manifest, archive_root, *,
     ``preserve`` keeps frozen old configs for stages that are not being refreshed.
     """
     previous_hash = manifest.get('pipeline_sha256')
-    new_pipe = resolved_pipeline(workspace, project, manifest['route'])
+    new_pipe = _pipeline_for_refresh(workspace, project, run, manifest)
     if set(new_pipe['stages']) != set(manifest['stages']):
         raise ValueError('Pipeline stage inventory changed; create a new Run instead')
     if check_structure:
@@ -119,7 +127,7 @@ def _changed_stages(old_pipe, new_pipe, manifest, *, strict):
 
 
 def _refresh_locked(workspace, project, run, manifest, pipe, *, reason, allow_no_change, strict=True):
-    new_pipe = resolved_pipeline(workspace, project, manifest['route'])
+    new_pipe = _pipeline_for_refresh(workspace, project, run, manifest)
     changed, preserve = _changed_stages(pipe, new_pipe, manifest, strict=strict)
     if not changed:
         if allow_no_change:

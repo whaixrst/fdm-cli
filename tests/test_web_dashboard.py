@@ -126,6 +126,27 @@ class WebDashboard(unittest.TestCase):
                 self.assertEqual(pipe['stages']['generate']['kind'], 'comfy')
         self.assertEqual((self.project/'pipeline.json').read_bytes(), original)
 
+    def test_reference_candidate_creation_preview_and_selection(self):
+        from test_candidates import EXTRAS, reference_fixture
+        if not EXTRAS:
+            self.skipTest('Requires reference extras')
+        reference_fixture(self.project / 'references/original')
+        fields = dict(project='panda/huahua', engine='hull', views=['front', 'left'])
+        self.assertEqual(self.post_json('/api/candidate-create', fields, token=False)[0], 403)
+        self.assertEqual(self.post_json('/api/candidate-create', dict(fields, engine='external'))[0], 400)
+        status, result = self.post_json('/api/candidate-create', fields)
+        self.assertEqual(status, 200, result)
+        key = dict(project=fields['project'], id=result['id'])
+        url = '/api/candidate-file?' + urlencode(key)
+        self.assertEqual(self.request(url+'&file=design.json')[0], 400)
+        self.assertEqual(self.request(url+'&file=source.glb')[1][:4], b'glTF')
+        self.assertEqual(self.request(url+'&file=left.png')[1][:4], b'\x89PNG')
+        self.assertEqual(self.post_json('/api/candidate-select', key)[0], 400)
+        code, selected = self.post_json('/api/candidate-select', dict(key, request_id=uuid4().hex))
+        self.assertEqual(code, 200, selected)
+        self.assertEqual(selected['session']['active_run'], selected['run_id'])
+        self.assertEqual(selected['session']['progress']['stages'][0]['status'], 'awaiting_review')
+
     def test_cad_preview_and_explicit_creation(self):
         from test_cad import BRIEF
         payload = dict(title='转接头', name='duct', route='text', text_kind='engineering', brief=BRIEF)

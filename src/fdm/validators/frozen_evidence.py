@@ -39,4 +39,18 @@ def verify_frozen_evidence(root, manifest, pipe):
     evidence = frozen_evidence(manifest, pipe)
     for item in evidence:
         check_evidence_file(root, item)
+    if manifest.get('candidate_id'):
+        from ..core.common import load
+        receipt = safe(root, 'inputs/candidate.json')
+        if sha(receipt) != manifest['candidate_id']:
+            raise ValueError('Candidate selection changed')
+        source = load(receipt)
+        if (source['project'] != manifest['project'] or source['files']['design.json'] != manifest['design_sha256']
+                or any(sha(safe(root, name)) != value for name, value in source['files'].items()
+                       if name.startswith('inputs/'))):
+            raise ValueError('Candidate reference or design mismatch')
+        repairs = manifest.get('repair_history')
+        original = (repairs[0]['previous_source_sha256'] if repairs else sha(safe(root, 'generate/source.glb')))
+        if original != source['files']['source.glb']:
+            raise ValueError('Candidate geometry does not match the original selection')
     return evidence

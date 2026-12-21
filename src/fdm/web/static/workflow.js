@@ -153,7 +153,7 @@ function bindWorkflow(){
     };
     $("#routeHelp").textContent=route==="recolor"?
       "请准备未切片的单网格拓竹工程。按图上色需先上传对齐的透明参考图。已有整面涂装的工程可跳过图片，直接选择局部改色。":
-      "先创建项目并准备素材。使用默认流程时，需自行生成并导入 GLB 模型。";
+      "可上传正方形透明 PNG 生成轮廓候选，或自行导入 GLB。ComfyUI 需配置匹配的工作流。";
     if(route==="text")form.elements.text_kind.onchange();
     dialog.showModal();
   };

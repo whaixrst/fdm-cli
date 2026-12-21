@@ -83,3 +83,10 @@ test('CAD has its own measurement and design review stages',()=>{
   assert.deepEqual(Array.from(rows,g=>g.name),['生成实体','复测尺寸','设计确认']);
   assert.ok(rows[1].active);
 });
+test('candidate scores require matching projections and frozen reference bytes',()=>{
+  const a={views:['front'],quality:{projection:'registered'},files:{'inputs/original/front.png':'a'}};
+  assert.equal(context.sameProjection(a,a),true);
+  assert.equal(context.sameProjection(a,{...a,views:['left']}),false);
+  assert.equal(context.sameProjection(a,{...a,files:{'inputs/original/front.png':'b'}}),false);
+  assert.equal(context.sameProjection(a,{...a,quality:{projection:'centered-max-axis'}}),false);
+});

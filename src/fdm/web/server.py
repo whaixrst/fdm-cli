@@ -853,6 +853,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                        'version': '1.0'})
             if path == '/api/projects':
                 return self.send_json({'projects': list_projects(root)})
+            if path in ('/api/candidates', '/api/candidate-file'):
+                from ..core.candidates import inventory, read
+                project = project_path(root, q['project'])
+                if path == '/api/candidates':
+                    return self.send_json({'items': inventory(project)})
+                folder, record = read(project, q['id'], verify=False)
+                name = q['file']
+                if name not in ('source.glb', *(v+'.png' for v in record['views'])):
+                    raise ValueError('Invalid candidate preview')
+                mime = 'model/gltf-binary' if name == 'source.glb' else 'image/png'
+                return self.send_file(safe(folder, name), mime, expected_sha=record['files'][name])
             if path == '/api/versions':
                 from ..core.versions import list_versions
                 project = project_path(root, q['project'])
@@ -1093,6 +1104,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/projects':
                 return self.send_json(create_web_project(root, data))
             project = project_path(root, data['project'])
+            if path == '/api/candidate-create':
+                from ..core.candidates import create
+                if data['engine'] not in ('extrude', 'hull', 'smooth', 'run'):
+                    raise ValueError('Invalid draft engine')
+                result = create(root, data['project'], engine=data['engine'], views=data.get('views'),
+                                depth=data.get('depth'), parent=data.get('parent'),
+                                top=data.get('top'), run_id=data.get('run'))
+                return self.send_json(result)
+            if path == '/api/candidate-select':
+                if not data.get('request_id') or not data.get('id'):
+                    raise ValueError('Candidate and request ID required')
+                result = create_run(root, data['project'], candidate_id=data['id'], request_id=data['request_id'])
+                return self.mutation_receipt(project, run_id=result.name)
             if path in ('/api/cad-preview', '/api/cad-create'):
                 from ..core.cad import available, prepare
                 if C.load(safe(project, 'design.json')).get('text_kind') != 'engineering':

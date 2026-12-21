@@ -178,6 +178,7 @@ function renderDashboard(){
   const engineering=cad&&!data.active_run;
   $("#newRunButton").classList.toggle("is-hidden",cad);
   $("#referencePanel").classList.toggle("is-hidden",cad);
+  setupCandidates();
   if(cad)renderCad();
   $("#dashboard").classList.toggle("engineering",engineering);
   $("#cadNotice").classList.toggle("is-hidden",!cad);
@@ -1471,4 +1472,126 @@ async function renderDimensions(container,artifact){
     add(box,table,node("p","hint","STL 采用顶点测量，不包含弦高误差和打印收缩。"));
     renderArtifact(box,artifact);
   }catch(e){box.append(node("p","hint warning",e.message));}
+}
+
+const engineNames={extrude:"正面拉伸",hull:"轮廓求交",run:"版本模型",external:"外部模型",smooth:"顶部平滑"};
+let library=null;
+function setupCandidates(){
+  const panel=$("#candidatePanel");
+  const enabled=state.refs.route==="reconstruction"&&!state.dialogue?.text_kind;
+  panel.classList.toggle("is-hidden",!enabled);
+  if(library?.project===state.project&&enabled)return;
+  library?.dispose();
+  library=null;
+  panel.open=false;
+  if(!enabled)return;
+  const project=state.project,engine=$("#draftEngine"),status=$("#draftStatus");
+  const list=clear($("#draftList")),compare=clear($("#draftCompare")),views=clear($("#draftViews"));
+  const build=$("#buildDraft"),reload=$("#reloadDrafts");
+  let items=[],chosen=[],controllers=[],generation=0,busy=false;
+  const dispose=()=>{generation++;controllers.forEach(c=>c.dispose());controllers=[];clear(compare);};
+  const self=library={project,dispose};
+  const post=(url,body)=>api(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({project,...body})});
+  const file=(id,name)=>"/api/candidate-file?"+params({project,id,file:name});
+  const label=c=>engineNames[c.origin.engine]+" · "+c.id.slice(0,8);
+  const controls=["front","left","back","right"].map(v=>{
+    const box=node("input");box.type="checkbox";box.value=v;box.checked=v==="front";
+    views.append(add(node("label"),box,node("span","",SIDES[v])));
+    return box;
+  });
+  function update(){
+    $("#draftDepthLabel").hidden=engine.value!=="extrude";
+    build.textContent=engine.value==="run"?"收录当前版本":"生成候选";
+  }
+  engine.value="extrude";engine.onchange=update;update();
+  async function action(task){
+    if(busy||state.busy||runningJob())return;
+    busy=build.disabled=reload.disabled=true;
+    status.textContent="正在处理候选…";
+    try{
+      await task();
+    }catch(e){if(library===self)status.textContent=e.message;}
+    finally{busy=false;if(library===self)build.disabled=reload.disabled=false;}
+  }
+  async function load(pair){
+    const data=await api("/api/candidates?"+params({project}));
+    if(library!==self||!panel.open)return;
+    items=data.items.filter(c=>!c.invalid);
+    chosen=(pair||chosen).filter(id=>items.some(c=>c.id===id));
+    status.textContent=items.length+" 个候选，可同时比较两个。"+
+      (items.length===data.items.length?"":"存在损坏的候选记录。");
+    render();
+  }
+  async function generate(body){
+    const c=await post("/api/candidate-create",body);
+    if(library!==self)return;
+    await load([...new Set([body.parent||chosen.at(-1),c.id])].filter(Boolean));
+  }
+  function render(){
+    dispose();clear(list);
+    const epoch=generation;
+    for(const c of items){
+      const button=node("button","button"+(chosen.includes(c.id)?" primary":""),label(c));
+      button.setAttribute("aria-pressed",String(chosen.includes(c.id)));
+      button.onclick=()=>{
+        chosen=chosen.includes(c.id)?chosen.filter(id=>id!==c.id):[...chosen.slice(-1),c.id];
+        render();
+      };
+      list.append(button);
+    }
+    const pair=chosen.map(id=>items.find(c=>c.id===id));
+    if(pair.length===2&&!sameProjection(pair[0],pair[1]))
+      status.textContent="两个候选的参考图或投影方式不同，请勿直接比较分数。";
+    else if(pair.length)status.textContent="已选 "+pair.length+" 个候选，采用前请核对外观。";
+    for(const c of pair){
+      const card=node("article","action-card"),host=node("div","viewer-host");
+      const url=file(c.id,"source.glb");
+      add(card,node("h3","",label(c)),node("small","",c.quality.triangles+" 面 · "+
+        (c.registered?"按原画幅投影":"居中按最长轴缩放")),host);
+      if(c.origin.parent)card.append(node("p","hint","基于 "+c.origin.parent.slice(0,8)+" 平滑顶部 "+c.origin.top_percent+
+        "%，移动 "+c.origin.moved_vertices+" 个顶点，保护 "+c.origin.protected_triangles+" 个三角面。"));
+      if(c.origin.depth)card.append(node("p","hint","拉伸厚度为画幅的 "+Math.round(c.origin.depth*100)+"%"));
+      const scores=node("div","draft-scores");
+      for(const [v,score] of Object.entries(c.quality.views)){
+        const img=node("img");img.src=file(c.id,v+".png");img.alt=SIDES[v]+"轮廓差异";
+        scores.append(add(node("div"),img,node("small","",SIDES[v]+" "+(100*score.iou).toFixed(1)+"%")));
+      }
+      card.append(scores);
+      if(c.registered){
+        const top=node("input");top.type="number";top.min=5;top.max=75;top.value=25;
+        const edit=node("button","button","平滑并另存");
+        edit.onclick=()=>action(()=>generate({engine:"smooth",parent:c.id,top:Number(top.value)}));
+        card.append(add(node("div","candidate-tools"),add(node("label"),node("span","","顶部 "),top,node("span",""," %")),edit));
+      }
+      const select=node("button","button primary","采用此候选");
+      select.onclick=()=>action(async()=>{
+        if(!window.confirm("使用该候选及其冻结参考图新建标准模型优化版本？将停在 GLB 人工审核，原版本保留。")){
+          status.textContent="已取消采用";return;
+        }
+        const key=JSON.stringify(["fdm.candidate",$("#workspacePath").textContent,project,c.id]);
+        const request_id=sessionStorage.getItem(key)||newRequestId();
+        sessionStorage.setItem(key,request_id);
+        await post("/api/candidate-select",{id:c.id,request_id});
+        sessionStorage.removeItem(key);
+        if(library!==self)return;
+        panel.open=false;
+        await refreshSession();
+        toast("已创建新版本，等待人工审核模型。");
+      });
+      card.append(select);compare.append(card);
+      ensureViewerLib().then(()=>{
+        if(epoch===generation&&library===self)
+          controllers.push(window.FdmViewer.mount(host,{models:[{url,label:label(c)}]}));
+      }).catch(e=>{host.textContent=e.message;});
+    }
+  }
+  panel.ontoggle=()=>{if(panel.open)action(()=>load());else dispose();};
+  reload.onclick=()=>action(()=>load());
+  build.onclick=()=>action(()=>generate({engine:engine.value,run:state.session.active_run,
+    views:controls.filter(x=>x.checked).map(x=>x.value),depth:Number($("#draftDepth").value)/100}));
+  build.disabled=reload.disabled=false;
+}
+function sameProjection(a,b){
+  return a.quality.projection===b.quality.projection&&a.views.length===b.views.length&&
+    a.views.every(v=>b.views.includes(v)&&a.files["inputs/original/"+v+".png"]===b.files["inputs/original/"+v+".png"]);
 }

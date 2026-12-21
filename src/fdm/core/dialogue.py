@@ -146,6 +146,11 @@ def context(workspace, project):
     result.update(schema='fdm.agent.context.v1', design=design, progress=state['progress'],
                   next=state['next'], notes=state['notes'], cad=state.get('cad'), change_set=state.get('change_set'),
                   reply_kinds=list(KINDS), execution_authorized=False)
+    if design['route'] == 'reconstruction' and not design.get('text_kind'):
+        result['candidate_id'] = state.get('candidate_id')
+        from .candidates import inventory
+        result['candidates'] = [{'id': row['id'], 'origin': row['origin'], 'quality': row['quality']}
+                                for row in inventory(project) if not row.get('invalid')]
     from .cad import available
     result['capabilities'] = {'automatic_model_reply': False, 'parametric_cad': available(),
                               'stage_proposal': False, 'local_messages': True}

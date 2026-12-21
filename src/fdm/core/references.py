@@ -67,6 +67,9 @@ def image_requirements(pipe):
     """
     rows = []
     for stage, config in pipe['stages'].items():
+        if config['kind'] == 'silhouette':
+            for view in config['views']:
+                rows.append({'path': 'original/'+view+'.png', 'stage': stage, 'name': view, 'png': True})
         if config['kind'] != 'comfy':
             continue
         spec = config.get('workflow_registry', {}).get('contract', {}).get('inputs', {})

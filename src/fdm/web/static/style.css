@@ -275,3 +275,9 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 .cad-table{width:100%;font-size:13px;font-variant-numeric:tabular-nums;text-align:right}
 .cad-table th:first-child{text-align:left}
 .cad-table :is(td,th){padding:5px 2px}
+#draftList,.candidate-tools,#draftViews,.draft-scores{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.candidate-tools input[type=number]{width:72px}
+#draftCompare{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:14px}
+#draftCompare article{min-width:0}
+.draft-scores img{display:block;width:96px;border-radius:6px}
+.draft-scores,.candidate-tools{margin-block:12px}

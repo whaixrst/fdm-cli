@@ -254,3 +254,11 @@ core/assistant.py 只允许结构化的 answer、clarify 和满足条件的 reco
 `core/cad.py` 解析受限的毫米尺寸描述，预览不修改项目。创建版本时在写锁内重新读取父设计快照并核对参数，独立冻结 `design.snapshot.json`。仅工程类文字项目选择 `reducer.v3.json`。旧的 parametric 路线保留原有管线。
 
 `adapters/cad` 仅调用包内 CadQuery 代码。原始对话和外部生成的脚本均不参与代码执行。cad 和 measure 必须分别执行，禁止手工替换结果。后者通过 `validators/dimensions.py` 独立回读两个导出文件。最终验收与证据包复验会重算测量报告并核对冻结设计和产物摘要。详见[操作说明与测量边界](cad.md)。
+
+### 参考图候选与采用
+
+`adapters/silhouette.py` 支持正面轮廓拉伸和多视图轮廓求交。适配器可在 v3 generate 阶段执行，也可在独立候选暂存目录执行。`core/candidates.py` 负责冻结所选图片和设计、校验已有 Run 或外部模型、按清单摘要原子保存。候选生成不移动活动 Run 指针。Agent 上下文包含候选来源、评估摘要及当前版本的选择记录。
+
+`validators/appearance.py` 计算各方向轮廓 IoU 和差异图。局部修改仅支持本地生成的无材质网格。平滑四次后拒绝翻面或退化，导出并回读 GLB 后逐字节核对索引与受保护三角形的顶点坐标。轮廓分数和局部检查不能替代 DFAM。
+
+显式采用候选时使用标准 operators.v3 流程，保留项目原有生成配置。重试与几何修复使用选中版本冻结的流程，避免切回另一引擎。原始模型、设计、参考图和候选清单在[冻结证据检查](candidates.md)中核对。若发生后续修复，首次修复记录保留原始模型摘要。

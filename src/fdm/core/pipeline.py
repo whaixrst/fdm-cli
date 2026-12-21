@@ -68,8 +68,8 @@ def validate_pipeline(w,d,route, *, resolve_comfy=False):
     for s,c in d['stages'].items():
         if not isinstance(c,dict) or not isinstance(c.get('kind'),str) or c['kind'] not in ADAPTER_KINDS:
             raise ValueError('Unknown adapter: '+s)
-        if c['kind'] == 'cad':
-            raise ValueError('CAD requires Pipeline v3')
+        if c['kind'] in ('cad', 'silhouette'):
+            raise ValueError(c['kind'] + ' requires Pipeline v3')
         equal_size_option(c)
         if 'timeout' in c:
             timeout_seconds(c)

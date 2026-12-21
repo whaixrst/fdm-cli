@@ -72,7 +72,7 @@ def new_run(a):
 
 
 def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_base=None,
-               cad_request=None, cad_parent=None, cad_confirmation=None):
+               cad_request=None, cad_parent=None, cad_confirmation=None, candidate_id=None):
     """Freeze once under the same writer lock used by reference uploads.
 
     The lock is not reentrant. Pass locked=True only when the caller already
@@ -89,6 +89,9 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
         p = safe(w, project(w, ident).relative_to(w))
         from .cad import prepare, available
         design = load(safe(p, 'design.json'))
+        if candidate_id is not None and (design['route'] != 'reconstruction' or design.get('text_kind')
+                                         or recolor_base or route is not None or cad_request is not None):
+            raise ValueError('Select candidates only in reference projects')
         spec = None
         if design.get('text_kind') == 'engineering':
             if route not in (None, 'parametric') or recolor_base or cad_request is None:
@@ -104,7 +107,7 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
                 if old.get('creation_request_id') == request_id:
                     if old.get('requested_route') != route:
                         raise ValueError('Request ID already used with a different route')
-                    if old.get('recolor_base') != recolor_base:
+                    if old.get('candidate_id') != candidate_id or old.get('recolor_base') != recolor_base:
                         raise ValueError('Request ID already used with a different base')
                     if spec is not None and load(safe(path.parent, 'design.snapshot.json')).get('cad') != spec:
                         raise ValueError('Request ID already used with different parameters')
@@ -121,7 +124,12 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
         staging.mkdir(parents=True)
         try:
             design_path = staging / 'design.snapshot.json'
-            if recolor_base is None:
+            if candidate_id is not None:
+                from .candidates import freeze, selected_manifest
+                pipe = freeze(p, candidate_id, staging)
+                selected = 'reconstruction'
+                design_hash = sha(design_path)
+            elif recolor_base is None:
                 if spec:
                     dump(design_path, dict(design, cad=spec))
                 else:
@@ -138,7 +146,7 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
                 design_hash = old['design_sha256']
             names = stage_order(pipe)
             for stage in names:
-                safe(staging, stage).mkdir()
+                safe(staging, stage).mkdir(exist_ok=True)
             manifest = {'schema': 'fdm.run.v2' if is_v3(pipe) else 'fdm.run.v1',
                         'id': stamp, 'project': ident, 'route': selected, 'status': 'created',
                         'created_at': now(), 'design_sha256': design_hash,
@@ -149,7 +157,9 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
                                               affected=names, requires_review=['review'])
             if request_id:
                 manifest.update(creation_request_id=request_id, requested_route=route)
-            if recolor_base is None:
+            if candidate_id is not None:
+                selected_manifest(staging, manifest, candidate_id)
+            elif recolor_base is None:
                 snapshot(w, p, staging, pipe=pipe, manifest=manifest)
             else:
                 freeze_recolor(base_run, old, pipe, staging, manifest, recolor_base)

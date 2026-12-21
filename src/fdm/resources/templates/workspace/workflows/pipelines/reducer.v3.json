@@ -1,0 +1,123 @@
+{
+  "schema": "fdm.pipeline.v3",
+  "route": "parametric",
+  "release_grade": "structural_archive",
+  "stages": {
+    "cad": {
+      "kind": "cad",
+      "depends_on": [],
+      "inputs": [],
+      "outputs": [
+        {
+          "path": "model.step",
+          "role": "solid",
+          "format": "step",
+          "units": "mm"
+        },
+        {
+          "path": "model.stl",
+          "role": "mesh",
+          "format": "stl",
+          "units": "mm"
+        },
+        {
+          "path": "preview.glb",
+          "role": "preview",
+          "format": "glb",
+          "units": "unitless"
+        },
+        {
+          "path": "parameters.json",
+          "role": "parameters",
+          "format": "json",
+          "units": "unitless"
+        },
+        {
+          "path": "rebuild.py",
+          "role": "source-code",
+          "format": "py",
+          "units": "unitless"
+        }
+      ],
+      "operation": "build"
+    },
+    "measure": {
+      "kind": "cad",
+      "depends_on": [
+        "cad"
+      ],
+      "inputs": [
+        {
+          "from_stage": "cad",
+          "role": "solid"
+        },
+        {
+          "from_stage": "cad",
+          "role": "mesh"
+        },
+        {
+          "from_stage": "cad",
+          "role": "preview"
+        },
+        {
+          "from_stage": "cad",
+          "role": "parameters"
+        },
+        {
+          "from_stage": "cad",
+          "role": "source-code"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "dimensions.json",
+          "role": "dimensions",
+          "format": "json",
+          "units": "unitless"
+        }
+      ],
+      "operation": "measure"
+    },
+    "review": {
+      "kind": "manual",
+      "depends_on": [
+        "measure"
+      ],
+      "inputs": [
+        {
+          "from_stage": "cad",
+          "role": "solid"
+        },
+        {
+          "from_stage": "cad",
+          "role": "mesh"
+        },
+        {
+          "from_stage": "cad",
+          "role": "preview"
+        },
+        {
+          "from_stage": "cad",
+          "role": "parameters"
+        },
+        {
+          "from_stage": "cad",
+          "role": "source-code"
+        },
+        {
+          "from_stage": "measure",
+          "role": "dimensions"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "review.md",
+          "role": "review-evidence",
+          "format": "md",
+          "units": "unitless"
+        }
+      ],
+      "description": "Check fit, tolerances and both measurement results. Design archive only."
+    }
+  }
+}

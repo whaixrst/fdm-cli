@@ -53,7 +53,7 @@
             </button>
             <button data-route="text">
               <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 7h38v27H20L9 42v-8H5zM13 16h22M13 24h14"/></svg>
-              <strong>文字描述建模</strong>描述外观、用途或尺寸。艺术模型可导入 GLB，工程模型可先记录参数需求。
+              <strong>文字描述建模</strong>描述外观、用途或尺寸。艺术模型可导入 GLB，工程模型支持圆形变径转接头。
               <b>描述模型 →</b>
             </button>
           </div>
@@ -73,7 +73,7 @@
             </select></label>
             <label id="textKind" hidden>模型类型<select name="text_kind">
               <option value="art">艺术模型 · 摆件、角色、动物</option>
-              <option value="engineering">工程模型 · 转接头、支架、连接件</option>
+              <option value="engineering">工程模型 · 圆形变径转接头</option>
             </select></label>
             <label>建模需求<textarea name="brief" rows="3" maxlength="8000" placeholder="写下尺寸、用途和需要保留的细节"></textarea></label>
             <p id="routeHelp"></p>
@@ -126,8 +126,18 @@
           </section>
 
           <div id="cadNotice" class="details-card is-hidden">
-            <h2>工程建模需求已保存</h2>
-            <p>当前尚未接入参数化 CAD 与尺寸复测。请在对话中补充尺寸、单位、公差和配合要求。系统不会用生成式网格替代工程模型。</p>
+            <h2>圆形变径转接头</h2>
+            <p>两端直筒，中间锥形过渡。尺寸为成品目标值，壁厚沿径向测量。请自行预留配合间隙。</p>
+            <p id="cadCurrent" class="hint"></p>
+            <label class="field">建模需求或修改内容
+              <textarea id="cadText" rows="2" maxlength="2000"></textarea>
+            </label>
+            <div class="action-row">
+              <button id="cadMessage" class="button">填入最近需求</button>
+              <button id="cadPreview" class="button primary">核对尺寸</button>
+              <button id="cadCreate" class="button primary" hidden>确认参数并新建版本</button>
+            </div>
+            <p id="cadResult" class="hint" role="status"></p>
           </div>
           <div class="work-grid">
             <section class="stage-column" aria-label="生产阶段">

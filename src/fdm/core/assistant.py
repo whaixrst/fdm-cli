@@ -116,7 +116,7 @@ def infer(options, state, can_paint):
         '只返回 action 和 text。answer 表示解答，clarify 表示需要澄清。'
         '仅当 can_apply_approved_colors 为 true 且用户要求按已审核方案上色时，选择 recolor。'
         'recolor 仅执行已有方案，不改方案、不生成模型、不切片。'
-        '工程 CAD 未接入。工程连接件需要问清两端内径、外径、插入深度、壁厚、公差和单位，'
+        '工程 CAD 支持圆形变径转接头，输入 A端内径、B端内径、A端插深、B端插深、过渡高度和径向壁厚，逐项标明 mm。工程连接件需要问清两端内径、外径、插入深度、壁厚、公差和单位，'
         '不要猜测尺寸或询问无关电气规格。不能声称已执行、已审核或打印成功。不要提供命令。')
     result = _json(options, '/api/chat', {'model': model, 'stream': False, 'format': schema,
                    'messages': [{'role': 'system', 'content': instructions},

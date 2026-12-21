@@ -71,7 +71,8 @@ def new_run(a):
     return r
 
 
-def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_base=None):
+def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_base=None,
+               cad_request=None, cad_parent=None, cad_confirmation=None):
     """Freeze once under the same writer lock used by reference uploads.
 
     The lock is not reentrant. Pass locked=True only when the caller already
@@ -86,6 +87,17 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
 
     def publish():
         p = safe(w, project(w, ident).relative_to(w))
+        from .cad import prepare, available
+        design = load(safe(p, 'design.json'))
+        spec = None
+        if design.get('text_kind') == 'engineering':
+            if route not in (None, 'parametric') or recolor_base or cad_request is None:
+                raise ValueError('请通过 fdm cad 核对尺寸后使用 --create 创建工程版本')
+            spec = prepare(p, cad_request, cad_parent)
+            if cad_confirmation is not None and spec != cad_confirmation:
+                raise ValueError('参数或基线已变化，请重新预览')
+        elif cad_request is not None or cad_parent is not None:
+            raise ValueError('需要工程类文字建模项目')
         if request_id:
             for path in reversed(runs(p)):
                 old = load(path)
@@ -94,10 +106,11 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
                         raise ValueError('Request ID already used with a different route')
                     if old.get('recolor_base') != recolor_base:
                         raise ValueError('Request ID already used with a different base')
+                    if spec is not None and load(safe(path.parent, 'design.snapshot.json')).get('cad') != spec:
+                        raise ValueError('Request ID already used with different parameters')
                     return path.parent
-        from .dialogue import cad_blocked
-        if cad_blocked(load(safe(p, 'design.json'))):
-            raise ValueError('工程需求已保存，尚未接入参数化 CAD 和尺寸复测，暂不能创建建模版本。')
+        if spec and not available():
+            raise ValueError('请安装工程建模依赖 pip install "fdm-workbench[cad]"')
         parent = safe(p, 'runs')
         parent.mkdir(exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '-' + uuid4().hex[:8]
@@ -109,9 +122,14 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
         try:
             design_path = staging / 'design.snapshot.json'
             if recolor_base is None:
-                shutil.copy2(safe(p, 'design.json'), design_path)
+                if spec:
+                    dump(design_path, dict(design, cad=spec))
+                else:
+                    shutil.copy2(safe(p, 'design.json'), design_path)
                 selected = route or load(design_path)['route']
                 pipe = resolved_pipeline(w, p, selected)
+                if spec and pipe != template_json('workspace', 'workflows/pipelines/reducer.v3.json'):
+                    raise ValueError('工程文字建模仅支持标准变径转接头流程')
                 design_hash = sha(design_path)
             else:
                 from .changes import load_recolor_base, freeze_recolor
@@ -125,6 +143,10 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
                         'id': stamp, 'project': ident, 'route': selected, 'status': 'created',
                         'created_at': now(), 'design_sha256': design_hash,
                         'stages': {s: {'status': 'pending', 'artifacts': []} for s in names}}
+            if spec:
+                manifest['change_set'] = dict(schema='fdm.change.v1', operation='cad',
+                                              parent_run=cad_parent, changed=spec['changed'],
+                                              affected=names, requires_review=['review'])
             if request_id:
                 manifest.update(creation_request_id=request_id, requested_route=route)
             if recolor_base is None:

@@ -19,6 +19,14 @@ def plan(a):
     p=C.project(w,a.project)
     d=C.load(p/'design.json')
     from .dialogue import cad_blocked
+    if d.get('text_kind') == 'engineering':
+        from .session import ensure
+        if (active := ensure(p, persist=False).get('active_run')):
+            from .runtime import load_run
+            run, _, pipe = load_run(p, active)
+            print(json.dumps({'project': a.project, 'design': C.load(run / 'design.snapshot.json'),
+                              'pipeline': pipe}, ensure_ascii=False, indent=2))
+            return
     if cad_blocked(d):
         print(json.dumps({'project': a.project, 'design': d, 'pipeline': None,
                           'blocked': 'cad_unavailable'}, ensure_ascii=False, indent=2))
@@ -98,7 +106,8 @@ def repair(args):
 
 
 def register(sp):
-    from . import dialogue, versions
+    from . import cad, dialogue, versions
+    cad.register(sp)
     dialogue.register(sp)
     versions.register(sp)
     p=sp.add_parser('plan',help='Show design and resolved route plan')

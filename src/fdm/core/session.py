@@ -175,6 +175,8 @@ def view(project, *, root=None, summary=False):
         # Explicit selection can point outside the recent Web window.
         try:
             run, manifest, pipe = load_run(project, state['active_run'], verify_inputs=not summary)
+            if (manifest.get('change_set') or {}).get('operation') == 'cad':
+                result['cad'] = C.load(run / 'design.snapshot.json')['cad']
             if manifest.get('change_set'):
                 result['change_set'] = manifest['change_set']
             if summary and not any(item['id'] == run.name for item in result['runs']):
@@ -193,7 +195,7 @@ def view(project, *, root=None, summary=False):
             result['progress'] = {'completed': 0, 'total': 0, 'status': 'blocked',
                                   'current_stage': None, 'stages': [], 'analysis': None, 'plan': None}
             result['next'] = {'action': 'cad_unavailable', 'requires_human': True,
-                              'reason': '尚未接入参数化 CAD 与尺寸复测，当前只保存需求。'}
+                              'reason': '请核对变径转接头六项毫米尺寸与 CadQuery 安装情况，可用 fdm cad 预览。'}
             return result
         try:
             pipe = pipeline(root if root is not None else C.workspace(), project, design['route'])
@@ -212,6 +214,9 @@ def view(project, *, root=None, summary=False):
                               'run_dir': '(not created)', 'log_dir': '(not created)'}
         result['next'] = {'action': 'create_run', 'requires_human': False,
                           'reason': 'fdm session ' + state['project'] + ' --new-run'}
+        if design.get('text_kind') == 'engineering':
+            result['next'] = {'action': 'configure_cad', 'requires_human': True,
+                              'reason': 'fdm cad ' + state['project'] + ' --create'}
     if result['progress'] is None:
         result['progress'] = {'completed': 0, 'total': 0, 'status': 'unavailable',
                               'current_stage': None, 'stages': [], 'analysis': None, 'plan': None}

@@ -72,6 +72,10 @@ def validate_pipeline(d, route):
             or not d['stages']):
         raise ValueError('Invalid v3 Pipeline schema/route/stages')
     stages = d['stages']
+    if any(isinstance(c, dict) and c.get('kind') == 'cad' for c in stages.values()):
+        from .templates import template_json
+        if d != template_json('workspace', 'workflows/pipelines/reducer.v3.json'):
+            raise ValueError('CAD requires the standard reducer pipeline and independent measurement')
     if 'review' not in stages or stages['review'].get('kind') != 'manual':
         raise ValueError('v3 requires a manual review stage')
     for s, c in stages.items():

@@ -78,3 +78,8 @@ test('local color drafts only read explicit requests bound to the current run',(
     assert.equal(context.regionRequest({...message,text},'child'),null);
   }
 });
+test('CAD has its own measurement and design review stages',()=>{
+  const rows=groups('cad measure review','measure',true,'parametric');
+  assert.deepEqual(Array.from(rows,g=>g.name),['生成实体','复测尺寸','设计确认']);
+  assert.ok(rows[1].active);
+});

@@ -91,6 +91,12 @@ def report(r,m):
             checks['slice_evidence'] = verify_slice_evidence(r, m, pipe)
         except (ValueError, OSError, KeyError, TypeError) as exc:
             issues.append('Slice audit provenance: ' + str(exc))
+    if not issues and v3 and pipe['stages'].get('measure', {}).get('kind') == 'cad':
+        from ..adapters.cad import verify_dimensions
+        try:
+            checks['dimensions'] = verify_dimensions(r, m)
+        except (ValueError, OSError, KeyError, TypeError, RuntimeError) as exc:
+            issues.append('CAD measurement: ' + str(exc))
     if v3 and pipe.get('route') == 'recolor':
         try:
             checks['recolor_evidence'] = verify_recolor_evidence(r, m, pipe)

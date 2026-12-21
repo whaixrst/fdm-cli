@@ -28,7 +28,14 @@ def intent(design):
 
 
 def cad_blocked(design):
-    return design.get('text_kind') == 'engineering'
+    from .cad import available, parse
+    if design.get('text_kind') != 'engineering':
+        return False
+    try:
+        parse(design.get('brief'))
+    except ValueError:
+        return True
+    return not available()
 
 
 def _path(project):
@@ -80,7 +87,7 @@ def conversation(project, *, limit=50):
     pending = rows[-1] if rows and rows[-1]['role'] == 'user' else None
     return {'schema': SCHEMA, 'context_id': token, 'binding': binding,
             'intent': intent(design), 'text_kind': design.get('text_kind'),
-            'brief': design.get('brief'), 'cad_blocked': cad_blocked(design),
+            'brief': design.get('brief'), 'cad_blocked': not binding['run_id'] and cad_blocked(design),
             'count': len(rows), 'messages': rows[-limit:] if limit else rows,
             'pending_id': pending['id'] if pending else None}
 
@@ -137,9 +144,10 @@ def context(workspace, project):
     state = view(project, root=workspace, summary=True)
     design = C.load(safe(project, 'design.json'))
     result.update(schema='fdm.agent.context.v1', design=design, progress=state['progress'],
-                  next=state['next'], notes=state['notes'], change_set=state.get('change_set'),
+                  next=state['next'], notes=state['notes'], cad=state.get('cad'), change_set=state.get('change_set'),
                   reply_kinds=list(KINDS), execution_authorized=False)
-    result['capabilities'] = {'automatic_model_reply': False, 'parametric_cad': False,
+    from .cad import available
+    result['capabilities'] = {'automatic_model_reply': False, 'parametric_cad': available(),
                               'stage_proposal': False, 'local_messages': True}
     from .assistant import settings
     try:

@@ -1,6 +1,8 @@
 "use strict";
 
 const STAGE_META = {
+  cad: {name:"生成实体",brief:"CadQuery",description:"根据六项毫米尺寸生成转接头，保存源文件、STEP、STL 和三维预览。"},
+  measure: {name:"尺寸复测",brief:"STEP / STL",description:"回读圆形截面和网格顶点，检查内外径、径向壁厚、插深、过渡高度和总高。"},
   generate:      {name:"模型生成",     brief:"参考图片 / ComfyUI / source.glb",description:"导入 GLB 或查看自动生成的模型，核对轮廓、比例和细节。"},
   source:        {name:"源 3MF",      brief:"人工导入原始 Bambu 工程",description:"在 Bambu Studio 确认单网格与实际耗材槽后导入原始工程。"},
   "color-plan":  {name:"上色方案",     brief:"配准 / 颜色到耗材槽 / 未决面",description:"选择局部区域或核对参考图投影范围，再指定目标耗材槽。"},
@@ -71,6 +73,7 @@ async function api(url,options={}){
   return response.json();
 }
 function meta(stage){
+  if(stage==="review"&&state.session?.cad)return {name:"设计确认",brief:"配合与尺寸",description:"检查转接头和复测结果。仅归档设计，不含切片或实物验证。"};
   const legacy=legacySteps[stage];
   if(legacy)return {name:legacy[0],description:legacy[1]};
   return STAGE_META[stage]||{name:"自定义步骤",description:"按项目配置执行，步骤标识为 "+stage};
@@ -171,9 +174,13 @@ function renderDashboard(){
   const project=state.projects.find(p=>p.id===state.project);
   const data=state.session,progress=data.progress;
   $("#projectTitle").textContent=project?.title||state.project;
-  const engineering=data.next?.action==="cad_unavailable";
+  const cad=state.dialogue?.text_kind==="engineering";
+  const engineering=cad&&!data.active_run;
+  $("#newRunButton").classList.toggle("is-hidden",cad);
+  $("#referencePanel").classList.toggle("is-hidden",cad);
+  if(cad)renderCad();
   $("#dashboard").classList.toggle("engineering",engineering);
-  $("#cadNotice").classList.toggle("is-hidden",!engineering);
+  $("#cadNotice").classList.toggle("is-hidden",!cad);
   $("#projectSubtitle").textContent=(project?projectLabel(project):state.project)+" · "+data.run_count+" 个版本";
   renderDialogue();
   if(engineering)return;
@@ -370,6 +377,10 @@ function renderDetails(progress){
   const plan=row.artifacts?.find(a=>a.path==="color-plan/color-plan.json");
   if(plan&&state.route==="recolor")renderRegionReview(container,plan);
   renderPreviews(container,row,cfg,progress);
+  if(state.session.cad&&row.id==="review"){
+    const report=progress.stages.find(s=>s.id==="measure")?.artifacts[0];
+    if(report)renderDimensions(container,report);
+  }
 
   if(state.selectedStage){
     container.append(node("p","hint","正在浏览其他步骤。返回当前步骤后可继续操作。"));
@@ -394,7 +405,7 @@ function renderDetails(progress){
     const textReviewPending=textEvidence&&!row.artifacts.length&&["pending","failed"].includes(row.status);
     if((row.status==="awaiting_review"&&!needsImport)||textReviewPending){
       const repaired=next.action==="approve_repaired_source" && row.id===next.stage;
-      container.append(node("div","hint warning",repaired
+      container.append(node("div","hint warning",state.session.cad?"请核对九项尺寸和实际配合要求，修改尺寸需要新建版本。":repaired
         ?"修复后的 source.glb 已进入本版本。请查看上方渲染预览，确认后点击下方「人工确认通过」；网页不会自动批准。"
         :(textReviewPending
           ?"此人工验收阶段等待确认。请查看上方切片预览与上游产物，确认后点击下方「人工确认通过」；网页不会自动批准。"
@@ -502,7 +513,7 @@ function renderApproveForm(container,row,cfg){
   const draft=state.drafts[stage]||(state.drafts[stage]={text:"",continue:stage!=="color-plan"});
   const box=node("div","action-card");
   box.append(node("div","subheading","人工确认关卡"));
-  box.append(node("div","hint",showText
+  box.append(node("div","hint",state.session.cad?"确认后保存设计验收记录，未验证实际打印效果。":showText
     ?"请查看上方切片预览与上游产物，确认外观、颜色、支撑与打印设置后通过。可选填写验收记录，确认时会自动生成 "+((cfg.outputs||[])[0]?.path||"review.md")+"。"
     :"请先查看上方当前产物的渲染预览，确认外观、颜色和结构后再通过。确认会写入版本审计记录。"));
   let note=null;
@@ -1389,4 +1400,75 @@ async function renderRegionReview(container,artifact){
     for(const r of plan.regions)section.append(node("p","",r.name+" · "+r.faces.length+" 面 → 槽 "+r.slot));
     section.append(acquireViewer(url,{prepare:()=>({models:[{url,label:"改色方案"}]})}));
   }catch(e){section.append(node("p","hint warning",e.message));}
+}
+
+const cadLabels={bore_a:"A端内径",bore_b:"B端内径",depth_a:"A端插深",depth_b:"B端插深",
+  transition:"过渡高度",wall:"壁厚",outer_a:"A端外径",outer_b:"B端外径",height:"总高"};
+function cadSummary(spec){
+  return Object.entries(spec.parameters).map(([key,x])=>cadLabels[key]+" "+x+" mm").join("，");
+}
+function renderCad(){
+  const input=$("#cadText"),result=$("#cadResult"),create=$("#cadCreate"),review=$("#cadPreview");
+  const project=state.project,run=state.session.active_run;
+  const current=state.session.cad,draft=state.drafts.cadForm||(state.drafts.cadForm={});
+  const request=state.dialogue.messages.filter(m=>m.role==="user"&&(m.binding?.run_id||null)===(run||null)).at(-1);
+  const post=(url,body)=>api(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({project,...body})});
+  $("#cadCurrent").textContent=current?"当前版本 · "+cadSummary(current):
+    "示例 · A端内径80mm，B端内径60mm，A端插深20mm，B端插深15mm，过渡高度30mm，壁厚2mm";
+  input.placeholder=current?"例如 把B端内径改为65mm。其余参数沿用当前版本。":"请填写上述六项尺寸，每项注明 mm";
+  if(draft.text===undefined)draft.text=current?"":state.dialogue.brief;
+  input.value=draft.text;
+  const sync=()=>{
+    result.textContent=draft.result||"";
+    create.hidden=!draft.spec;
+    create.disabled=review.disabled=!!draft.busy||!!runningJob();
+  };
+  input.oninput=()=>{draft.text=input.value;draft.spec=null;draft.result="";sync();};
+  $("#cadMessage").disabled=!request;
+  $("#cadMessage").onclick=()=>{input.value=request.text;input.oninput();};
+  review.onclick=async()=>{
+    const text=input.value;
+    draft.busy=true;draft.spec=null;sync();
+    try{
+      const data=await post("/api/cad-preview",{text,run});
+      if(input.value!==text)return;
+      draft.result=cadSummary(data.cad)+"。变更项："+data.cad.changed.map(k=>cadLabels[k]).join("、");
+      if(data.available){draft.spec=data.cad;draft.id=newRequestId();}
+      else draft.result+='。请先安装 pip install "fdm-workbench[cad]"';
+    }catch(e){draft.result=e.message;}
+    finally{draft.busy=false;if(state.drafts.cadForm===draft)sync();}
+  };
+  create.onclick=async()=>{
+    if(!draft.spec||state.busy||draft.busy)return;
+    state.busy=draft.busy=true;sync();
+    try{
+      await post("/api/cad-create",{cad:draft.spec,request_id:draft.id});
+      if(state.project===project)await refreshSession();
+      toast("参数已冻结，点击「继续执行」生成实体并复测尺寸。");
+    }catch(e){draft.result=e.message;}
+    finally{state.busy=draft.busy=false;if(state.drafts.cadForm===draft)sync();}
+  };
+  sync();
+}
+async function renderDimensions(container,artifact){
+  const box=node("div","action-card");
+  container.append(box);
+  try{
+    const key="dimensions:"+artifact.sha256;
+    const data=state.drafts[key]||await api("/api/artifact?"+params({project:state.project,run:state.session.active_run,path:artifact.path}));
+    if(!box.isConnected)return;
+    state.drafts[key]=data;
+    const table=node("table","cad-table"),head=node("tr");
+    for(const text of ["尺寸 (mm)","目标","STEP","STL 顶点"])head.append(node("th","",text));
+    table.append(head);
+    for(const [k,label] of Object.entries(cadLabels)){
+      const row=node("tr");
+      row.append(node("th","",label));
+      for(const values of [data.expected,data.measurements.step.measured,data.measurements.stl.measured])
+        row.append(node("td","",values[k].toFixed(4)));
+      table.append(row);
+    }
+    add(box,table,node("p","hint","STL 采用顶点测量，不包含弦高误差和打印收缩。"));
+    renderArtifact(box,artifact);
+  }catch(e){box.append(node("p","hint warning",e.message));}
 }

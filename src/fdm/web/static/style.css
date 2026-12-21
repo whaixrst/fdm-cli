@@ -269,3 +269,9 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 @media(max-width:1339px){.dialogue{grid-column:1/-1}}
 @media(max-width:960px){.routes{grid-template-columns:1fr}}
 #askLocal{margin-top:8px;white-space:normal;overflow-wrap:anywhere;width:100%}
+#cadNotice textarea{width:100%;resize:vertical;padding:10px;font:inherit}
+#cadNotice .action-row{flex-wrap:wrap;gap:8px}
+#cadNotice [hidden]{display:none}
+.cad-table{width:100%;font-size:13px;font-variant-numeric:tabular-nums;text-align:right}
+.cad-table th:first-child{text-align:left}
+.cad-table :is(td,th){padding:5px 2px}

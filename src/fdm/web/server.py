@@ -219,7 +219,7 @@ def list_projects(workspace):
                 status = C.load(manifest).get('status', 'unknown')
         response.append({'id': d['id'], 'title': d.get('title') or d['id'],
                          'route': d.get('route'), 'text_kind': d.get('text_kind'),
-                         'active_run': run_id, 'status': 'blocked' if d.get('text_kind') == 'engineering' else status})
+                         'active_run': run_id, 'status': 'blocked' if not run_id and d.get('text_kind') == 'engineering' else status})
     return response
 
 
@@ -1093,6 +1093,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/projects':
                 return self.send_json(create_web_project(root, data))
             project = project_path(root, data['project'])
+            if path in ('/api/cad-preview', '/api/cad-create'):
+                from ..core.cad import available, prepare
+                if C.load(safe(project, 'design.json')).get('text_kind') != 'engineering':
+                    raise ValueError('请选择工程类文字建模项目')
+                if path == '/api/cad-preview':
+                    return self.send_json({'cad': prepare(project, data['text'], data.get('run')),
+                                           'available': available()})
+                spec = data.get('cad')
+                if not isinstance(spec, dict) or not data.get('request_id'):
+                    raise ValueError('请先核对参数')
+                result = create_run(root, data['project'], request_id=data['request_id'],
+                                    cad_parent=spec.get('parent_run'), cad_request=spec['request'],
+                                    cad_confirmation=spec)
+                return self.mutation_receipt(project, run_id=result.name)
             if path == '/api/suggest':
                 from ..core.assistant import suggest
                 if set(data) != {'project', 'request_id', 'context_id'}:

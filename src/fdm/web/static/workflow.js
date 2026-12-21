@@ -31,7 +31,11 @@ const coloring=[
 
 // Aggregate only for display. Every action still targets a snapshot stage.
 function workflowGroups(progress,route,started){
-  const definitions=route==="recolor"?coloring:modeling;
+  const definitions=progress.stages.some(row=>row.id==="cad")?[
+    ["生成实体","按冻结尺寸生成 STEP、STL 和预览",["cad"]],
+    ["复测尺寸","分别回读实体与网格",["measure"]],
+    ["设计确认","核对尺寸和配合，保存设计归档",["review"]]
+  ]:route==="recolor"?coloring:modeling;
   const groups=[];
   function append(def,row){
     let group=groups.at(-1);
@@ -145,7 +149,7 @@ function bindWorkflow(){
     form.elements.brief.required=route==="text";
     form.elements.text_kind.onchange=()=>{
       $("#routeHelp").textContent=form.elements.text_kind.value==="art"?
-        "保存描述后，可由外部工具建模并导入 GLB。":"当前可记录工程需求。参数化 CAD 和尺寸复测尚未接入。";
+        "保存描述后，可由外部工具建模并导入 GLB。":"支持圆形变径转接头。例如 A端内径80mm，B端内径60mm，A端插深20mm，B端插深15mm，过渡高度30mm，壁厚2mm。";
     };
     $("#routeHelp").textContent=route==="recolor"?
       "请准备未切片的单网格拓竹工程。按图上色需先上传对齐的透明参考图。已有整面涂装的工程可跳过图片，直接选择局部改色。":

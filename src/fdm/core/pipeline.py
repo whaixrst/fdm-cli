@@ -32,6 +32,9 @@ def install_templates(w):
 
 def pipeline(w,p,route, *, resolve_comfy=False):
     f=p/'pipeline.json'
+    if (route == 'parametric' and not f.exists() and (p/'design.json').is_file()
+            and C.load(p/'design.json').get('text_kind') == 'engineering'):
+        return validate_pipeline(w, template_json('workspace', 'workflows/pipelines/reducer.v3.json'), route)
     f=f if f.exists() else w/'workflows/pipelines'/pipeline_filename(route)
     d=C.load(f) if f.exists() else default_pipeline(route)
     return validate_pipeline(w,d,route, resolve_comfy=resolve_comfy)
@@ -65,6 +68,8 @@ def validate_pipeline(w,d,route, *, resolve_comfy=False):
     for s,c in d['stages'].items():
         if not isinstance(c,dict) or not isinstance(c.get('kind'),str) or c['kind'] not in ADAPTER_KINDS:
             raise ValueError('Unknown adapter: '+s)
+        if c['kind'] == 'cad':
+            raise ValueError('CAD requires Pipeline v3')
         equal_size_option(c)
         if 'timeout' in c:
             timeout_seconds(c)

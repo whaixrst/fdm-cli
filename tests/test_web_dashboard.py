@@ -126,6 +126,28 @@ class WebDashboard(unittest.TestCase):
                 self.assertEqual(pipe['stages']['generate']['kind'], 'comfy')
         self.assertEqual((self.project/'pipeline.json').read_bytes(), original)
 
+    def test_cad_preview_and_explicit_creation(self):
+        from test_cad import BRIEF
+        payload = dict(title='转接头', name='duct', route='text', text_kind='engineering', brief=BRIEF)
+        _, created = self.post_json('/api/projects', payload)
+        ident = created['project']
+        fields = dict(project=ident, text=BRIEF)
+        self.assertEqual(self.post_json('/api/cad-preview', fields, token=False)[0], 403)
+        status, preview = self.post_json('/api/cad-preview', fields)
+        self.assertEqual(status, 200)
+        runs = self.root / 'projects' / ident / 'runs'
+        self.assertFalse(list(runs.iterdir()))
+        create = dict(project=ident, cad=preview['cad'], request_id=uuid4().hex)
+        stale = dict(create, cad=dict(create['cad'], parameters={}))
+        self.assertEqual(self.post_json('/api/cad-create', stale)[0], 400)
+        self.assertFalse(list(runs.iterdir()))
+        with patch('fdm.core.cad.available', return_value=True):
+            code, result = self.post_json('/api/cad-create', create)
+            self.assertEqual(code, 200, result)
+            self.assertEqual(self.post_json('/api/cad-create', create)[1]['run_id'], result['run_id'])
+        manifest = C.load(runs / result['run_id'] / 'manifest.json')
+        self.assertTrue(all(s['status'] == 'pending' for s in manifest['stages'].values()))
+
     def test_text_projects_and_dialogue_only_accept_user_messages(self):
         for kind in ('art', 'engineering'):
             payload = dict(title='示例', name=kind, route='text', text_kind=kind, brief='保持尺寸')

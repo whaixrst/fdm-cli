@@ -124,7 +124,7 @@ fdm version $project fork-recolor $saved.version --request-id $request
 
 CLI 和 Web 共享项目目录中的 `session/dialogue.json`。首次需求还会写入 `design.json` 的 brief，随新 Run 冻结。后续消息只追加到项目对话，不修改模型、设计参数和旧快照。Web 显示最近 50 条，CLI 导出完整对话。旧项目按需创建该文件，不会导入第三方客户端记录。
 
-创建文字项目时明确选择类型。艺术项目可通过外部工具生成 GLB 并导入。工程项目会给出 `cad_unavailable`，只能记录需求和澄清问题。已有使用 parametric 路线的项目仍按原流程执行。
+创建文字项目时明确选择类型。艺术项目可通过外部工具生成 GLB 并导入。工程项目支持[圆形转接头建模](cad.md)。初始需求不完整或缺少 CAD 依赖时会给出 `cad_unavailable`，可继续补充参数。已有使用 parametric 路线的项目仍按原流程执行。
 
 ```powershell
 fdm new vase --text-kind art --brief "花瓶高 120 mm，保留波纹"

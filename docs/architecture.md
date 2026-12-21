@@ -224,3 +224,9 @@ workspace/
 - run 和 resume 的 --target 只执行目标所需的子图。--until 保留原来的拓扑前缀语义。目标模式遇到其他分支运行中、失败或提交不确定时暂停。目标模式下 --retry 只重试冻结配置，如需更新请先显式 refresh-pipeline。最终 review 仍依赖所有分支。
 - 原地修复归档受影响的子图，保留其他分支的冻结配置。流程接线、Adapter 种类或输入输出结构变化时需新建 Run。
 - [配色分支](recolor.md) 沿用 Run 的原子发表与幂等机制。更广泛的版本、对话与建模路线见[演进设计提案](agent-harness-design.md)。
+
+### P0b 设计快照
+
+core/versions.py 使用 manifest.json 的 SHA-256 标识一份设计快照。在工作空间写锁内核对预检摘要，将冻结证据和已完成阶段的产物复制到项目 versions/ 下的隐藏暂存目录，复核副本后原子重命名。versions/ 与 runs/、releases/ 相互独立。列表不展示暂存目录，重试不覆盖已保存文件。相同模型在不同 Run 中可能拥有不同清单摘要。
+
+恢复时在锁内检查选中版本的修订号，校验副本后原子更新 session/session.json。历史事件是附加记录，读取状态以持久化指针为准。标准上色分支的 change_set 记录父 Run、基线、请求 ID、源工程摘要、保护范围及下游任务。沿用旧 Run schema，缺少选中版本的旧项目默认未选择，修订号从 0 开始。详见[使用说明](session.md)。

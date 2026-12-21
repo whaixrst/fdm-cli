@@ -159,6 +159,8 @@ def view(project, *, root=None, summary=False):
     result = {'schema': SCHEMA, 'project': state['project'],
               'session_dir': str(paths(project)[0]),
               'active_run': state['active_run'], 'run_count': len(found),
+              'selected_version': state.get('selected_version'),
+              'version_revision': state.get('version_revision', 0),
               'runs': [], 'progress': None, 'next': None,
               'notes': [], 'history_path': str(paths(project)[2])}
     for item in reversed(found[-100:] if summary else found):
@@ -173,6 +175,8 @@ def view(project, *, root=None, summary=False):
         # Explicit selection can point outside the recent Web window.
         try:
             run, manifest, pipe = load_run(project, state['active_run'], verify_inputs=not summary)
+            if manifest.get('change_set'):
+                result['change_set'] = manifest['change_set']
             if summary and not any(item['id'] == run.name for item in result['runs']):
                 result['runs'].append({'id': run.name, 'status': manifest.get('status')})
             result['progress'] = run_snapshot(run, manifest, pipe, verify_artifacts=not summary)
@@ -216,6 +220,8 @@ def print_session(data, *, context=False):
     print('\nFDM PROJECT SESSION' + (' / AGENT CONTEXT' if context else ''))
     print('  Project: ' + data['project'])
     print('  Active Run: ' + str(data['active_run'] or '(none)'))
+    if data.get('selected_version'):
+        print('  Selected design: ' + data['selected_version'])
     print('  Run history: ' + str(data['run_count']) + ' attempts')
     print_progress_table(data['progress'])
     if data['progress']['analysis']:

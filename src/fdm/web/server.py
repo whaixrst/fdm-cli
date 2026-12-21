@@ -816,6 +816,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                        'version': '1.0'})
             if path == '/api/projects':
                 return self.send_json({'projects': list_projects(root)})
+            if path == '/api/versions':
+                from ..core.versions import list_versions
+                project = project_path(root, q['project'])
+                result = list_versions(project)
+                if q.get('run'):
+                    run, _ = read_run(project, q['run'])
+                    result['base_sha256'] = sha(safe(run, 'manifest.json'))
+                return self.send_json(result)
             if path == '/api/session':
                 project = project_path(root, q['project'])
                 state = self.session_view(project)
@@ -1006,6 +1014,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/projects':
                 return self.send_json(create_web_project(root, data))
             project = project_path(root, data['project'])
+            if path == '/api/version-save':
+                from ..core.versions import save_version
+                return self.send_json(save_version(root, data['project'], data['run'], data['base_sha256']))
+            if path == '/api/version-restore':
+                from ..core.versions import restore_version
+                return self.send_json(restore_version(root, data['project'], data['version'], data['revision']))
+            if path == '/api/version-fork':
+                from ..core.versions import fork_version
+                result = fork_version(root, data['project'], data['version'], data['request_id'])
+                return self.mutation_receipt(project, run_id=result.name)
             if path == '/api/recolor-impact':
                 from ..core.changes import preview
                 return self.send_json(preview(project, data['run'], 'color-plan'))

@@ -94,3 +94,28 @@ Manifest 是阶段状态的事实来源。Session 或追加历史写入失败时
 进入当前 Workspace 启动 Codex、Grok 或 Trae，先让 Agent 阅读 `AGENTS.md`、`skills/fdm/SKILL.md`，执行 `fdm session panda/huahua --context`，确认当前 Run 和人工门禁；随后再选择执行命令。**项目会话是可跨模型客户端传递的工程上下文，不是对外部聊天历史的伪造恢复。**
 
 [返回 README](../README.md) · [Windows Quickstart](quickstart.md) · [架构设计](architecture.md)
+
+## 设计快照与恢复
+
+工作版本（Run）记录当前执行进度，设计快照固定某一刻的设计、流程、参考资料、已确认输入、已完成产物及其阶段报告。保存后可以继续运行原任务。选择旧快照只更新项目会话中的 selected_version，不移动 active_run，不覆盖现有文件，也不会恢复外部进程、授权发布或发起打印。
+
+**Web 使用**：打开项目的「设计快照」，点击「保存当前快照」。在列表中点「恢复快照」会先校验文件，再显示副本目录。页面下方的制作流程仍属于当前工作版本。选择「从快照重新配色」可从标准上色快照的原始 3MF 和冻结参考图创建新工作版本，需要重新确认源工程、配置配色并验收。其他流程可在显示的目录下取回产物，按原有导入流程继续工作。
+
+**CLI 使用**：以下 PowerShell 示例中的项目、Run 和预检阶段须对应实际工程。每个命令均输出 JSON。
+
+```powershell
+$project = "examples/paint"
+$run = "<已有 Run ID>"
+$base = fdm impact $project --run $run --stage recolor | ConvertFrom-Json
+$saved = fdm version $project save --run $run --base-sha256 $base.base_sha256 | ConvertFrom-Json
+$list = fdm version $project list | ConvertFrom-Json
+fdm version $project verify $saved.version
+fdm version $project restore $saved.version --revision $list.revision
+$request = [guid]::NewGuid().ToString("N")
+fdm version $project fork-recolor $saved.version --request-id $request
+```
+
+- 保存必须有已完成或已审核的产物。存在未确认文件、执行失败、运行中、回执未知或未完成的阶段事务时，先处理相应任务。没有产物的后续待办可以保持未完成。
+- 保存相同清单返回同一快照。恢复前重新获取列表，若另一客户端已切换选择，请重新核对目标和 revision。派生请求响应丢失时使用相同请求 ID 重试。
+- 列表只检查清单摘要。verify、restore 和从快照派生会检查副本文件及其阶段契约。清单摘要不能证明来源真实性。历史切片和审批仅作记录，实际交付仍须走 validate 和 release。
+- 每次保存会复制所需文件，请预留磁盘空间。快照不包含未入清单的本机工具配置、日志、失败尝试或外部客户端对话。请勿直接编辑快照目录。

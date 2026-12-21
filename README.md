@@ -88,6 +88,10 @@ fdm resume examples/panda --run $RUN_ID --until plan --verbose
 
 标准上色项目确认源工程后，可在 Web 选择「基于此版本重新配色」，复用冻结的原件和参考图，并保留历史版本。详见[配色分支与回退](docs/recolor.md)。
 
+### 设计快照
+
+在工作台「设计快照」中保存或恢复已完成的模型和报告。恢复会保留当前工作版本。CLI 使用 `fdm version PROJECT list` 查看快照和选择修订号。使用方法及限制见[设计快照与恢复](docs/session.md)。
+
 ### 项目会话与恢复
 
 每个 Project 有独立的持久 Session，保留当前 Run、历史 Run、阶段进度和备注。重新打开 PowerShell 后直接恢复：

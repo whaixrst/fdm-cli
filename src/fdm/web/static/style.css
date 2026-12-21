@@ -242,3 +242,10 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
   .resume{grid-template-columns:1fr 1fr}
 }
 @media(max-width:780px){.stage-list{display:block}}
+
+.design-history{margin-bottom:16px;overflow-wrap:anywhere}
+.design-history summary{cursor:pointer;font-weight:650}
+.design-history p,.design-history summary span{color:#53677c;font-size:13px}
+.design-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0}
+.design-row span{flex:1 1 180px}
+#designList .design-row{border-top:1px solid #e2eaf0}

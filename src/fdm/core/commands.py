@@ -93,6 +93,8 @@ def repair(args):
 
 
 def register(sp):
+    from . import versions
+    versions.register(sp)
     p=sp.add_parser('plan',help='Show design and resolved route plan')
     p.add_argument('project')
     p.set_defaults(fn=plan)

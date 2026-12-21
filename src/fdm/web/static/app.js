@@ -115,6 +115,9 @@ function renderProjects(){
 async function selectProject(projectId){
   if(state.busy)return;
   clearJobWatch();
+  $("#designHistory").open=false;
+  clear($("#designList"));
+  $("#designResult").textContent="";
   state.project=projectId;
   state.session=null;
   $("#dashboard").classList.add("is-hidden");
@@ -180,6 +183,8 @@ function renderDashboard(){
   $("#stageCounter").textContent=state.groups.length+" 个阶段";
   $("#forkRecolor").classList.toggle("is-hidden",state.route!=="recolor"||
     !progress.stages.some(s=>s.id==="source"&&s.status==="approved"));
+  $("#selectedDesign").textContent=data.selected_version?"已选 "+data.selected_version.slice(0,12):"尚未选择";
+  if($("#designHistory").open&&$("#designHistory").dataset.run!==(data.active_run||""))loadDesigns();
   renderRunSelector(data);
   renderProgress(progress);
   renderStages(progress);
@@ -1105,10 +1110,59 @@ async function refreshLogs(refresh){
   }catch(e){if(refresh===state.refreshSequence)logs.append(node("p","muted","无法读取日志："+e.message));}
 }
 function newRequestId(){return [...crypto.getRandomValues(new Uint8Array(16))].map(n=>n.toString(16).padStart(2,"0")).join("");}
-async function forkRecolor(){
+async function loadDesigns(){
+  const project=state.project,run=state.session?.active_run||"";
+  const panel=$("#designHistory"),list=clear($("#designList")),save=$("#saveDesign");
+  panel.dataset.run=run;
+  const key=++designLoad;
+  save.disabled=true;
+  try{
+    const data=await api("/api/versions?"+params({project,run}));
+    if(key!==designLoad||state.project!==project||run!==(state.session?.active_run||""))return;
+    save.disabled=!run||!data.base_sha256;
+    save.onclick=()=>updateDesign("save",{project,run,base_sha256:data.base_sha256});
+    $("#selectedDesign").textContent=data.selected_version?"已选 "+data.selected_version.slice(0,12):"尚未选择";
+    if(!data.versions.length)list.append(node("p","","还没有保存的设计快照。"));
+    for(const row of data.versions.sort((a,b)=>(b.run_updated_at||"").localeCompare(a.run_updated_at||""))){
+      const id=row.version,short=id.slice(0,12),selected=id===data.selected_version;
+      const line=node("div","design-row");
+      line.title=id;
+      list.append(line);
+      if(row.error){line.append(node("span","",short+" · 快照清单损坏"));continue;}
+      const label=(selected?"已选 · ":"")+short+" · "+new Date(row.run_updated_at).toLocaleString("zh-CN")+" · "+row.stages.length+" 个已完成步骤";
+      const restore=node("button","button",selected?"校验并查看位置":"恢复快照");
+      restore.onclick=()=>updateDesign("restore",{project,version:id,revision:data.revision});
+      add(line,node("span","",label),restore);
+      if(row.route==="recolor"&&row.stages.includes("source")){
+        const fork=node("button","button","从快照重新配色");
+        fork.onclick=()=>forkRecolor(id);
+        line.append(fork);
+      }
+    }
+  }catch(e){if(key===designLoad&&state.project===project)toast("读取快照失败："+e.message,true);}
+}
+let designLoad=0;
+async function updateDesign(action,payload){
+  if(state.busy||state.project!==payload.project)return;
+  if(action==="save"&&payload.run!==state.session?.active_run)return;
+  if(action==="restore"&&!window.confirm("选择快照 "+payload.version.slice(0,12)+"？工作版本保持不变。"))return;
+  state.busy=true;
+  const info=$("#designResult");
+  info.textContent="正在校验文件…";
+  try{
+    const result=await api("/api/version-"+action,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+    info.textContent=result.path?"已校验，快照目录为 "+result.path:"已保存快照 "+result.version.slice(0,12);
+    await refreshSession().catch(()=>toast("请刷新查看最新选择。",true));
+  }catch(e){info.textContent="快照操作未完成："+e.message;}
+  finally{state.busy=false;await loadDesigns();}
+}
+$("#designHistory").ontoggle=()=>{if($("#designHistory").open)loadDesigns();};
+$("#reloadDesigns").onclick=loadDesigns;
+
+async function forkRecolor(version=null){
   const project=state.project,run=state.session?.active_run;
-  if(!project||!run||state.busy)return;
-  const key=JSON.stringify(["fdm.recolor",$("#workspacePath").textContent,project,run]);
+  if(!project||(!version&&!run)||state.busy)return;
+  const key=JSON.stringify(["fdm.recolor",$("#workspacePath").textContent,project,version||run]);
   const post=(path,data)=>api(path,{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify(data)});
   state.busy=true;
@@ -1118,6 +1172,10 @@ async function forkRecolor(){
     if(pending){
       if(!window.confirm("重试上次配色版本创建？已创建的版本会直接返回。"))return;
       payload=JSON.parse(pending);
+    }else if(version){
+      if(!window.confirm("沿用快照 "+version.slice(0,12)+" 的原始工程和参考图？新工作版本需要重新确认、配色与切片。"))return;
+      payload={project,version,request_id:newRequestId()};
+      sessionStorage.setItem(key,JSON.stringify(payload));
     }else{
       const impact=await post("/api/recolor-impact",{project,run});
       if(state.project!==project||state.session?.active_run!==run)return;
@@ -1125,7 +1183,7 @@ async function forkRecolor(){
       payload={project,run,base_sha256:impact.base_sha256,request_id:newRequestId()};
       sessionStorage.setItem(key,JSON.stringify(payload));
     }
-    const result=await post("/api/fork-recolor",payload);
+    const result=await post(version?"/api/version-fork":"/api/fork-recolor",payload);
     sessionStorage.removeItem(key);
     if(state.project===project){
       resetSelection();
@@ -1173,7 +1231,7 @@ async function changeRun(event){
   await selectExistingRun(event.target.value);
 }
 $("#refreshButton").onclick=async()=>{try{await refreshProjects();await refreshSession();toast("已刷新");}catch(e){toast(e.message,true);}};
-$("#forkRecolor").onclick=forkRecolor;
+$("#forkRecolor").onclick=()=>forkRecolor();
 $("#newRunButton").onclick=createRun;
 $("#runSelect").onchange=changeRun;
 $("#closeDialog").onclick=()=>$("#documentDialog").close();

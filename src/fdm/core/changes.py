@@ -75,9 +75,13 @@ def fork_command(args):
 
 def load_recolor_base(project, base):
     from .pipeline import default_pipeline
-    parent, old, pipe = load_run(project, base['run_id'])
-    if sha(safe(parent, 'manifest.json')) != base['sha256']:
-        raise ValueError('Base Run changed; repeat impact before branching')
+    if 'version' in base:
+        from .versions import read_version
+        parent, old, pipe = read_version(project, base['version'])
+    else:
+        parent, old, pipe = load_run(project, base['run_id'])
+        if sha(safe(parent, 'manifest.json')) != base['sha256']:
+            raise ValueError('Base Run changed; repeat impact before branching')
     if old['route'] != 'recolor' or pipe != default_pipeline('recolor'):
         raise ValueError('Only the standard recolor pipeline supports branching')
     record = old['stages']['source']
@@ -114,5 +118,12 @@ def freeze_recolor(parent, old, pipe, staging, manifest, base):
     manifest['stages']['source'].update(
         status='awaiting_review', artifacts=entries(staging, 'source'),
         manual_override=False, imported_at=now(), last_import_files={'source.3mf': digest})
-    manifest.update(status='blocked', recolor_base=base)
+    _, affected = scope(pipe, 'color-plan')
+    manifest.update(status='blocked', recolor_base=base, change_set={
+        'schema': 'fdm.change.v1', 'operation': 'recolor',
+        'request_id': manifest['creation_request_id'], 'base': base,
+        'parent_run': old['id'], 'source_sha256': digest,
+        'preserve': ['source-project', 'geometry', 'frozen-references'],
+        'affected': affected, 'requires_review': ['source', 'color-plan', 'review'],
+    })
     C.dump(staging / 'manifest.json', manifest)

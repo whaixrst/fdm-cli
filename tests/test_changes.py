@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 import zipfile
 
@@ -121,6 +122,7 @@ class Changes(unittest.TestCase):
         plan = {'schema': 'fdm.recolor.views.v1',
                 'views': [{'image': 'views/front.png', 'direction': 'front', 'box': [0, 0, 32, 32]}]}
         runs = [parent]
+        snapshots = []
         for i in range(3):
             run = runs[-1]
             args = (self.ident, '--run', run.name)
@@ -131,10 +133,17 @@ class Changes(unittest.TestCase):
             C.dump(Path('color-plan.json'), plan)
             self.cmd('import', *args, 'color-plan', 'color-plan.json')
             self.cmd('approve', *args, 'color-plan', '--by', 'fixture', '--note', 'test')
-            self.cmd('run', *args, '--target', 'recolor')
+            from fdm.core import execution
+            with patch.object(execution, 'run_adapter', wraps=execution.run_adapter) as dispatch:
+                self.cmd('run', *args, '--target', 'recolor')
+            self.assertEqual([call.args[4] for call in dispatch.call_args_list], ['recolor'])
             actual = verify_paint(run / 'source/source.3mf', run / 'recolor/model.3mf')
             self.assertEqual(actual, [2, 2] + [1]*10 if i == 1 else [1, 1] + [2]*10)
             self.assertEqual(C.load(run / 'manifest.json')['stages']['slice']['status'], 'pending')
+            saved = json.loads(self.cmd('version', self.ident, 'save', '--run', run.name,
+                                        '--base-sha256', sha(run / 'manifest.json')))
+            snapshots.append(saved['version'])
+            self.cmd('version', self.ident, 'restore', saved['version'], '--revision', str(i))
             if i == 2:
                 break
             ref.write_bytes(b'new project reference must not leak into the branch')
@@ -145,6 +154,12 @@ class Changes(unittest.TestCase):
             self.assertEqual(json.loads(self.cmd(*fork))['run_id'], child)
             self.assertEqual(sha(run / 'manifest.json'), impact['base_sha256'])
             runs.append(load_run(self.project, child)[0])
+        selected = json.loads(self.cmd('version', self.ident, 'restore', snapshots[1], '--revision', '3'))
+        snapshot = Path(selected['path'])
+        self.assertEqual(verify_paint(snapshot / 'source/source.3mf', snapshot / 'recolor/model.3mf'),
+                         [2, 2] + [1]*10)
+        self.assertEqual(sha(snapshot / 'recolor/color-report.json'), sha(runs[1] / 'recolor/color-report.json'))
+        self.assertEqual(C.load(self.project / 'session/session.json')['active_run'], runs[2].name)
         self.cmd('session', self.ident, '--use', runs[1].name)
         self.assertEqual(C.load(self.project / 'session/session.json')['active_run'], runs[1].name)
         self.assertEqual(len(list((self.project / 'runs').iterdir())), 3)

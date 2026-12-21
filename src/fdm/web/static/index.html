@@ -99,6 +99,17 @@
           </div>
           <div class="progress-rail" id="progressRail" aria-label="流程进度"></div>
 
+          <details id="designHistory" class="details-card design-history">
+            <summary>设计快照 <span id="selectedDesign"></span></summary>
+            <p>保存已确认的输入和已完成的产物。恢复快照不会覆盖当前工作版本，也不会发布或打印。</p>
+            <div class="design-row">
+              <button class="button" id="saveDesign" type="button" disabled>保存当前快照</button>
+              <button class="button subtle" id="reloadDesigns" type="button">刷新列表</button>
+            </div>
+            <div id="designList"></div>
+            <p id="designResult" role="status"></p>
+          </details>
+
           <section id="referencePanel" class="details-card reference-panel" aria-label="参考素材">
             <div class="section-heading"><h2>参考素材</h2></div>
             <div id="referenceDetails"></div>

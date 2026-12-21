@@ -430,6 +430,38 @@
       legend.append(list);
     }
 
+    function installPicker(picker) {
+      const meshes = [];
+      groups[0].group.traverse(item => { if (item.isMesh) meshes.push(item); });
+      const geometry = meshes[0]?.geometry;
+      const colors = geometry?.attributes.color;
+      if (meshes.length !== 1 || geometry.index || colors?.count !== picker.count * 3) {
+        throw new Error("预览面序与源工程不符");
+      }
+      const original = colors.array.slice();
+      picker.repaint = () => {
+        colors.array.set(original);
+        for (const face of picker.faces) {
+          for (let i = 0; i < 3; i++) colors.setXYZ(face * 3 + i, 1, 0.2, 0.02);
+        }
+        colors.needsUpdate = true;
+      };
+      picker.repaint();
+      const ray = new lib.THREE.Raycaster();
+      let start;
+      canvas.addEventListener("pointerdown", e => { start = e; });
+      canvas.addEventListener("pointerup", e => {
+        if (!running || start?.pointerId !== e.pointerId || e.button !== 0 ||
+            Math.hypot(start.clientX - e.clientX, start.clientY - e.clientY) > 4) return;
+        const rect = canvas.getBoundingClientRect();
+        ray.setFromCamera(new lib.THREE.Vector2(
+          2 * (e.clientX - rect.left) / rect.width - 1,
+          1 - 2 * (e.clientY - rect.top) / rect.height), camera);
+        const hit = ray.intersectObject(meshes[0], false)[0];
+        if (hit) picker.pick(hit.faceIndex);
+      });
+    }
+
     async function loadAll() {
       if (!models.length) {
         showFallback("没有可加载的 GLB 模型");
@@ -452,6 +484,7 @@
         }
         if (disposed || abort.signal.aborted) return;
         setupSceneGraph();
+        if (config.picker) installPicker(config.picker);
         running = true;
         renderFrame();
       } catch (error) {
@@ -467,6 +500,7 @@
       dispose() {
         if (disposed) return;
         disposed = true;
+        if (config.picker) config.picker.repaint = null;
         stop();
         if (resizeObserver) resizeObserver.disconnect();
         else window.removeEventListener("resize", resize);

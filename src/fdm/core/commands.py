@@ -114,6 +114,7 @@ def register(sp):
     p = cmd('impact', impact_command, 'Preview declared dependencies and downstream impact as JSON')
     p.add_argument('--stage', required=True)
     p = cmd('fork-recolor', fork_command, 'Branch a frozen recolor source for a new color plan')
+    p.add_argument('--painted', action='store_true', help='Use verified painted output instead of original source')
     p.add_argument('--base-sha256', required=True, help='Manifest digest from impact')
     p.add_argument('--request-id', required=True, help='32 lowercase hex characters for idempotency')
     for name in ('run','resume'):

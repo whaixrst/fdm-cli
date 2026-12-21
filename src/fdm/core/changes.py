@@ -59,16 +59,20 @@ def impact_command(args):
     print(json.dumps(preview(project, args.run, args.stage), indent=2))
 
 
-def fork_recolor(workspace, project_id, run_id, digest, request_id):
+def fork_recolor(workspace, project_id, run_id, digest, request_id, *, painted=False):
     from .project import create_run
     if not request_id or not isinstance(digest, str) or not isinstance(run_id, str):
         raise ValueError('A request ID, Run ID and base SHA-256 are required')
-    return create_run(workspace, project_id, 'recolor', request_id=request_id,
-                      recolor_base={'run_id': run_id, 'sha256': digest})
+    base = {'run_id': run_id, 'sha256': digest}
+    if type(painted) is not bool:
+        raise ValueError('Invalid painted option')
+    if painted:
+        base['painted'] = True
+    return create_run(workspace, project_id, 'recolor', request_id=request_id, recolor_base=base)
 
 
 def fork_command(args):
-    run = fork_recolor(C.workspace(), args.project, args.run, args.base_sha256, args.request_id)
+    run = fork_recolor(C.workspace(), args.project, args.run, args.base_sha256, args.request_id, painted=args.painted)
     print(json.dumps({'schema': 'fdm.recolor.fork.v1', 'run_id': run.name,
                       'parent_run': args.run, 'request_id': args.request_id}))
 
@@ -89,6 +93,16 @@ def load_recolor_base(project, base):
         raise ValueError('Recolor branch requires an approved source')
     checked_artifacts(parent, 'source', record['artifacts'])
     verify_saved_outputs(parent, 'source', pipe['stages']['source'], record)
+    if base.get('painted'):
+        from ..adapters.recolor import verify_color_result
+        for key, status in [('color-plan', 'approved'), ('recolor', 'done')]:
+            item = old['stages'][key]
+            if item['status'] != status or item.get('manual_override'):
+                raise ValueError('Branch requires a finished paint result')
+            checked_artifacts(parent, key, item['artifacts'])
+            verify_saved_outputs(parent, key, pipe['stages'][key], item)
+        verify_color_result(parent, old, parent/'source/source.3mf', parent/'color-plan/color-plan.json',
+                            parent/'recolor/model.3mf', parent/'recolor/color-report.json')
     return parent, old, pipe
 
 
@@ -99,8 +113,8 @@ def freeze_recolor(parent, old, pipe, staging, manifest, base):
     from .runtime import now
     from ..validators.frozen_evidence import SNAPSHOTS, frozen_evidence
 
-    def copy_checked(name, digest):
-        dest = safe(staging, name)
+    def copy_checked(name, digest, destination=None):
+        dest = safe(staging, destination or name)
         dest.parent.mkdir(parents=True, exist_ok=True)
         copyfile(safe(parent, name), dest)
         if sha(dest) != digest:
@@ -113,8 +127,10 @@ def freeze_recolor(parent, old, pipe, staging, manifest, base):
     for item in frozen_evidence(old, pipe):
         copy_checked(item['path'], item['sha256'])
     manifest['inputs'] = old['inputs']
-    digest = old['stages']['source']['typed_artifacts'][0]['sha256']
-    copy_checked('source/source.3mf', digest)
+    stage = 'recolor' if base.get('painted') else 'source'
+    source_path = 'recolor/model.3mf' if base.get('painted') else 'source/source.3mf'
+    digest = next(row['sha256'] for row in old['stages'][stage]['artifacts'] if row['path'] == source_path)
+    copy_checked(source_path, digest, 'source/source.3mf')
     manifest['stages']['source'].update(
         status='awaiting_review', artifacts=entries(staging, 'source'),
         manual_override=False, imported_at=now(), last_import_files={'source.3mf': digest})
@@ -122,8 +138,12 @@ def freeze_recolor(parent, old, pipe, staging, manifest, base):
     manifest.update(status='blocked', recolor_base=base, change_set={
         'schema': 'fdm.change.v1', 'operation': 'recolor',
         'request_id': manifest['creation_request_id'], 'base': base,
-        'parent_run': old['id'], 'source_sha256': digest,
+        'parent_run': old['id'], 'source_sha256': digest, 'parent_artifact': source_path,
         'preserve': ['source-project', 'geometry', 'frozen-references'],
         'affected': affected, 'requires_review': ['source', 'color-plan', 'review'],
     })
+    if base.get('painted'):
+        manifest['change_set']['parent_plan_sha256'] = next(
+            row['sha256'] for row in old['stages']['color-plan']['artifacts']
+            if row['path'] == 'color-plan/color-plan.json')
     C.dump(staging / 'manifest.json', manifest)

@@ -215,6 +215,51 @@ class WebDashboard(unittest.TestCase):
             self.assertEqual(cli.main(['import', *args, path]), 0)
             self.assertEqual(cli.main(['approve', *args, '--by', 'fixture', '--note', 'test']), 0)
 
+    def test_region_selection_and_review_bind_source_and_plan(self):
+        from importlib.util import find_spec
+        from test_recolor import cube
+        from fdm.recolor import compile_paint
+        from fdm.regions import SCHEMA
+        from fdm.core.artifact import sha
+        if not find_spec('numpy'):
+            self.skipTest('GLB preview requires numpy')
+        _, project = self.post_json('/api/projects', dict(title='局部', name='paint', route='recolor'))
+        _, run = self.post_json('/api/new-run', {'project': project['project'], 'start': True})
+        fields = dict(project=project['project'], run=run['run_id'])
+        source = self.root / 'source.3mf'
+        compile_paint(cube(self.root / 'blank.3mf'), source, [1]*4 + [2]*8)
+
+        def upload(stage, path):
+            mime, data = self.multipart_body(dict(fields, stage=stage), [(path.name, path.read_bytes())])
+            self.assertEqual(self.request('/api/import', data, content_type=mime)[0], 200)
+
+        upload('source', source)
+        self.assertEqual(self.post_json('/api/approve', dict(fields, stage='source'))[0], 200)
+        meta = json.loads(self.request('/api/filaments?' + urlencode(fields))[1])
+        self.assertEqual(meta['face_count'], 12)
+        query = urlencode(dict(fields, source=sha(source)))
+        self.assertEqual(self.request('/api/region-component?' + urlencode(fields) + '&face=0')[0], 400)
+        self.assertEqual(json.loads(self.request('/api/region-component?' + query + '&face=0')[1])['faces'], [0, 1])
+        path = self.root / 'color-plan.json'
+        C.dump(path, dict(schema=SCHEMA, source_sha256=sha(source),
+                          regions=[dict(name='正面', faces=[0, 1], slot=2)]))
+        upload('color-plan', path)
+        self.assertEqual(self.request('/api/region-review?' + query + '&plan=old')[0], 400)
+
+        def buffers(url):
+            status, glb, _ = self.request(url)
+            self.assertEqual(status, 200)
+            size = struct.unpack_from('<I', glb, 12)[0]
+            start = 28 + size
+            return glb[start:start+432], glb[start+432:]
+
+        points, colors = buffers('/api/region-preview?' + query)
+        after, preview = buffers('/api/region-review?' + query + '&plan=' + sha(path))
+        self.assertEqual(points, after)
+        self.assertEqual(preview[:72], struct.pack('<fff', 0, 0, 1)*6)
+        self.assertNotEqual(preview[:72], colors[:72])
+        self.assertEqual(preview[72:], colors[72:])
+
     def test_web_paint_project_and_filaments(self):
         from tests.test_recolor import cube
         payload = dict(title='上色', name='paint', route='recolor')

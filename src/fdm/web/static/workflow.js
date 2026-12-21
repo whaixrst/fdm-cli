@@ -23,8 +23,8 @@ const modeling=[
   finishing
 ];
 const coloring=[
-  ["导入模型","准备参考图和单色工程",["source"]],
-  ["配置颜色","对齐视图并选择耗材槽",["color-plan"]],
+  ["导入模型","准备未切片的单网格工程",["source"]],
+  ["配置颜色","选择区域或对齐视图，指定耗材槽",["color-plan"]],
   ["模型上色","检查上色结果和遗漏区域",["recolor"]],
   finishing
 ];
@@ -148,7 +148,7 @@ function bindWorkflow(){
         "保存描述后，可由外部工具建模并导入 GLB。":"当前可记录工程需求。参数化 CAD 和尺寸复测尚未接入。";
     };
     $("#routeHelp").textContent=route==="recolor"?
-      "请准备已对齐的透明参考图和未切片的单网格拓竹工程。先上传图片，再创建版本并导入工程。":
+      "请准备未切片的单网格拓竹工程。按图上色需先上传对齐的透明参考图。已有整面涂装的工程可跳过图片，直接选择局部改色。":
       "先创建项目并准备素材。使用默认流程时，需自行生成并导入 GLB 模型。";
     if(route==="text")form.elements.text_kind.onchange();
     dialog.showModal();
@@ -192,7 +192,12 @@ async function renderColorEditor(box,input,submit){
     try{
       const data=await api("/api/filaments?"+params({project:state.project,run:state.session.active_run}));
       if(state.drafts.paint!==draft)return;
-      if(!draft.colors)draft.colors=data.colors.map((rgb,i)=>({rgb,slot:i+1,enabled:true,original:rgb}));
+      if(draft.colors)return;
+      draft.source=data.source_sha256;
+      draft.inherited=data.regions||[];
+      draft.regionError=data.region_error;
+      if(data.face_count)draft.region={count:data.face_count,faces:new Set(),name:"",slot:1};
+      draft.colors=data.colors.map((rgb,i)=>({rgb,slot:i+1,enabled:true,original:rgb}));
     }catch(e){
       editor.append(node("p","hint warning","无法读取工程耗材："+e.message));
       return;
@@ -203,6 +208,19 @@ async function renderColorEditor(box,input,submit){
       draft.views.push({image:item.path,direction:match[1],enabled:true,
         box:[0,0,item.width,item.height],width:item.width,height:item.height});
     }
+  }
+  const upload=plan=>{
+    const transfer=new DataTransfer();
+    transfer.items.add(new File([JSON.stringify(plan,null,2)],"color-plan.json",{type:"application/json"}));
+    input.files=transfer.files;
+    input.onchange();
+    submit.click();
+  };
+  if(draft.region)renderRegionEditor(editor,draft,upload,submit);
+  else if(draft.regionError)editor.append(node("p","hint",draft.regionError));
+  if(!draft.views.length){
+    if(!draft.region)editor.append(node("p","hint warning","按图上色需要先上传透明参考图，再新建版本。"));
+    return;
   }
   add(editor,node("h3","","配置参考色与耗材槽"),
     node("p","","勾选要使用的耗材，点击色块设置参考图中对应的颜色。至少选择两种不同的参考色。"));
@@ -247,11 +265,76 @@ async function renderColorEditor(box,input,submit){
       if(!palette[draft.fallback])return toast("请启用用于填充未确定面的耗材槽。",true);
       plan.unresolved_slot=Number(draft.fallback);
     }
-    const transfer=new DataTransfer();
-    transfer.items.add(new File([JSON.stringify(plan,null,2)],"color-plan.json",{type:"application/json"}));
-    input.files=transfer.files;
-    input.onchange();
-    submit.click();
+    upload(plan);
   };
   add(editor,generate,node("p","muted","也可以直接导入已有的上色方案文件。"));
+}
+
+function renderRegionEditor(editor,draft,upload,submit){
+  const r=draft.region;
+  const query=params({project:state.project,run:state.session.active_run,source:draft.source});
+  const url="/api/region-preview?"+query;
+  const line=node("div","paint-line"),slot=node("select"),summary=node("p","hint");
+  const save=node("button","button primary","导入局部改色方案");
+  const clear=node("button","button","清空选区");
+  r.refresh=()=>{
+    summary.textContent="已选 "+r.faces.size+" 面，保护其余 "+(r.count-r.faces.size)+" 面";
+    save.disabled=submit.disabled||r.loading||!r.faces.size||r.faces.size===r.count||!r.name.trim();
+    clear.disabled=!!r.loading;
+  };
+  const name=editorField(line,"区域名称","text",r.name,v=>{r.name=v;r.refresh();});
+  name.maxLength=80;
+  editorField(line,"扩选相连同色面","checkbox",!!r.connected,v=>r.connected=v);
+  for(const c of draft.colors)slot.append(new Option("改为槽 "+c.slot+" · "+c.original,c.slot));
+  slot.value=r.slot;
+  slot.onchange=()=>r.slot=Number(slot.value);
+  line.append(slot);
+  const request=regionRequest(state.dialogue?.messages?.at(-1),state.session.active_run);
+  const suggestions=node("div","paint-line");
+  const available=draft.inherited.map(x=>x.name.trim());
+  add(suggestions,node("p","hint","可在项目对话中输入「把正面改为槽 2」，再应用到同名选区。"+
+    (available.length?" 可复用上版区域："+available.join("、"):"")));
+  if(request){
+    const apply=node("button","button","预填「"+request.name+"」→ 槽 "+request.slot);
+    apply.onclick=()=>{
+      if(r.loading)return;
+      if(!draft.colors.some(c=>c.slot===request.slot))return toast("工程没有这个耗材槽。",true);
+      const prior=draft.inherited.find(x=>x.name.trim()===request.name);
+      if(r.name.trim()!==request.name||!r.faces.size){
+        if(!prior)return toast("请先选择并命名该区域，再应用需求。",true);
+        if(r.faces.size&&!window.confirm("用上版同名区域替换当前选区？"))return;
+        r.faces=new Set(prior.faces);
+        name.value=r.name=request.name;
+        r.repaint?.();
+      }
+      slot.value=r.slot=request.slot;
+      r.refresh();
+    };
+    suggestions.append(apply);
+  }
+  r.pick=async face=>{
+    if(r.loading)return;
+    r.loading=true;
+    r.refresh();
+    try{
+      const faces=r.connected?(await api("/api/region-component?"+query+"&face="+face)).faces:[face];
+      const remove=r.faces.has(face);
+      for(const id of faces)remove?r.faces.delete(id):r.faces.add(id);
+      r.repaint?.();
+    }catch(e){toast(e.message,true);}
+    finally{r.loading=false;r.refresh();}
+  };
+  clear.onclick=()=>{r.faces.clear();r.repaint?.();r.refresh();};
+  save.onclick=()=>upload({schema:"fdm.recolor.regions.v1",source_sha256:draft.source,
+    regions:[{name:r.name.trim(),faces:[...r.faces].sort((a,b)=>a-b),slot:r.slot}]});
+  add(editor,node("h3","","局部改色"),node("p","","拖动旋转，单击选面或取消。橙色标记选区，导入后请核对目标颜色。"),
+    acquireViewer(url,{prepare:()=>({models:[{url,label:"源工程"}],picker:r})}),line,suggestions,summary,clear,save);
+  r.refresh();
+}
+
+function regionRequest(message,run){
+  if(!run||message?.role!=="user"||message.binding?.run_id!==run)return null;
+  const match=/^把(.{1,80}?)改为槽\s*([1-8])$/.exec(message.text.trim());
+  if(!match||!match[1].trim())return null;
+  return {name:match[1].trim(),slot:Number(match[2])};
 }

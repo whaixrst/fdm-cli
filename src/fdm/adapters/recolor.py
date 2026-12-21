@@ -6,6 +6,7 @@ from ..core import common as C
 from ..core.artifact import safe, sha
 from ..recolor import run_recolor, verify_paint, project_views
 from ..slicing.audit import audit_3mf
+from ..regions import SCHEMA as REGIONS, resolve_regions
 
 
 def _inputs(run, manifest, config):
@@ -27,6 +28,8 @@ def _inputs(run, manifest, config):
 
 
 def _check_refs(run, manifest, plan):
+    if isinstance(plan, dict) and plan.get('schema') == REGIONS:
+        return  # Region plans bind source bytes directly and cannot contain view inputs.
     frozen = {x['path']: x['sha256'] for x in manifest.get('inputs', [])}
     if not isinstance(plan, dict) or not isinstance(plan.get('views'), list):
         raise ValueError('Invalid recolor views plan')
@@ -35,6 +38,28 @@ def _check_refs(run, manifest, plan):
         path = safe(run / 'inputs', name)
         if frozen.get(path.relative_to(run).as_posix()) != sha(path):
             raise ValueError('Reference is not a frozen Run input: ' + name)
+
+
+def verify_color_result(run, manifest, source, plan_file, project, color):
+    """Rebuild all expected slots independently of the output and its report."""
+    plan = C.load(plan_file)
+    _check_refs(run, manifest, plan)
+    actual = verify_paint(source, project)
+    report = C.load(color)
+    if plan['schema'] == REGIONS:
+        slots, coverage = resolve_regions(source, plan)
+    else:
+        slots, coverage = project_views(source, plan, run / 'inputs')
+    if slots != actual:
+        raise ValueError('Project facet paint differs from approved plan')
+    if (report.get('schema') != 'fdm.recolor.report.v1'
+            or report.get('source_sha256') != sha(source)
+            or report.get('plan_sha256') != sha(plan_file)
+            or report.get('project_sha256') != sha(project)
+            or report.get('face_count') != len(actual)
+            or report.get('slot_face_counts') != {str(k): v for k, v in Counter(actual).items()}
+            or any(report.get(k) != v for k, v in coverage.items())):
+        raise ValueError('Recolor report provenance mismatch')
 
 
 def _audit(run, manifest, config):
@@ -47,22 +72,7 @@ def _audit(run, manifest, config):
     plan_file = sources['color-plan']
     project = sources['bambu-project']
     color = sources['color-report']
-    plan = C.load(plan_file)
-    _check_refs(run, manifest, plan)
-    actual = verify_paint(source, project)
-    report = C.load(color)
-    # Recompute from the original reference bytes, not just the saved report.
-    slots, coverage = project_views(source, plan, run / 'inputs')
-    if slots != actual:
-        raise ValueError('Project facet paint differs from reference projection')
-    if (report.get('schema') != 'fdm.recolor.report.v1'
-            or report.get('source_sha256') != sha(source)
-            or report.get('plan_sha256') != sha(plan_file)
-            or report.get('project_sha256') != sha(project)
-            or report.get('face_count') != len(actual)
-            or report.get('slot_face_counts') != {str(k): v for k, v in Counter(actual).items()}
-            or any(report.get(k) != v for k, v in coverage.items())):
-        raise ValueError('Recolor report provenance mismatch')
+    verify_color_result(run, manifest, source, plan_file, project, color)
     audit = audit_3mf(sources['sliced-project'], sha(color),
                       max_tool=config.get('max_tool', 7),
                       min_layer_count=config.get('min_layer_count', 2))

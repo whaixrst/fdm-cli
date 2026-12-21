@@ -245,6 +245,25 @@ def recorded_artifact(project, run_id, relative):
     return path, entry
 
 
+def inherited_regions(project, run_id, digest):
+    # Only reuse names from the exact plan verified when branching. Losing
+    # access to the parent must not disable manual editing of the frozen copy.
+    from ..regions import SCHEMA
+    _, manifest = read_run(project, run_id)
+    change = manifest.get('change_set') or {}
+    if change.get('source_sha256') != digest or not change.get('parent_plan_sha256'):
+        return []
+    try:
+        path, entry = recorded_artifact(project, change['parent_run'], 'color-plan/color-plan.json')
+        if entry['sha256'] == change['parent_plan_sha256']:
+            plan = C.load(path)
+            if plan.get('schema') == SCHEMA:
+                return plan['regions']
+    except (ValueError, OSError, KeyError):
+        pass
+    return []
+
+
 def saved_artifact(project, run_id, relative):
     """Only expose a recorded, unchanged artifact of the specified Run."""
     return recorded_artifact(project, run_id, relative)[0]
@@ -934,16 +953,33 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     raise ValueError('Repair candidate GLB exceeds the 3D viewer size limit')
                 return self.send_file(candidate_path, 'model/gltf-binary',
                                       cache_control='private, max-age=60')
+            if path in ('/api/region-preview', '/api/region-component', '/api/region-review'):
+                from ..regions import connected_faces, resolve_regions
+                from .paint_preview import paint_data
+                project = project_path(root, q['project'])
+                source, entry = recorded_artifact(project, q['run'], 'source/source.3mf')
+                if entry['sha256'] != q.get('source'):
+                    raise ValueError('源工程已变化，请重新选择区域')
+                if path == '/api/region-component':
+                    return self.send_json({'faces': connected_faces(source, int(q['face']))})
+                slots = None
+                if path == '/api/region-review':
+                    plan, receipt = recorded_artifact(project, q['run'], 'color-plan/color-plan.json')
+                    if q.get('plan') != receipt['sha256']:
+                        raise ValueError('改色方案已变化')
+                    slots, _ = resolve_regions(source, C.load(plan))
+                return self.send_bytes(paint_data(source, preview=True, overrides=slots), 'model/gltf-binary')
             if path in ('/api/filaments', '/api/paint-preview'):
                 from .paint_preview import paint_data
                 project = project_path(root, q['project'])
                 preview = path == '/api/paint-preview'
                 relative = 'recolor/model.3mf' if preview else 'source/source.3mf'
-                source, _ = recorded_artifact(project, q['run'], relative)
-                result = paint_data(source, preview=preview)
+                source, entry = recorded_artifact(project, q['run'], relative)
                 if preview:
-                    return self.send_bytes(result, 'model/gltf-binary')
-                return self.send_json({'colors': result})
+                    return self.send_bytes(paint_data(source, preview=True), 'model/gltf-binary')
+                return self.send_json({**paint_data(source, preview=False, metadata=True),
+                                       'regions': inherited_regions(project, q['run'], entry['sha256']),
+                                       'source_sha256': entry['sha256']})
             if path == '/api/model':
                 project = project_path(root, q['project'])
                 source, entry = recorded_artifact(project, q['run'], q.get('path'))
@@ -1091,7 +1127,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/fork-recolor':
                 from ..core.changes import fork_recolor
                 result = fork_recolor(root, data['project'], data['run'],
-                                      data['base_sha256'], data['request_id'])
+                                      data['base_sha256'], data['request_id'], painted=data.get('painted', False))
                 return self.mutation_receipt(project, run_id=result.name)
             if path == '/api/new-run':
                 result = create_run(root, data['project'], request_id=data.get('request_id'))

@@ -67,6 +67,42 @@ class Changes(unittest.TestCase):
         self.cmd('new-run', self.ident)
         return next((self.project / 'runs').iterdir())
 
+    def test_painted_branch_without_reference_images(self):
+        from fdm.recolor import compile_paint
+        from fdm.regions import SCHEMA
+        self.cmd('new', 'test', '--route', 'recolor')
+        parent = self.new_run()
+        args = (self.ident, '--run', parent.name)
+        source = Path('source.3mf')
+        compile_paint(cube(Path('cube.3mf')), source, [1]*4 + [2]*8)
+        self.cmd('import', *args, 'source', str(source))
+        self.cmd('approve', *args, 'source', '--by', 'fixture', '--note', 'test')
+        plan = dict(schema=SCHEMA, source_sha256='wrong', regions=[dict(name='正面', faces=[0, 1], slot=2)])
+        path = Path('color-plan.json')
+        C.dump(path, plan)
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.cmd('import', *args, 'color-plan', str(path))
+        self.assertFalse((parent / 'color-plan' / path).exists())
+        C.dump(path, dict(plan, source_sha256=sha(source)))
+        self.cmd('import', *args, 'color-plan', str(path))
+        self.cmd('approve', *args, 'color-plan', '--by', 'fixture', '--note', 'test')
+        self.cmd('run', *args, '--target', 'recolor')
+        digest = sha(parent / 'manifest.json')
+        fork = ('fork-recolor', *args, '--base-sha256', digest, '--request-id', uuid4().hex, '--painted')
+        child = json.loads(self.cmd(*fork))['run_id']
+        self.assertEqual(json.loads(self.cmd(*fork))['run_id'], child)
+        run, manifest, _ = load_run(self.project, child)
+        self.assertEqual(sha(run / 'source/source.3mf'), sha(parent / 'recolor/model.3mf'))
+        self.assertEqual(manifest['stages']['source']['status'], 'awaiting_review')
+        self.assertEqual(manifest['stages']['color-plan']['status'], 'pending')
+        self.assertEqual(sha(parent / 'manifest.json'), digest)
+        from fdm.web.server import inherited_regions
+        frozen = sha(run / 'source/source.3mf')
+        self.assertEqual(inherited_regions(self.project, child, frozen), plan['regions'])
+        (parent / 'color-plan/color-plan.json').write_bytes(b'changed')
+        self.assertEqual(inherited_regions(self.project, child, frozen), [])
+        self.assertEqual(sha(run / 'source/source.3mf'), frozen)
+
     def test_target_skips_unrelated_gate_but_keeps_final_review(self):
         self.cmd('new', 'test')
         pipe = fixture()

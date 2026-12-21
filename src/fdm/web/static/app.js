@@ -3,7 +3,7 @@
 const STAGE_META = {
   generate:      {name:"模型生成",     brief:"参考图片 / ComfyUI / source.glb",description:"导入 GLB 或查看自动生成的模型，核对轮廓、比例和细节。"},
   source:        {name:"源 3MF",      brief:"人工导入原始 Bambu 工程",description:"在 Bambu Studio 确认单网格与实际耗材槽后导入原始工程。"},
-  "color-plan":  {name:"上色方案",     brief:"配准 / 颜色到耗材槽 / 未决面",description:"核对参考图投影范围，选择对应的耗材槽，并决定如何处理无法判断的区域。"},
+  "color-plan":  {name:"上色方案",     brief:"配准 / 颜色到耗材槽 / 未决面",description:"选择局部区域或核对参考图投影范围，再指定目标耗材槽。"},
   recolor:       {name:"面级上色",     brief:"保留原始几何",description:"按人工审核过的方案上色；无法确定的面不能自动猜色。"},
   analyze:       {name:"几何分析",     brief:"Blender · 网格检测",description:"检查模型拓扑、连通组件、非流形边和制造风险。"},
   plan:          {name:"制造方案",     brief:"算子适用性与阻断原因",description:"根据分析与制造策略判断是否可以安全自动修改。"},
@@ -350,9 +350,9 @@ function renderDetails(progress){
       const panel=document.querySelector('#referenceDetails [data-scope="'+scope+'"]');
       if(panel){panel.open=true;panel.scrollIntoView({block:"center"});}
     };
-    return add(container,node("h3","","准备参考图"),node("p","hint",state.session.active_run?
+    return add(container,node("h3","",state.route==="recolor"?"准备源工程":"准备参考图"),node("p","hint",state.session.active_run?
       "本版本的图片已固定。修改待用图片后，请新建版本。":state.route==="recolor"?
-      "先上传至少一张对齐的透明参考图，再点击「新建版本」，导入单色 3MF。":
+      "局部改色可直接新建版本并导入已涂装工程。按图上色请先上传对齐的透明参考图。":
       "在参考素材区检查图片要求，再点击「新建版本」。默认建模流程需要导入 GLB。"),open);
   }
   if(!row){pruneViewers(currentViewerSeen);currentViewerSeen=null;return add(container,node("p","muted","请先创建版本。"));}
@@ -367,6 +367,8 @@ function renderDetails(progress){
   container.append(head);
   renderExecutionBanner(container);
   if(!state.selectedStage)renderExecuteAction(container);
+  const plan=row.artifacts?.find(a=>a.path==="color-plan/color-plan.json");
+  if(plan&&state.route==="recolor")renderRegionReview(container,plan);
   renderPreviews(container,row,cfg,progress);
 
   if(state.selectedStage){
@@ -822,6 +824,11 @@ function renderPreviews(container,row,cfg,progress){
         acquireViewer(url,{placeholder:"正在读取各面的耗材颜色…",fallback,
           prepare:()=>({models:[{url,label:"上色模型"}],fallback,downloadName:"paint.png"})}),
         node("p","hint","按工程耗材槽显示局部网格颜色。请在拓竹软件中核对摆放、实际耗材和切片。"));
+      if(progress.stages.some(s=>s.id==="recolor"&&s.status==="done")){
+        const branch=node("button","button","基于上色结果继续改色");
+        branch.onclick=()=>forkRecolor(null,true);
+        section.append(branch);
+      }
       container.append(section);
       continue;
     }
@@ -952,7 +959,7 @@ function renderReferences(){
   const next=node("details");next.dataset.scope="next";next.open=saved.next??!current;
   add(next,node("summary","","项目待用参考图（新建版本时冻结）"),referenceGrid(state.refs.items,null));
   const note=state.refs.route==="recolor"?
-    "上色使用已配准的 RGBA PNG（每边最多 2048 像素），可选 1–6 个方向。创建版本后，在「配置颜色」中设置投影框与耗材槽。":
+    "局部改色无需图片。按图上色使用已配准的 RGBA PNG（每边最多 2048 像素），可选 1–6 个方向。创建版本后，在「配置颜色」中设置投影框与耗材槽。":
     "必填项来自项目当前制作流程的图片绑定，不影响已创建的版本。";
   next.append(node("div","hint",note));
   for(const issue of state.refs.issues||[])next.append(node("p","hint warning",issue));
@@ -1279,10 +1286,10 @@ async function updateDesign(action,payload){
 $("#designHistory").ontoggle=()=>{if($("#designHistory").open)loadDesigns();};
 $("#reloadDesigns").onclick=loadDesigns;
 
-async function forkRecolor(version=null){
+async function forkRecolor(version=null,painted=false){
   const project=state.project,run=state.session?.active_run;
   if(!project||(!version&&!run)||state.busy)return;
-  const key=JSON.stringify(["fdm.recolor",$("#workspacePath").textContent,project,version||run]);
+  const key=JSON.stringify([painted?"fdm.painted":"fdm.recolor",$("#workspacePath").textContent,project,version||run]);
   const post=(path,data)=>api(path,{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify(data)});
   state.busy=true;
@@ -1299,8 +1306,8 @@ async function forkRecolor(version=null){
     }else{
       const impact=await post("/api/recolor-impact",{project,run});
       if(state.project!==project||state.session?.active_run!==run)return;
-      if(!window.confirm("沿用此版本的原始 3MF 和冻结参考图？新版本需重新确认源工程、配置颜色并切片验收。原版本保持不变。"))return;
-      payload={project,run,base_sha256:impact.base_sha256,request_id:newRequestId()};
+      if(!window.confirm(painted?"以已上色的结果新建版本？请重新确认工程、配置颜色并切片验收。":"沿用此版本的原始 3MF 和冻结参考图？新版本需重新确认源工程、配置颜色并切片验收。原版本保持不变。"))return;
+      payload={project,run,painted,base_sha256:impact.base_sha256,request_id:newRequestId()};
       sessionStorage.setItem(key,JSON.stringify(payload));
     }
     const result=await post(version?"/api/version-fork":"/api/fork-recolor",payload);
@@ -1317,9 +1324,6 @@ async function forkRecolor(version=null){
 }
 async function createRun(){
   if(!state.project||state.busy)return;
-  if(state.refs.route==="recolor"&&!state.refs.items.some(i=>i.exists&&!i.invalid)){
-    toast("请先上传至少一张已对齐的透明参考图。",true);return;
-  }
   const key="fdm.create:"+$("#workspacePath").textContent+":"+state.project;
   const pending=sessionStorage.getItem(key);
   if(!window.confirm(pending?"确认重试上次创建？已提交的版本将直接返回，不会重复创建。":
@@ -1369,3 +1373,20 @@ document.addEventListener("DOMContentLoaded",()=>{
     finally{state.refreshing=false;}
   },7000);
 });
+
+async function renderRegionReview(container,artifact){
+  const section=node("div","preview-section");
+  container.append(section);
+  const project=state.project,run=state.session.active_run;
+  const key="review:"+artifact.sha256;
+  try{
+    const plan=state.drafts[key]||await api("/api/artifact?"+params({project,run,path:artifact.path}));
+    if(!section.isConnected)return;
+    state.drafts[key]=plan;
+    if(plan.schema!=="fdm.recolor.regions.v1")return;
+    const url="/api/region-review?"+params({project,run,source:plan.source_sha256,plan:artifact.sha256});
+    section.append(node("h3","","局部改色预览"));
+    for(const r of plan.regions)section.append(node("p","",r.name+" · "+r.faces.length+" 面 → 槽 "+r.slot));
+    section.append(acquireViewer(url,{prepare:()=>({models:[{url,label:"改色方案"}]})}));
+  }catch(e){section.append(node("p","hint warning",e.message));}
+}

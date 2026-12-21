@@ -132,7 +132,7 @@ def run_snapshot(run, manifest, pipe, *, verify_artifacts=True):
             path = safe(run, rel)
             present = path.is_file() and path.stat().st_size == art.get('bytes')
             valid = (sha(path) == art.get('sha256') if verify_artifacts else None) if present else False
-            artifacts.append({'path': rel, 'bytes': art.get('bytes'),
+            artifacts.append({'path': rel, 'bytes': art.get('bytes'), 'sha256': art.get('sha256'),
                               'valid': valid})
         stages.append({'number': i, 'id': stage, 'status': status, 'artifacts': artifacts,
                        'duration': duration_text(rec),

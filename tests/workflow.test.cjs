@@ -67,3 +67,14 @@ test('recolor branch submits frozen baseline and retries a lost response with th
   assert.equal(calls[1][1].base_sha256,'digest');
   assert.deepEqual(calls[1],calls[2]);
 });
+test('local color drafts only read explicit requests bound to the current run',()=>{
+  const message={role:'user',binding:{run_id:'child'},text:'把正面改为槽 2'};
+  const result=context.regionRequest(message,'child');
+  assert.equal(result.name,'正面');
+  assert.equal(result.slot,2);
+  assert.equal(context.regionRequest(message,'parent'),null);
+  assert.equal(context.regionRequest({...message,role:'agent'},'child'),null);
+  for(const text of ['把正面改为槽 2 并执行','把正面改为槽 0','请给眼睛上色']){
+    assert.equal(context.regionRequest({...message,text},'child'),null);
+  }
+});

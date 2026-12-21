@@ -7,11 +7,18 @@ from xml.parsers.expat import ExpatError
 from ..recolor import _load, paint_code
 
 
-def paint_data(path, *, preview):
+def paint_data(path, *, preview, metadata=False, overrides=None):
     try:
         _, _, triangles, vertices, faces, colors = _load(path)
     except (KeyError, TypeError, AttributeError, zipfile.BadZipFile, ExpatError) as exc:
         raise ValueError('无法读取单网格拓竹工程') from exc
+    if metadata:
+        from ..regions import facet_slots
+        try:
+            facet_slots(triangles, colors)
+        except ValueError as exc:
+            return {'colors': colors, 'region_error': str(exc)}
+        return {'colors': colors, 'face_count': len(faces)}
     if not preview:
         return colors
     try:
@@ -30,6 +37,8 @@ def paint_data(path, *, preview):
         slots = [codes[t.getAttribute('paint_color')] for t in triangles]
     except KeyError as exc:
         raise ValueError('仅支持已完整上色的整面涂装') from exc
+    if overrides is not None:
+        slots = [slot - 1 for slot in overrides]
     rgb = np.array([list(bytes.fromhex(c[1:])) for c in colors]) / 255
     linear = np.where(rgb <= .04045, rgb / 12.92, ((rgb + .055) / 1.055) ** 2.4)
     paint = np.repeat(linear.astype('<f4')[slots], 3, axis=0)

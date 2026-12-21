@@ -204,6 +204,13 @@ def import_artifacts(a, *, locked=False, workspace=None):
             checked_artifacts(r, s, rec['artifacts'])
             print('Recovered import receipt; explicit approval required: '+s)
             return
+        if pipe.get('route') == 'recolor' and s == 'color-plan':
+            from ..regions import SCHEMA, resolve_regions
+            for path in paths:
+                if path.name == 'color-plan.json':
+                    plan = C.load(path)
+                    if isinstance(plan, dict) and plan.get('schema') == SCHEMA:
+                        resolve_regions(r / 'source/source.3mf', plan)
         failed = rec['status']=='failed'
         existing = entries(r,s)
         if failed and rec.get('retry_archive_ready') and existing:

@@ -108,7 +108,9 @@ def compile_paint(source, target, slots):
         raise ValueError('Output must use at least two different filament slots')
     geometry = _geometry_digest(doc)
     for triangle, slot in zip(triangles, slots):
-        triangle.setAttribute('paint_color', paint_code(slot))
+        code = paint_code(slot)
+        if triangle.getAttribute('paint_color') != code:
+            triangle.setAttribute('paint_color', code)
     if _geometry_digest(doc) != geometry:
         raise ValueError('Geometry changed during color compilation')
     try:
@@ -256,8 +258,14 @@ def project_views(source, plan, inputs):
 
 def run_recolor(source, plan_file, inputs, out_dir):
     plan = json.loads(plan_file.read_text(encoding='utf-8'))
-    slots, coverage = project_views(source, plan, inputs)
-    event('recolor.coverage', unresolved_faces=coverage['unresolved_faces'], unseen_faces=coverage['unseen_faces'], face_count=len(slots))
+    from .regions import SCHEMA, resolve_regions
+    if isinstance(plan, dict) and plan.get('schema') == SCHEMA:
+        slots, coverage = resolve_regions(source, plan)
+        event('recolor.regions', selected_faces=coverage['selected_faces'], changed_faces=coverage['changed_faces'])
+    else:
+        slots, coverage = project_views(source, plan, inputs)
+        event('recolor.coverage', unresolved_faces=coverage['unresolved_faces'],
+              unseen_faces=coverage['unseen_faces'], face_count=len(slots))
     if None in slots:
         (out_dir / 'coverage.json').write_text(json.dumps(coverage, indent=2)+'\n', encoding='utf-8')
         raise ValueError(f"{coverage['unresolved_faces']} unresolved facets; add aligned views or explicitly approve an unresolved_slot in a new Run")

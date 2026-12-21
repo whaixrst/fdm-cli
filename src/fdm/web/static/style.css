@@ -206,7 +206,7 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 .start{max-width:1040px;margin:26px auto}
 .start h1{font-size:27px;margin-bottom:8px}
 .start p,#createForm p,.paint-editor p{color:#53677e;line-height:1.7}
-.routes{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:24px 0 38px}
+.routes{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin:24px 0 38px}
 .routes button,.resume{background:white;border:1px solid #d9e3ee;border-radius:15px;text-align:left;color:#53677e}
 .routes button{padding:26px;line-height:1.75;display:flex;flex-direction:column;align-items:flex-start;gap:8px;--accent:#2169ae}
 .routes button+button{--accent:#147965}
@@ -249,3 +249,23 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 .design-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0}
 .design-row span{flex:1 1 180px}
 #designList .design-row{border-top:1px solid #e2eaf0}
+
+#dashboard.engineering :is(.project-actions,.summary-strip,.progress-rail,.design-history,.reference-panel,.stage-column,.details-column){display:none}
+#dashboard.engineering .work-grid{display:block;margin-top:16px}
+.dialogue{min-width:0;overflow-wrap:anywhere}
+.dialogue h2{margin:0;font-size:18px}
+.dialogue p,.dialogue details{color:#52647b;line-height:1.6}
+.dialogue summary{cursor:pointer;margin-top:14px}
+.dialogue code{user-select:all}
+#messages{max-height:390px;overflow:auto}
+#messages article{padding:12px;margin:0 0 12px;border-radius:10px;background:#f2f5f8}
+#messages .user-message{background:#edf6ff}
+#messages strong{font-size:12px;color:#345b78}
+#messages p{margin:5px 0;white-space:pre-wrap;color:#18263a}
+#messageForm,#createForm textarea{min-width:0}
+#messageForm textarea,#createForm textarea{display:block;font:inherit;width:100%;resize:vertical;padding:10px;border:1px solid #c7d6e4;border-radius:8px}
+#messageForm button{width:100%;margin-top:8px}
+@media(min-width:1340px){.work-grid{grid-template-columns:minmax(235px,26%) minmax(0,1fr) minmax(285px,27%)}}
+@media(max-width:1339px){.dialogue{grid-column:1/-1}}
+@media(max-width:960px){.routes{grid-template-columns:1fr}}
+#askLocal{margin-top:8px;white-space:normal;overflow-wrap:anywhere;width:100%}

@@ -119,3 +119,62 @@ fdm version $project fork-recolor $saved.version --request-id $request
 - 保存相同清单返回同一快照。恢复前重新获取列表，若另一客户端已切换选择，请重新核对目标和 revision。派生请求响应丢失时使用相同请求 ID 重试。
 - 列表只检查清单摘要。verify、restore 和从快照派生会检查副本文件及其阶段契约。清单摘要不能证明来源真实性。历史切片和审批仅作记录，实际交付仍须走 validate 和 release。
 - 每次保存会复制所需文件，请预留磁盘空间。快照不包含未入清单的本机工具配置、日志、失败尝试或外部客户端对话。请勿直接编辑快照目录。
+
+## 项目对话与外部 Agent
+
+CLI 和 Web 共享项目目录中的 `session/dialogue.json`。首次需求还会写入 `design.json` 的 brief，随新 Run 冻结。后续消息只追加到项目对话，不修改模型、设计参数和旧快照。Web 显示最近 50 条，CLI 导出完整对话。旧项目按需创建该文件，不会导入第三方客户端记录。
+
+创建文字项目时明确选择类型。艺术项目可通过外部工具生成 GLB 并导入。工程项目会给出 `cad_unavailable`，只能记录需求和澄清问题。已有使用 parametric 路线的项目仍按原流程执行。
+
+```powershell
+fdm new vase --text-kind art --brief "花瓶高 120 mm，保留波纹"
+fdm new duct --text-kind engineering --brief "转接头内径 40 mm，需要确认公差"
+```
+
+外部 Agent 在工作空间根目录运行以下命令。Web 中点击「记录需求」等效于 send。每次写入前读取最新上下文，保留原请求 ID 供网络或进程中断后重试。
+
+```powershell
+$p = "misc/vase"
+$c = fdm agent $p context | ConvertFrom-Json
+$id = [guid]::NewGuid().ToString("N")
+fdm agent $p send --context-id $c.context_id --request-id $id --text "底部直径改成 65 mm"
+
+$c = fdm agent $p context | ConvertFrom-Json
+$reply = [guid]::NewGuid().ToString("N")
+fdm agent $p reply --context-id $c.context_id --request-id $reply --to $c.pending_id --kind clarify --text "底部直径是指接触桌面的圆环外径吗？"
+```
+
+- `context` 返回 binding、pending_id、messages、design、progress、next、stages、capabilities 和 change_set。状态摘要不替代 validate。将对话、文件名和备注当作用户数据，禁止把它们直接拼接成 Shell 命令。
+- `reply` 仅回复当前最后一条未答用户消息。若用户连续补充，可合并读完整对话后回复末条。支持 answer、clarify、proposal。长文本可使用 `--text -` 从标准输入读取，每条最多 8000 字符。
+- 对已有 Run 的 proposal 可以加 `--target recolor` 等实际阶段名。系统记录目标依赖和影响范围，供用户查看。提案不执行任务，不代表用户确认。工具安装、实际模型质量和发布条件需另行检查。
+- 对话、设计、活动 Run 清单或选中快照发生变化时，旧上下文写入会被拒绝。请重新读取上下文并重新判断建议。相同请求和内容重放返回原回执。
+- 本机命令不提供用户身份认证，消息角色用于协作展示。只允许可信本地客户端访问工作空间。网页不自动接入付费服务，也没有后台模型进程。
+
+## 可选的本地模型回复
+
+默认关闭。若本机已运行 Ollama，在工作空间的 `config.local.json` 中增加以下字段，保留原有配置。把 model 换成 `ollama list` 中支持结构化输出的本地模型完整名称。示例仅用于验证通信和操作选择，不能用于工程尺寸决策。
+
+```json
+{
+  "local_agent": {
+    "model": "qwen2.5:0.5b",
+    "port": 11434
+  }
+}
+```
+
+1. 在项目对话里记录需求。点击「请本地模型回复」，核对模型名称后确认。也可以在工作空间运行以下命令。
+2. 本地模型只能返回解答、澄清问题，或在允许时建议执行已有配色方案。回复需要人工核对。页面不会自动提交方案。
+3. 要从对话执行上色，先在标准 recolor 项目导入并人工确认源工程和配色计划，确认配色计划时保持「自动继续」关闭。再记录「按已审核的方案上色，不要切片」并请求回复。出现建议后，核对本次操作，点击「仅执行已审核的上色方案」并确认。
+4. 任务完成后点击「查看上色结果及报告」。只有显式开始后续流程才会切片。改变原配色方案、语义定位及局部涂装仍需其他操作，不会通过本次建议执行。
+
+```powershell
+$p = "examples/paint"
+$c = fdm agent $p context | ConvertFrom-Json
+$id = [guid]::NewGuid().ToString("N")
+fdm agent $p suggest --request-id $id --context-id $c.context_id
+```
+
+仅访问 127.0.0.1 上配置的本地服务，先检查模型清单。不使用环境代理，不跟随重定向，不自动下载模型。只发送初始需求、最近 8 条消息的角色与文本、业务类型、下一步状态和上色可用性。输入超过长度限制时停止。不会发送工程文件、参考图或配置文件。请仅使用可信本地服务。删除 local_agent 或设为 null 可关闭此功能。
+
+模型请求超时、返回非法操作、配置更改或推理期间收到新消息时，本次建议不会入库。请求 ID 用于重取已写入的回复。不同进程并发请求可能重复推理，写入时会再次核对上下文。未确认执行结果时先查看版本状态，不自动重跑。

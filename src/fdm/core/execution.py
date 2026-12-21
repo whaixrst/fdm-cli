@@ -20,6 +20,12 @@ def execute(a,only=None):
     w = C.workspace()
     with lock(w):
         w,p,r,m,pipe = get(a)
+        proof = getattr(a, 'proposal', None)
+        if proof is not None:
+            from .assistant import check_proposal
+            if only or getattr(a, 'until', None) or getattr(a, 'retry', False) or a.target != 'recolor':
+                raise ValueError('Only a single recolor stage can be confirmed')
+            check_proposal(p, r, m, pipe, proof)
         recover_transactions(r, m)
         target = getattr(a, 'target', None)
         if target is not None:
@@ -107,6 +113,10 @@ def execute(a,only=None):
                     raise ValueError('Unexpected files in prepared retry directory: '+s)
             print_stage_start(s, position, len(order), kind)
             rec.pop('retry_archive_ready', None)
+            if proof is not None:
+                rec['confirmed_proposal'] = {**proof, 'at': now()}
+            else:
+                rec.pop('confirmed_proposal', None)
             rec.update(status='running',started_at=now())
             m['status']='running'
             save(r,m)

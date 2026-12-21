@@ -106,7 +106,7 @@ function renderProjects(){
     btn.type="button";
     const avatar=node("span","project-avatar",(project.title||project.id).slice(0,1).toUpperCase());
     const label=node("div","project-label");
-    add(label,node("strong","",project.title||project.id),node("small","",routeNames[project.route]||project.id));
+    add(label,node("strong","",project.title||project.id),node("small","",projectLabel(project)));
     add(btn,avatar,label);
     btn.onclick=()=>selectProject(project.id).catch(e=>toast(e.message,true));
     container.append(btn);
@@ -118,6 +118,9 @@ async function selectProject(projectId){
   $("#designHistory").open=false;
   clear($("#designList"));
   $("#designResult").textContent="";
+  state.dialogue=null;
+  $("#messageText").value="";
+  $("#messageText").dataset.context="";
   state.project=projectId;
   state.session=null;
   $("#dashboard").classList.add("is-hidden");
@@ -141,6 +144,7 @@ async function refreshSession(){
   if(current!==state.project||refresh!==state.refreshSequence)return;
   if(state.session?.active_run!==response.session.active_run)resetSelection();
   state.session=response.session;
+  state.dialogue=response.dialogue;
   state.refs=response.references;
   state.runRefs=response.run_references;
   state.repairedSource=response.repaired_source||null;
@@ -167,7 +171,12 @@ function renderDashboard(){
   const project=state.projects.find(p=>p.id===state.project);
   const data=state.session,progress=data.progress;
   $("#projectTitle").textContent=project?.title||state.project;
-  $("#projectSubtitle").textContent=(routeNames[state.route]||"自定义流程")+" · "+data.run_count+" 个版本";
+  const engineering=data.next?.action==="cad_unavailable";
+  $("#dashboard").classList.toggle("engineering",engineering);
+  $("#cadNotice").classList.toggle("is-hidden",!engineering);
+  $("#projectSubtitle").textContent=(project?projectLabel(project):state.project)+" · "+data.run_count+" 个版本";
+  renderDialogue();
+  if(engineering)return;
   $("#projectBreadcrumb").textContent=state.project;
   const warnings=data.warnings||[];
   $("#sessionWarnings").textContent=warnings.join(" · ");
@@ -191,6 +200,117 @@ function renderDashboard(){
   renderDetails(progress);
   renderReferences();
 }
+function renderDialogue(){
+  const data=state.dialogue,list=$("#messages"),status=$("#dialogueStatus"),input=$("#messageText");
+  const available=!!data?.context_id;
+  const ask=$("#askLocal");
+  ask.hidden=!(available&&data.pending_id&&data.local_model);
+  ask.textContent="请本地模型回复 · "+(data?.local_model||"");
+  input.disabled=!available;
+  $("#messageForm button").disabled=!available;
+  $("#agentCommand").textContent="fdm agent "+state.project+" context";
+  if(!available){
+    clear(list);
+    list.dataset.context="";
+    status.textContent="对话暂不可用，请检查本地会话文件。";
+    return;
+  }
+  status.textContent=(data.pending_id?"需求已记录，等待外部 Agent 回复。":"本地记录 · 外部 Agent 可读取并回复。")+
+    (data.count>data.messages.length?"仅显示最近 "+data.messages.length+" 条。":"");
+  if(data.model_error)status.textContent=data.model_error;
+  else if(!ask.hidden)status.textContent="可请求本地模型回复。建议需人工核对。";
+  if(list.dataset.context===data.context_id)return;
+  list.dataset.context=data.context_id;
+  clear(list);
+  const labels={requirement:"你",answer:"Agent 回复",clarify:"Agent 提问",proposal:"Agent 建议"};
+  for(const row of data.messages){
+    const card=node("article",row.role==="user"?"user-message":"agent-message");
+    const source=row.binding?.run_id;
+    const label=row.local_model?row.local_model+" · 待核对":labels[row.kind]||"历史消息";
+    const heading=node("strong","",label+(source?" · 版本 "+source.slice(-8):""));
+    heading.title=row.at+" "+(source||"");
+    add(card,heading,node("p","",row.text));
+    if(row.impact)card.append(node("small","","依赖此结果的步骤（含本步）："+row.impact.affected.map(s=>meta(s).name).join("、")));
+    if(data.confirmable_id===row.id){
+      const button=node("button","button primary","仅执行已审核的上色方案");
+      button.onclick=()=>confirmProposal(row.id,data.context_id,data.binding.run_id);
+      add(card,node("p","","本次仅上色，保留原始几何。切片、验收和发布不会自动执行。"),button);
+    }
+    if(data.proposal_result?.id===row.id){
+      const result=data.proposal_result.status;
+      card.append(node("p","","本次上色："+(STATUS_META[result]?.[0]||"请查看步骤")));
+      if(result==="done"){
+        const open=node("button","button","查看上色结果及报告");
+        open.onclick=()=>{showStep("recolor");$("#stageDetails").scrollIntoView({block:"start"});};
+        card.append(open);
+      }
+    }
+    list.append(card);
+  }
+  list.scrollTop=list.scrollHeight;
+}
+$("#askLocal").onclick=async()=>{
+  const data=state.dialogue,project=state.project;
+  if(state.busy||!data?.pending_id||!data.local_model)return;
+  if(!window.confirm("将初始需求、最近 8 条对话和步骤状态发给本机 Ollama（"+data.local_model+"）？不会上传模型或参考图。"))return;
+  const key=JSON.stringify(["fdm.suggest",$("#workspacePath").textContent,project,data.context_id]);
+  state.busy=true;
+  $("#askLocal").disabled=true;
+  $("#dialogueStatus").textContent="正在等待本地模型回复…";
+  try{
+    const id=sessionStorage.getItem(key)||newRequestId();
+    sessionStorage.setItem(key,id);
+    await api("/api/suggest",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({project,context_id:data.context_id,request_id:id})});
+    sessionStorage.removeItem(key);
+  }catch(e){toast("本地回复未完成："+e.message,true);}
+  finally{
+    state.busy=false;
+    $("#askLocal").disabled=false;
+    await refreshSession().catch(()=>toast("请刷新查看对话。",true));
+  }
+};
+async function confirmProposal(message_id,context_id,run){
+  if(state.busy||runningJob()||state.dialogue?.context_id!==context_id)return;
+  if(!window.confirm("确认执行当前版本已审核的上色方案？只生成上色 3MF 和报告，不改几何，不切片。"))return;
+  state.busy=true;
+  try{
+    const job=await api("/api/confirm-proposal",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({project:state.project,run,context_id,message_id,confirmed:true})});
+    state.execution=null;
+    state.selectedStage="recolor";
+    watchJob(job.id,job);
+    renderDetails(state.session.progress);
+  }catch(e){toast("上色请求未确认："+e.message,true);await refreshSession().catch(()=>{});}
+  finally{state.busy=false;}
+}
+$("#messageText").oninput=event=>{
+  const field=event.target;
+  if(!field.value||!field.dataset.context)field.dataset.context=state.dialogue?.context_id||"";
+};
+$("#messageForm").onsubmit=async event=>{
+  event.preventDefault();
+  const input=$("#messageText"),project=state.project,text=input.value.trim(),context=state.dialogue?.context_id;
+  if(!text||!project||!context||state.busy)return;
+  if(input.dataset.context&&input.dataset.context!==context&&
+     !window.confirm("项目或对话已更新。确认将这条需求记录到最新上下文？"))return;
+  const key=JSON.stringify(["fdm.message",$("#workspacePath").textContent,project]);
+  state.busy=true;
+  input.readOnly=true;
+  try{
+    const previous=JSON.parse(sessionStorage.getItem(key)||"null");
+    const payload=previous?.text===text?previous:{project,text,request_id:newRequestId(),context_id:context};
+    sessionStorage.setItem(key,JSON.stringify(payload));
+    await api("/api/dialogue",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+    sessionStorage.removeItem(key);
+    input.value="";
+    input.dataset.context="";
+    await refreshSession().catch(()=>toast("已记录，请刷新对话。"));
+  }catch(e){
+    if(e.status===400){sessionStorage.removeItem(key);await refreshSession().catch(()=>{});}
+    toast("未确认记录结果："+e.message,true);
+  }finally{state.busy=false;input.readOnly=false;}
+};
 function actionLabel(action){
   const labels={create_run:"新建版本",execute_pending_stage:"继续执行",human_import_and_approve:"等待人工导入",
     manual_manufacturing_required:"人工处理模型",review_repaired_run:"查看修复运行",
@@ -377,7 +497,7 @@ function isTextEvidenceStage(cfg){
 function renderApproveForm(container,row,cfg){
   const stage=row.id;
   const showText=isTextEvidenceStage(cfg)&&!(row.artifacts||[]).length;
-  const draft=state.drafts[stage]||(state.drafts[stage]={text:"",continue:true});
+  const draft=state.drafts[stage]||(state.drafts[stage]={text:"",continue:stage!=="color-plan"});
   const box=node("div","action-card");
   box.append(node("div","subheading","人工确认关卡"));
   box.append(node("div","hint",showText

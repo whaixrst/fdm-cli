@@ -14,12 +14,27 @@ PROJECT_AGENT = template_text('project', 'AGENTS.md')
 REQUEST_ID = re.compile(r'[0-9a-f]{32}')
 
 def new(a):
-    p = create_project(workspace(), a)
+    w = workspace()
+    with lock(w):
+        p = create_project(w, a)
     print(f'Created {a.series}/{a.name}: {p}')
 
 
 def create_project(w, a, *, pipeline=None):
     """Create a project without starting a run or changing workspace defaults."""
+    from .dialogue import clean_text, seed
+    kind = getattr(a, 'text_kind', None)
+    brief = getattr(a, 'brief', None)
+    route = a.route
+    if kind is not None:
+        if kind not in ('art', 'engineering') or route != 'reconstruction' or pipeline is not None:
+            raise ValueError('Invalid text project type or conflicting route')
+        route = 'parametric' if kind == 'engineering' else 'reconstruction'
+        brief = clean_text(brief)
+        if kind == 'art':
+            pipeline = template_json('workspace', 'workflows/pipelines/operators.v3.json')
+    elif brief is not None:
+        brief = clean_text(brief)
     series=slug(a.series)
     name=slug(a.name)
     p=safe(w, Path('projects') / series / name)
@@ -30,17 +45,23 @@ def create_project(w, a, *, pipeline=None):
         for d in ('references/original','references/views','assets/approved','runs','releases','notes'):
             (p/d).mkdir(parents=True)
         data = template_json('project', 'design.json')
-        data.update(id=f'{series}/{name}', title=a.title or name, route=a.route)
+        data.update(id=f'{series}/{name}', title=a.title or name, route=route)
+        if kind:
+            data['text_kind'] = kind
+        if brief:
+            data['brief'] = brief
         if pipeline is not None:
             dump(p/'pipeline.json', pipeline)
         dump(p/'design.json', data)
         install_file('project', 'AGENTS.md', p/'AGENTS.md')
         from .session import ensure
         ensure(p)
+        if brief:
+            seed(p, brief)
     except Exception:
         shutil.rmtree(p, ignore_errors=True)
         raise
-    event('project.created',project_id=f'{series}/{name}',route=a.route)
+    event('project.created',project_id=f'{series}/{name}',route=route)
     return p
 
 def new_run(a):
@@ -74,6 +95,9 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
                     if old.get('recolor_base') != recolor_base:
                         raise ValueError('Request ID already used with a different base')
                     return path.parent
+        from .dialogue import cad_blocked
+        if cad_blocked(load(safe(p, 'design.json'))):
+            raise ValueError('工程需求已保存，尚未接入参数化 CAD 和尺寸复测，暂不能创建建模版本。')
         parent = safe(p, 'runs')
         parent.mkdir(exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '-' + uuid4().hex[:8]

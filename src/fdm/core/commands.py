@@ -18,6 +18,11 @@ def plan(a):
     w=C.workspace()
     p=C.project(w,a.project)
     d=C.load(p/'design.json')
+    from .dialogue import cad_blocked
+    if cad_blocked(d):
+        print(json.dumps({'project': a.project, 'design': d, 'pipeline': None,
+                          'blocked': 'cad_unavailable'}, ensure_ascii=False, indent=2))
+        return
     pipe=pipeline(w,p,d['route'])
     print(json.dumps({'project':a.project,'design':d,'pipeline':pipe},ensure_ascii=False,indent=2))
 def agent_next(args):
@@ -93,7 +98,8 @@ def repair(args):
 
 
 def register(sp):
-    from . import versions
+    from . import dialogue, versions
+    dialogue.register(sp)
     versions.register(sp)
     p=sp.add_parser('plan',help='Show design and resolved route plan')
     p.add_argument('project')

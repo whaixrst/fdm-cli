@@ -126,6 +126,95 @@ class WebDashboard(unittest.TestCase):
                 self.assertEqual(pipe['stages']['generate']['kind'], 'comfy')
         self.assertEqual((self.project/'pipeline.json').read_bytes(), original)
 
+    def test_text_projects_and_dialogue_only_accept_user_messages(self):
+        for kind in ('art', 'engineering'):
+            payload = dict(title='示例', name=kind, route='text', text_kind=kind, brief='保持尺寸')
+            code, created = self.post_json('/api/projects', payload)
+            self.assertEqual(code, 200, created)
+            ident = created['project']
+            url = '/api/session?' + urlencode({'project': ident})
+            state = json.loads(self.request(url)[1])
+            self.assertEqual(state['dialogue']['text_kind'], kind)
+            self.assertEqual(state['dialogue']['messages'][0]['text'], '保持尺寸')
+            body = dict(project=ident, request_id=uuid4().hex,
+                        context_id=state['dialogue']['context_id'], text='高度 100 mm')
+            self.assertEqual(self.post_json('/api/dialogue', body, token=False)[0], 403)
+            self.assertEqual(self.post_json('/api/dialogue', dict(body, role='agent'))[0], 400)
+            self.assertEqual(self.post_json('/api/dialogue', body)[0], 200)
+            self.assertEqual(self.post_json('/api/dialogue', body)[0], 200)
+            self.assertEqual(self.post_json('/api/dialogue', dict(body, request_id=uuid4().hex))[0], 400)
+            self.assertEqual(json.loads(self.request(url)[1])['dialogue']['count'], 2)
+            status, _ = self.post_json('/api/new-run', {'project': ident})
+            self.assertEqual(status, 400 if kind == 'engineering' else 200)
+
+    @unittest.skipUnless(__import__('importlib.util').util.find_spec('numpy')
+                         and __import__('importlib.util').util.find_spec('PIL'), 'Needs recolor extras')
+    def test_confirmed_proposal_only_runs_frozen_paint(self):
+        from PIL import Image
+        from tests.test_recolor import cube
+        from fdm.recolor import verify_paint
+        from fdm.core.execution import execute
+        from types import SimpleNamespace
+        ident = 'misc/proposal'
+        self.cmd_create_paint_fixture(ident, cube, Image)
+        project = C.project(self.root, ident)
+        run = next((project/'runs').iterdir())
+        url = '/api/session?' + urlencode({'project': ident})
+
+        def suggest():
+            context_id = json.loads(self.request(url)[1])['dialogue']['context_id']
+            msg = dict(project=ident, context_id=context_id, request_id=uuid4().hex, text='按方案上色')
+            self.assertEqual(self.post_json('/api/dialogue', msg)[0], 200)
+            context_id = json.loads(self.request(url)[1])['dialogue']['context_id']
+            data = dict(project=ident, context_id=context_id, request_id=uuid4().hex)
+            with patch('fdm.core.assistant.infer', return_value=('按方案上色', 'proposal', 'recolor')):
+                code, reply = self.post_json('/api/suggest', data)
+                self.assertEqual(code, 200, reply)
+            state = json.loads(self.request(url)[1])['dialogue']
+            self.assertEqual(state['confirmable_id'], reply['message']['id'])
+            return dict(project=ident, run=run.name, context_id=state['context_id'],
+                        message_id=state['confirmable_id'], confirmed=True)
+
+        stale = suggest()
+        current = suggest()
+        endpoint = '/api/confirm-proposal'
+        self.assertEqual(self.post_json(endpoint, stale)[0], 400)
+        proof = {k: stale[k] for k in ('context_id', 'message_id')}
+        with self.assertRaises(ValueError):
+            execute(SimpleNamespace(project=ident, run=run.name, target='recolor', proposal=proof))
+        self.assertEqual(self.post_json(endpoint, dict(current, confirmed=False))[0], 400)
+        self.assertEqual(self.post_json(endpoint, dict(current, target='slice'))[0], 400)
+        self.assertEqual(self.post_json(endpoint, current, token=False)[0], 403)
+        self.assertFalse((run/'recolor/model.3mf').exists())
+        code, job = self.post_json(endpoint, current)
+        self.assertEqual(code, 200, job)
+        deadline = time.monotonic() + 10
+        while job['status'] == 'running' and time.monotonic() < deadline:
+            time.sleep(0.03)
+            job = json.loads(self.request('/api/job?' + urlencode({'id': job['id']}))[1])
+        self.assertEqual(job['status'], 'done', job)
+        self.assertEqual(verify_paint(run/'source/source.3mf', run/'recolor/model.3mf'), [1,1]+[2]*10)
+        stages = C.load(run/'manifest.json')['stages']
+        self.assertEqual(stages['recolor']['confirmed_proposal']['message_id'], current['message_id'])
+        self.assertEqual(stages['slice']['status'], 'pending')
+        self.assertEqual(self.post_json(endpoint, current)[0], 400)
+
+    def cmd_create_paint_fixture(self, ident, cube, image):
+        C.dump(self.root/'config.local.json', {'local_agent': {'model': 'fixture:1'}})
+        self.assertEqual(cli.main(['new', ident.split('/')[1], '--route', 'recolor']), 0)
+        project = C.project(self.root, ident)
+        image.new('RGBA', (32, 32), (255, 0, 0, 255)).save(project/'references/views/front.png')
+        self.assertEqual(cli.main(['new-run', ident]), 0)
+        run = next((project/'runs').iterdir())
+        cube(self.root/'source.3mf')
+        C.dump(self.root/'color-plan.json', {'schema': 'fdm.recolor.views.v1', 'unresolved_slot': 2,
+               'palette': {'1': '#FF0000', '2': '#0000FF'},
+               'views': [{'image': 'views/front.png', 'direction': 'front', 'box': [0,0,32,32]}]})
+        for stage, path in [('source', 'source.3mf'), ('color-plan', 'color-plan.json')]:
+            args = [ident, '--run', run.name, stage]
+            self.assertEqual(cli.main(['import', *args, path]), 0)
+            self.assertEqual(cli.main(['approve', *args, '--by', 'fixture', '--note', 'test']), 0)
+
     def test_web_paint_project_and_filaments(self):
         from tests.test_recolor import cube
         payload = dict(title='上色', name='paint', route='recolor')

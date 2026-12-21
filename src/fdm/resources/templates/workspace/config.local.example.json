@@ -3,6 +3,7 @@
   "comfyui_dir": "",
   "blender_exe": "",
   "bambu_studio_exe": "",
+  "local_agent": null,
   "logging": {
     "max_bytes": 5242880,
     "retention_days": 30

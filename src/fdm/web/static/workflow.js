@@ -1,6 +1,6 @@
 "use strict";
 
-const routeNames={reconstruction:"图片建模",recolor:"模型上色",parametric:"参数化建模",hybrid:"混合建模"};
+const routeNames={reconstruction:"参考图建模",recolor:"已有模型编辑",text:"文字描述建模",parametric:"参数化建模",hybrid:"混合建模"};
 const versionStates={created:"未开始",not_started:"未创建版本",running:"执行中",blocked:"已暂停",
   completed:"已完成",failed:"执行失败",paused:"已暂停",unavailable:"无法读取",released:"已发布",
   awaiting_review:"待确认",validated:"已校验",pending:"等待处理",approved:"已确认"};
@@ -99,12 +99,16 @@ function renderStages(progress){
   }
 }
 
+function projectLabel(project){
+  if(project.text_kind)return project.text_kind==="art"?"文字建模 · 艺术":"文字建模 · 工程";
+  return routeNames[project.route]||"自定义流程";
+}
 function renderResume(){
   const container=clear($("#resumeList"));
   if(!state.projects.length)container.append(node("p","muted","还没有项目。选择上方的制作方式开始。"));
   for(const project of state.projects){
     const b=node("button","resume");
-    add(b,node("strong","",project.title),node("span","",routeNames[project.route]||"自定义流程"),
+    add(b,node("strong","",project.title),node("span","",projectLabel(project)),
         node("span","",versionStates[project.status]||"查看进度"),node("span","","打开 →"));
     b.title=project.id;
     b.onclick=()=>selectProject(project.id).catch(e=>toast(e.message,true));
@@ -136,10 +140,17 @@ function bindWorkflow(){
     form.dataset.route=route;
     $("#creationError").textContent="";
     $("#createHeading").textContent="新建"+routeNames[route]+"项目";
-    $("#preset").hidden=route==="recolor";
+    $("#preset").hidden=route!=="reconstruction";
+    $("#textKind").hidden=route!=="text";
+    form.elements.brief.required=route==="text";
+    form.elements.text_kind.onchange=()=>{
+      $("#routeHelp").textContent=form.elements.text_kind.value==="art"?
+        "保存描述后，可由外部工具建模并导入 GLB。":"当前可记录工程需求。参数化 CAD 和尺寸复测尚未接入。";
+    };
     $("#routeHelp").textContent=route==="recolor"?
       "请准备已对齐的透明参考图和未切片的单网格拓竹工程。先上传图片，再创建版本并导入工程。":
       "先创建项目并准备素材。使用默认流程时，需自行生成并导入 GLB 模型。";
+    if(route==="text")form.elements.text_kind.onchange();
     dialog.showModal();
   };
   form.onsubmit=async event=>{

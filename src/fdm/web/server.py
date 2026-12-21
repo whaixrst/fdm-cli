@@ -162,8 +162,8 @@ def project_reference_name(root, project, query):
 
 def create_web_project(root, data):
     route = data.get('route')
-    if route not in ('reconstruction', 'recolor'):
-        raise ValueError('请选择图片建模或模型上色')
+    if route not in ('reconstruction', 'recolor', 'text'):
+        raise ValueError('请选择参考图建模、已有模型编辑或文字描述建模')
     title = data.get('title')
     if not isinstance(title, str) or not 1 <= len(title.strip()) <= 80:
         raise ValueError('请输入 1 到 80 个字符的项目名称')
@@ -177,7 +177,12 @@ def create_web_project(root, data):
     preset = data.get('preset', 'manual')
     if preset not in ('manual', 'workspace', 'comfy'):
         raise ValueError('请选择有效的建模方式')
-    args = SimpleNamespace(series=series, name=name, title=title.strip(), route=route)
+    if route == 'text' and (data.get('text_kind') not in ('art', 'engineering') or preset != 'manual'):
+        raise ValueError('请选择艺术模型或工程模型')
+    args = SimpleNamespace(series=series, name=name, title=title.strip(),
+                           route='reconstruction' if route == 'text' else route,
+                           text_kind=data.get('text_kind') if route == 'text' else None,
+                           brief=data.get('brief') or None)
     with lock(root):
         if safe(root, 'projects/' + ident).exists():
             raise ValueError('该项目目录已存在，请更换目录名')
@@ -213,7 +218,8 @@ def list_projects(workspace):
             if manifest.is_file():
                 status = C.load(manifest).get('status', 'unknown')
         response.append({'id': d['id'], 'title': d.get('title') or d['id'],
-                         'route': d.get('route'), 'active_run': run_id, 'status': status})
+                         'route': d.get('route'), 'text_kind': d.get('text_kind'),
+                         'active_run': run_id, 'status': 'blocked' if d.get('text_kind') == 'engineering' else status})
     return response
 
 
@@ -381,7 +387,7 @@ class _JobOutput(io.TextIOBase):
 def _job_public(job):
     return {key: job.get(key) for key in (
         'id', 'project', 'run_id', 'until', 'status', 'started_at',
-        'finished_at', 'error', 'output')}
+        'finished_at', 'error', 'output', 'proposal_id')}
 
 
 def latest_job(root, project_id, run_id):
@@ -423,9 +429,14 @@ def _run_execute_job(root, job, project_id, run_id, until, retry):
                 current_until = until
                 for step_index in range(8):
                     before = _stage_statuses(root, project_id, run_id)
-                    execute(SimpleNamespace(project=project_id, run=run_id,
-                                            retry=retry if step_index == 0 else False,
-                                            until=current_until))
+                    args = SimpleNamespace(project=project_id, run=run_id,
+                                           retry=retry if step_index == 0 else False,
+                                           until=current_until)
+                    if job.get('proof'):
+                        args.until, args.target, args.proposal = None, 'recolor', job['proof']
+                    execute(args)
+                    if job.get('proof'):
+                        break  # This confirmation never authorizes a continuation job.
                     after = _stage_statuses(root, project_id, run_id)
                     if after == before:
                         break
@@ -445,10 +456,15 @@ def _run_execute_job(root, job, project_id, run_id, until, retry):
         job['finished_at'] = datetime.now(timezone.utc).isoformat()
 
 
-def start_execution(root, project_id, run_id, *, retry=False, confirmed_stopped=False):
+def start_execution(root, project_id, run_id, *, retry=False, confirmed_stopped=False, proof=None):
     project = project_path(root, project_id)
     run, manifest, pipe = load_run(project, run_id, verify_inputs=False)
-    if retry:
+    if proof is not None:
+        from ..core.assistant import check_proposal
+        if retry:
+            raise ValueError('Proposals cannot retry interrupted jobs')
+        check_proposal(project, run, manifest, pipe, proof)
+    elif retry:
         if confirmed_stopped is not True:
             raise ValueError('Confirm the external process or engine has stopped before retrying')
         stage = next((name for name in stage_order(pipe)
@@ -474,12 +490,14 @@ def start_execution(root, project_id, run_id, *, retry=False, confirmed_stopped=
         for existing in _JOBS.values():
             if existing['status'] == 'running' and existing['root'] == str(root):
                 raise WorkspaceLocked('A stage execution job is already running in this workspace')
-        until = next_gate_stage(manifest, pipe)
+        until = 'recolor' if proof is not None else next_gate_stage(manifest, pipe)
         job = {'seq': next(_JOB_SEQ), 'id': uuid.uuid4().hex, 'root': str(root),
                'project': project_id, 'run_id': run_id, 'until': until,
                'retry': bool(retry),
                'status': 'running', 'started_at': datetime.now(timezone.utc).isoformat(),
                'finished_at': None, 'error': None, 'output': ''}
+        if proof is not None:
+            job.update(proof=proof, proposal_id=proof['message_id'])
         _JOBS[job['id']] = job
         finished = sorted((item for item in _JOBS.values() if item['status'] != 'running'),
                           key=lambda item: item['seq'])
@@ -830,10 +848,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 active_source = None
                 stage_info = {}
                 execution = None
+                proposal_result = None
                 if state['active_run']:
                     try:
                         run_dir, active_manifest = read_run(project, state['active_run'])
                         active_source = source_digest(active_manifest)
+                        paint = active_manifest['stages'].get('recolor', {})
+                        if paint.get('confirmed_proposal'):
+                            proposal_result = {'id': paint['confirmed_proposal']['message_id'],
+                                               'status': paint['status']}
                         snapshot = safe(run_dir, 'pipeline.snapshot.json')
                         if snapshot.is_file():
                             pipe = C.load(snapshot)
@@ -856,7 +879,27 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         execution = latest_job(root, state['project'], state['active_run'])
                     except (ValueError, KeyError, OSError):
                         active_source = None
-                return self.send_json({'session': state, 'references': refs(project, root),
+                from ..core.dialogue import conversation
+                try:
+                    dialogue = conversation(project)
+                    dialogue["proposal_result"] = proposal_result
+                    from ..core.assistant import settings, ready
+                    try:
+                        options = settings(root)
+                        dialogue['local_model'] = options['model'] if options else None
+                    except (ValueError, OSError) as exc:
+                        dialogue['model_error'] = str(exc)
+                    last = dialogue['messages'][-1] if dialogue['messages'] else {}
+                    if (last.get('kind') == 'proposal' and last.get('role') == 'agent'
+                            and last.get('target') == 'recolor' and last.get('binding') == dialogue['binding']
+                            and state['active_run'] and state['active_run'] == dialogue['binding']['run_id']):
+                        candidate = load_run(project, state['active_run'], verify_inputs=False)
+                        if ready(*candidate):
+                            dialogue['confirmable_id'] = last['id']
+                except (ValueError, OSError, KeyError, TypeError) as exc:
+                    dialogue = {'error': str(exc)}
+                return self.send_json({'session': state, 'dialogue': dialogue,
+                                       'references': refs(project, root),
                                        'run_references': run_refs(project, state['active_run']),
                                        'repaired_source': repaired_source_info(project, active_source),
                                        'repair_progress': repair_progress(project),
@@ -1014,6 +1057,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/projects':
                 return self.send_json(create_web_project(root, data))
             project = project_path(root, data['project'])
+            if path == '/api/suggest':
+                from ..core.assistant import suggest
+                if set(data) != {'project', 'request_id', 'context_id'}:
+                    raise ValueError('Invalid model request')
+                return self.send_json({'message': suggest(root, data['project'], data['context_id'],
+                                                          data['request_id'])})
+            if path == '/api/confirm-proposal':
+                if (set(data) != {'project', 'run', 'context_id', 'message_id', 'confirmed'}
+                        or data['confirmed'] is not True):
+                    raise ValueError('请明确确认本次上色')
+                proof = {key: data[key] for key in ('context_id', 'message_id')}
+                return self.send_json(start_execution(root, data['project'], data['run'], proof=proof))
+            if path == '/api/dialogue':
+                from ..core.dialogue import send
+                if set(data) != {'project', 'text', 'request_id', 'context_id'}:
+                    raise ValueError('Invalid user message fields')
+                row = send(root, data['project'], data['request_id'], data['context_id'], data['text'])
+                return self.send_json({'message': row})
             if path == '/api/version-save':
                 from ..core.versions import save_version
                 return self.send_json(save_version(root, data['project'], data['run'], data['base_sha256']))

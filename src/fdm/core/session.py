@@ -187,7 +187,14 @@ def view(project, *, root=None, summary=False):
             problems.append(str(exc))
     else:
         from .pipeline import pipeline
+        from .dialogue import cad_blocked
         design = C.load(project / 'design.json')
+        if cad_blocked(design):
+            result['progress'] = {'completed': 0, 'total': 0, 'status': 'blocked',
+                                  'current_stage': None, 'stages': [], 'analysis': None, 'plan': None}
+            result['next'] = {'action': 'cad_unavailable', 'requires_human': True,
+                              'reason': '尚未接入参数化 CAD 与尺寸复测，当前只保存需求。'}
+            return result
         try:
             pipe = pipeline(root if root is not None else C.workspace(), project, design['route'])
             order = stage_order(pipe)

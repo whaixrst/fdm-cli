@@ -43,13 +43,18 @@
           <div class="routes">
             <button data-route="reconstruction">
               <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3 44 14v21L24 46 4 35V14zM4 14l20 11 20-11M24 25v21M14 9l20 11v10"/></svg>
-              <strong>图片建模</strong>准备参考图，导入或生成模型，检查结构并制作多色工程。
+              <strong>参考图建模</strong>准备参考图，导入或生成模型，检查结构并制作多色工程。
               <b>新建建模项目 →</b>
             </button>
             <button data-route="recolor">
               <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="16" cy="17" r="12"/><circle cx="32" cy="17" r="12"/><circle cx="24" cy="31" r="12"/></svg>
-              <strong>模型上色</strong>保留单色 3MF 的几何结构，按对齐的参考图分配耗材颜色。
+              <strong>已有模型编辑</strong>目前支持模型上色。保留单色 3MF 的几何结构，按对齐的参考图分配耗材颜色。
               <b>新建上色项目 →</b>
+            </button>
+            <button data-route="text">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 7h38v27H20L9 42v-8H5zM13 16h22M13 24h14"/></svg>
+              <strong>文字描述建模</strong>描述外观、用途或尺寸。艺术模型可导入 GLB，工程模型可先记录参数需求。
+              <b>描述模型 →</b>
             </button>
           </div>
           <h2>继续制作</h2>
@@ -66,6 +71,11 @@
               <option value="comfy">ComfyUI 四视图建模（需注册 Pixal3D 工作流）</option>
               <option value="workspace">使用工作空间流程（需自行配置自动建模）</option>
             </select></label>
+            <label id="textKind" hidden>模型类型<select name="text_kind">
+              <option value="art">艺术模型 · 摆件、角色、动物</option>
+              <option value="engineering">工程模型 · 转接头、支架、连接件</option>
+            </select></label>
+            <label>建模需求<textarea name="brief" rows="3" maxlength="8000" placeholder="写下尺寸、用途和需要保留的细节"></textarea></label>
             <p id="routeHelp"></p>
             <div role="alert" id="creationError"></div>
             <div class="top-actions"><button type="button" id="cancelCreate" class="button subtle">取消</button>
@@ -115,6 +125,10 @@
             <div id="referenceDetails"></div>
           </section>
 
+          <div id="cadNotice" class="details-card is-hidden">
+            <h2>工程建模需求已保存</h2>
+            <p>当前尚未接入参数化 CAD 与尺寸复测。请在对话中补充尺寸、单位、公差和配合要求。系统不会用生成式网格替代工程模型。</p>
+          </div>
           <div class="work-grid">
             <section class="stage-column" aria-label="生产阶段">
               <div class="section-heading"><h2>制作流程</h2><small id="stageCounter"></small></div>
@@ -133,6 +147,20 @@
                 <div id="logs" class="log-list"><p class="muted">尚无日志。</p></div>
               </section>
             </section>
+            <aside class="details-card dialogue" aria-label="项目对话">
+              <h2>项目对话</h2>
+              <p id="dialogueStatus"></p>
+              <div id="messages" aria-live="polite"></div>
+              <form id="messageForm">
+                <textarea id="messageText" required maxlength="8000" rows="3" aria-label="补充需求" placeholder="描述修改范围和需要保留的部分"></textarea>
+                <button class="button primary" type="submit">记录需求</button>
+              </form>
+              <button type="button" class="button" id="askLocal" hidden>请本地模型回复</button>
+              <details><summary>连接外部 Agent</summary>
+                <p>在工作空间中让外部 Agent 读取下方命令的结果，并通过 reply 写回建议。消息保存在本机，页面不会自动调用模型或执行建议。配置 local_agent 后，可手动请求本机 Ollama 回复。</p>
+                <code id="agentCommand"></code>
+              </details>
+            </aside>
           </div>
         </section>
       </main>

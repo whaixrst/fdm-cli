@@ -57,3 +57,30 @@ fdm assembly PROJECT --run CHILD --estimate --presets PRESETS > estimates.json
 - 每个方向单独记录 status。sliced 表示切片完成，ineligible 表示未通过冻结方案的平台或接触面检查，failed 表示本次切片失败。缺少的数值及相应的合计为 null。若全部失败，命令以错误退出。产物摘要不一致会直接中止。
 - 两个方向都切片成功、没有警告且存在所需数值时，才填写 faster_up 或 lower_mass_up。只成功一个方向时可查看该方向的原始数值，无法据此断言更省。
 - profile_differences 列出平台包围尺寸、喷嘴直径、材料、密度的差异或缺失值。比较仅适用于本次传入的 Bambu 预设。没有列出差异也不能证明全部工艺一致，尤其是异形平台的禁用区、支撑和填充设置。
+
+## 试打记录与偏差分析
+
+完成逐件切片估算后，使用同一个装配 Run 生成试打表。旧估算没有装配清单和摆放方案的摘要，需要重新执行一次估算。以下命令的输出文件放在 Run 目录外，使用 UTF-8 保存。
+
+```sh
+fdm assembly PROJECT --run CHILD --estimate --presets PRESETS > estimates.json
+fdm assembly PROJECT --run CHILD --trial estimates.json > trial.json
+# 将 trial.json 复制为 measured.json，完成试打后再填入观测值
+fdm assembly PROJECT --run CHILD --trial estimates.json --measurements measured.json > comparison.json
+```
+
+先看表中的预设和 `profile_differences`。机型、耗材或密度与实际打印设置不一致时，应先核对预设并重新估算。选用的 STL 路径相对于当前装配 Run。每件单独打印，按实际使用的文件选方向。记录一次完整试打时只填写下列字段。
+
+| 字段 | 如何填写 |
+| --- | --- |
+| `operator`、`note` | 记录人及观察说明。可注明机型、材料批次、测量方法、异常和实际设置差异 |
+| `parts[].choice` | 从本件的 `choices` 中选择 `baseline` 或 `candidate`，分别对应 split 原方向和 orient 推荐方向。允许各件选不同方向 |
+| `parts[].total_g`、`parts[].time_s` | 该件实际总耗材克重和打印秒数，均为正数。用料统计应包含支撑等过程消耗，仅称成品会低估消耗 |
+| `fit` | 实际装配观察。填 `fits`、`too_tight`、`too_loose` 或 `cannot_assemble` |
+| `joint` | 单圆销方案填写销直径、孔直径、销长和孔深，单位为毫米。无圆销时保留 null |
+
+只提供通过摆放检查、切片成功、无警告且用量和时间完整的方向。任意零件没有可选方向时停止生成表格。不要修改估算文件、零件顺序、摘要、可选方向或单价。重新估算后须重新生成表格。
+
+报告按实际选择逐件比较，再汇总顺序打印的耗时、克重和材料成本。偏差为实测值减估算值，百分比以估算值为分母。成本按同一冻结单价计算，只反映耗材差异。径向间隙为孔径减销径后除以二，端部间隙为孔深减销长，负值保留。间隙的比较基准为设计值，实际配合结论由记录人填写。
+
+试打表绑定估算文件的完整字节，比较报告还记录实测表摘要。请一起保存三个输入和输出文件。命令能检查 Run、装配清单、摆放方案、STL 和表格之间的一致性，无法认证外部估算来源或人工填写的数值。报告始终保留 `physical_print_verified=false`，不改变审批、交付等级或打印机状态。

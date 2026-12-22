@@ -112,7 +112,7 @@ def compare_part(run, row, exe, presets, price):
     return comparison
 
 
-def estimate(workspace, project, run_id, directory):
+def verified_plan(project, run_id):
     run, manifest, pipe = load_run(project, run_id)
     for stage in ('split', 'orient'):
         rec = manifest['stages'].get(stage, {})
@@ -122,6 +122,11 @@ def estimate(workspace, project, run_id, directory):
         verify_saved_outputs(run, stage, pipe['stages'][stage], rec)
     from ..adapters.assembly import verify_assembly
     verify_assembly(run)
+    return run, C.load(run/'orient/print-plan.json')
+
+
+def estimate(workspace, project, run_id, directory):
+    run, plan = verified_plan(project, run_id)
     exe = location(workspace, config(workspace).get('bambu_studio_exe', '')).resolve()
     if not exe.is_file():
         raise ValueError('请配置本地 bambu_studio_exe')
@@ -130,13 +135,14 @@ def estimate(workspace, project, run_id, directory):
     settings = {name: json.loads(data) for name, data in presets.items()}
     if any(not isinstance(item, dict) or 'inherits' in item for item in settings.values()):
         raise ValueError('请提供已展开继承的完整预设')
-    plan = C.load(run/'orient/print-plan.json')
     price = plan['filament']['price_per_kg']
     differences = profile_differences(plan, settings)
     parts = [compare_part(run, row, exe, presets, price) for row in plan['parts']]
     if not any(part[label]['status'] == 'sliced' for part in parts for label in ('baseline', 'candidate')):
         raise ValueError('No successful slices: ' + str([p['candidate']['warning'] for p in parts]))
-    return dict(run=run_id, estimate_only=True, physical_print_verified=False, parts=parts,
+    return dict(schema='fdm.assembly.estimate.v1', run=run_id,
+                print_plan_sha256=sha(run/'orient/print-plan.json'),
+                assembly_sha256=sha(run/'split/assembly.json'), estimate_only=True, physical_print_verified=False, parts=parts,
                 totals=totals(parts), price_per_kg=price, currency=plan['currency'], slicer_sha256=sha(exe),
                 profile_differences=differences, comparison_scope='supplied_slicer_presets_only',
                 presets={name: dict(name=settings[name].get('name'), sha256=hashlib.sha256(data).hexdigest())

@@ -113,7 +113,14 @@ def command(args):
         raise ValueError('--create requires --plan, --request-id requires --create')
     if args.estimate != bool(args.presets) or args.estimate and args.plan:
         raise ValueError('Use --estimate with --presets DIR and without --plan')
-    if args.estimate:
+    if args.measurements and not args.trial:
+        raise ValueError('--measurements requires --trial ESTIMATES')
+    if args.trial:
+        if args.estimate or args.plan:
+            raise ValueError('--trial cannot be combined with --estimate or --plan')
+        from ..slicing.trial import trial
+        result = trial(project, args.run, Path(args.trial), Path(args.measurements) if args.measurements else None)
+    elif args.estimate:
         from ..slicing.estimate import estimate
         result = estimate(workspace, project, args.run, Path(args.presets))
     elif args.plan:
@@ -139,4 +146,6 @@ def register(sp):
     parser.add_argument('--request-id')
     parser.add_argument('--estimate', action='store_true', help='Slice individual STLs offline for estimates only')
     parser.add_argument('--presets', help='Trusted directory with flattened machine/process/filament JSON')
+    parser.add_argument('--trial', metavar='ESTIMATES', help='Prepare a trial sheet from a saved estimate')
+    parser.add_argument('--measurements', metavar='SHEET', help='Compare measured parts with the selected estimates')
     parser.set_defaults(fn=command)

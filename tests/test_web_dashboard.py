@@ -566,6 +566,17 @@ class WebDashboard(unittest.TestCase):
         with patch('fdm.core.run_view.sha', side_effect=AssertionError('unexpected file hash')), \
                 patch('fdm.validators.gate.report', side_effect=AssertionError('unexpected deep validation')):
             code, body, _ = self.request('/api/session?project=panda%2Fhuahua')
+            self.assertEqual(code, 200)
+            self.assertEqual(json.loads(body)['session']['next']['action'], 'inspect_invalid_evidence')
+            pipe = C.load(run / 'pipeline.snapshot.json')
+            for name, config in pipe['stages'].items():
+                if config['kind'] == 'manual':
+                    manifest['stages'][name].update(status='approved', manual_override=False,
+                                                    approval={'by': 'fixture', 'note': 'fixture'})
+                elif config['kind'] == 'skip':
+                    manifest['stages'][name]['status'] = 'skipped'
+            C.dump(run / 'manifest.json', manifest)
+            code, body, _ = self.request('/api/session?project=panda%2Fhuahua')
         self.assertEqual(code, 200)
         result = json.loads(body)['session']
         self.assertIsNone(result['progress']['stages'][0]['artifacts'][0]['valid'])
@@ -846,11 +857,11 @@ class WebDashboard(unittest.TestCase):
         path = '/api/repair-source?' + urlencode({'project': 'panda/huahua', 'run': run.name})
         seen = {}
 
-        def fake_execute(args):
+        def fake_execute(args, **kwargs):
             seen.update({'project': args.project, 'run': args.run,
                          'until': args.until, 'retry': args.retry})
 
-        with patch('fdm.web.server.execute', side_effect=fake_execute):
+        with patch('fdm.core.run_service.execute', side_effect=fake_execute):
             code, data = self.post_json(path, dict(source_sha256=digest, base_sha256=info['base_sha256']))
             self.assertEqual(code, 200, data)
             self.assertEqual(data['run_id'], run.name)
@@ -915,10 +926,10 @@ class WebDashboard(unittest.TestCase):
         payload = source_glb('b')
         seen = {}
 
-        def fake_execute(args):
+        def fake_execute(args, **kwargs):
             seen.update({'until': args.until, 'retry': args.retry})
 
-        with patch('fdm.web.server.execute', side_effect=fake_execute):
+        with patch('fdm.core.run_service.execute', side_effect=fake_execute):
             code, body, _ = self.request(path, payload, content_type='model/gltf-binary')
             self.assertEqual(code, 200, body)
             data = json.loads(body)
@@ -1092,11 +1103,11 @@ class WebDashboard(unittest.TestCase):
         self.assertEqual(approved['approval']['note'], '网页人工确认')
         seen = {}
 
-        def fake_execute(args):
+        def fake_execute(args, **kwargs):
             seen.update({'project': args.project, 'run': args.run, 'until': args.until})
             print('fake stage output line')
 
-        with patch('fdm.web.server.execute', side_effect=fake_execute):
+        with patch('fdm.core.run_service.execute', side_effect=fake_execute):
             code, err = self.post_json('/api/execute', {'project': 'panda/huahua', 'run': run_id})
             self.assertEqual(code, 200, err)
             job_id = err['id']
@@ -1258,6 +1269,27 @@ class WebDashboard(unittest.TestCase):
         self.assertEqual(code, 400, body)
         self.assertIn(b'Release exists', body)
 
+    def test_busy_retry_cannot_refresh_pipeline(self):
+        run_id = self.manual_template_run()
+        run = self.project/'runs'/run_id
+        manifest = C.load(run/'manifest.json')
+        manifest['stages']['generate'].update(status='approved', manual_override=False,
+                                               approval={'by':'fixture', 'note':'fixture'})
+        manifest['stages']['analyze'].update(status='failed', error='interrupted')
+        C.dump(run/'manifest.json', manifest)
+        cfg = C.load(self.project/'pipeline.json')
+        cfg['stages']['analyze']['timeout'] = 876
+        C.dump(self.project/'pipeline.json', cfg)
+        prior = (run/'pipeline.snapshot.json').read_bytes()
+        active = dict(status='running', root=str(self.root))
+        with patch.dict('fdm.web.server._JOBS', busy=active):
+            code, error = self.post_json('/api/execute', dict(project='panda/huahua', run=run_id,
+                                                             retry=True, confirmed_stopped=True))
+        self.assertEqual(code, 409, error)
+        self.assertEqual(prior, (run/'pipeline.snapshot.json').read_bytes())
+        self.assertEqual(manifest, C.load(run/'manifest.json'))
+        self.assertFalse((run/'pipeline-history').exists())
+
     def test_execute_retry_requires_confirmation_and_runs_with_retry(self):
         from fdm.resources import __file__ as resources
         template = (Path(resources).parent /
@@ -1269,7 +1301,8 @@ class WebDashboard(unittest.TestCase):
         run = self.project / 'runs' / run_id
         manifest = C.load(run / 'manifest.json')
         manifest['status'] = 'failed'
-        manifest['stages']['generate'].update(status='approved')
+        manifest['stages']['generate'].update(status='approved', manual_override=False,
+                                              approval={'by':'fixture', 'note':'fixture'})
         manifest['stages']['analyze'].update(status='failed', error='Blender failed')
         C.dump(run / 'manifest.json', manifest)
         code, err = self.post_json('/api/execute', {'project': 'panda/huahua', 'run': run_id,
@@ -1278,10 +1311,10 @@ class WebDashboard(unittest.TestCase):
         self.assertIn('Confirm the external process', err['error'])
         seen = {}
 
-        def fake_execute(args):
+        def fake_execute(args, **kwargs):
             seen.update({'retry': args.retry, 'until': args.until, 'run': args.run})
 
-        with patch('fdm.web.server.execute', side_effect=fake_execute):
+        with patch('fdm.core.run_service.execute', side_effect=fake_execute):
             code, job = self.post_json('/api/execute', {'project': 'panda/huahua', 'run': run_id,
                                                         'retry': True, 'confirmed_stopped': True})
             self.assertEqual(code, 200, job)
@@ -1301,28 +1334,30 @@ class WebDashboard(unittest.TestCase):
         self.assertIn('uncertain', err['error'])
 
     def test_retry_refreshes_changed_failed_stage_pipeline_in_place(self):
-        from fdm.resources import __file__ as resources
-        template = (Path(resources).parent /
-                    'templates/workspace/workflows/pipelines/operators.v3.json')
-        C.dump(self.project / 'pipeline.json', C.load(template))
-        code, created = self.post_json('/api/new-run', {'project': 'panda/huahua'})
-        self.assertEqual(code, 200, created)
-        run_id = created['run_id']
-        run = self.project / 'runs' / run_id
+        run = self.pause_manual_plan()
+        run_id = run.name
         manifest = C.load(run / 'manifest.json')
+        outputs = {}
+        for stage in ('analyze', 'plan'):
+            paths = [run / entry['path'] for entry in manifest['stages'][stage]['artifacts']]
+            outputs[stage] = [(path, path.read_bytes()) for path in paths]
+            for path in paths:
+                path.unlink()
         manifest['status'] = 'failed'
-        manifest['stages']['generate'].update(status='approved')
-        manifest['stages']['analyze'].update(status='failed', error='Blender failed')
+        manifest['stages']['analyze'] = dict(status='failed', error='Blender failed', artifacts=[])
+        manifest['stages']['plan'] = dict(status='pending', artifacts=[])
         C.dump(run / 'manifest.json', manifest)
         pipeline = C.load(self.project / 'pipeline.json')
         pipeline['stages']['analyze']['manufacturability']['min_wall_mm'] = 1.7
         C.dump(self.project / 'pipeline.json', pipeline)
-        seen = {}
+        seen = []
 
-        def fake_execute(args):
-            seen.update({'retry': args.retry, 'until': args.until, 'run': args.run})
+        def fake_adapter(w, p, r, m, stage, config):
+            seen.append(stage)
+            for path, content in outputs[stage]:
+                path.write_bytes(content)
 
-        with patch('fdm.web.server.execute', side_effect=fake_execute):
+        with patch('fdm.core.execution.run_adapter', side_effect=fake_adapter):
             code, job = self.post_json('/api/execute', {'project': 'panda/huahua', 'run': run_id,
                                                         'retry': True, 'confirmed_stopped': True})
             self.assertEqual(code, 200, job)
@@ -1332,8 +1367,11 @@ class WebDashboard(unittest.TestCase):
                 code, body, _ = self.request('/api/job?id=' + job['id'])
                 job = json.loads(body)
             self.assertEqual(job['status'], 'done', job)
-        self.assertEqual(seen, {'retry': True, 'until': 'plan', 'run': run_id})
+        self.assertEqual(seen, ['analyze', 'plan'])
+        self.assertEqual(job['until'], 'plan')
+        self.assertEqual(job['run_id'], run_id)
         manifest = C.load(run / 'manifest.json')
+        self.assertEqual(len(manifest['pipeline_history']), 1)
         snapshot = C.load(run / 'pipeline.snapshot.json')
         self.assertEqual(snapshot['stages']['analyze']['manufacturability']['min_wall_mm'], 1.7)
         self.assertEqual(manifest['pipeline_history'][0]['changed_stages'], ['analyze'])
@@ -1350,10 +1388,10 @@ class WebDashboard(unittest.TestCase):
         self.assertEqual(code, 200, body)
         seen = {}
 
-        def fake_execute(args):
+        def fake_execute(args, **kwargs):
             seen.update({'retry': args.retry, 'until': args.until, 'run': args.run})
 
-        with patch('fdm.web.server.execute', side_effect=fake_execute):
+        with patch('fdm.core.run_service.execute', side_effect=fake_execute):
             code, body, _ = self.request('/api/approve', json.dumps({
                 'project': 'panda/huahua', 'run': run_id, 'stage': 'generate',
                 'continue': True}).encode(), content_type='application/json')

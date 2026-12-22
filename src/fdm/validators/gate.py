@@ -111,13 +111,21 @@ def report(r,m):
     if not issues and m.get('status') != 'completed':
         issues.append('Run completion not committed; resume the Run before release')
     return result(grade)
+
+
+def validate_run(workspace, args):
+    """Read and verify the same revision that receives the validation report."""
+    with lock(workspace):
+        _, _, run, manifest, _ = get(args, verify_inputs=False, workspace=workspace)
+        value = report(run, manifest)
+        C.dump(safe(run, 'validation.json'), value)
+        event('validation.finished', ok=value['ok'], issue_count=len(value['issues']),
+              checked_stages=len(value['checks']))
+        return value
+
+
 def validate(a):
-    w=C.workspace()
-    with lock(w):
-        _,_,r,m,_=get(a, verify_inputs=False)
-        d=report(r,m)
-        C.dump(r/'validation.json',d)
-        print(json.dumps(d,ensure_ascii=False,indent=2))
-        event('validation.finished',ok=d['ok'],issue_count=len(d['issues']),checked_stages=len(d['checks']))
-        if not d['ok']:
-            raise ValueError('Validation incomplete or failed')
+    value = validate_run(C.workspace(), a)
+    print(json.dumps(value, ensure_ascii=False, indent=2))
+    if not value['ok']:
+        raise ValueError('Validation incomplete or failed')

@@ -350,6 +350,21 @@ function renderProgress(progress){
     container.append(bar);
   }
 }
+function renderRecovery(container,row,next){
+  if(row.id!==next.stage)return;
+  if(next.retry_allowed){
+    const interrupted=row.status==="running";
+    container.append(node("div","hint warning",interrupted
+      ?"阶段中断，重试前请确认外部进程已经停止。"
+      :"自动阶段失败，请先查看日志并确认外部进程已经停止。"));
+    renderRetryForm(container,row,interrupted);
+  }else if(next.action==="inspect_ambiguous_submission"){
+    container.append(node("div","hint warning","ComfyUI 提交状态未知，请检查外部队列，避免重复提交。"));
+  }else if(next.action==="inspect_or_resume_existing"){
+    container.append(node("div","hint warning","已有 ComfyUI 任务，请核对队列，使用 fdm resume 继续原任务。"));
+  }
+}
+
 function renderDetails(progress){
   const row=progress.stages.find(x=>x.id===(state.selectedStage||state.focus));
   const container=clear($("#stageDetails"));
@@ -392,17 +407,7 @@ function renderDetails(progress){
     container.append(node("p","hint","正在浏览其他步骤。返回当前步骤后可继续操作。"));
   }else{
     if(row.status==="failed"&&row.error)container.append(node("div","hint error",row.error));
-    if(row.status==="failed"&&cfg&&cfg.kind!=="manual"){
-      container.append(node("div","hint","自动阶段失败后请先查看最近日志，并确认对应外部引擎或进程已经停止后再重试。"));
-      if(row.id===next.stage&&next.action==="inspect_failed_stage")renderRetryForm(container,row,false);
-    }
-    if(row.status==="running"&&row.id===next.stage&&next.action==="inspect_or_resume_existing"&&cfg&&cfg.kind!=="manual"){
-      container.append(node("div","hint warning","阶段处于中断运行状态，重新执行会先归档未完成产物。"));
-      renderRetryForm(container,row,true);
-    }
-    if(row.status==="running"&&row.id===next.stage&&next.action==="inspect_ambiguous_submission"){
-      container.append(node("div","hint warning","ComfyUI 任务提交状态不确定，可能已在外部队列中运行；请在 ComfyUI 检查队列，不要重复提交，必要时使用命令行处理或新建版本。"));
-    }
+    renderRecovery(container,row,next);
     const manualStage=!!cfg&&cfg.kind==="manual";
     const textEvidence=manualStage&&isTextEvidenceStage(cfg);
     const needsImport=manualStage&&!textEvidence&&(row.status==="pending"||row.status==="failed"||

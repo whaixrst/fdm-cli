@@ -6,21 +6,22 @@ from . import common as C
 from .artifact import checked_artifacts, entries, files, reject_link, sha
 from .runtime import get, lock, save, now
 from .diagnostics import event, error_fields
+from .run_policy import manual_plan as blocking_plan, retry_blocker
 from .delivery_policy import check_completion, requires_independent_execution
 from .stage_transactions import commit_stage, recover_transactions
 from ..adapters.registry import run_adapter, get_adapter
 from ..validators.structure import check_stage
 from ..slicing.package_receipt import verify_package_handoff
 from .v3 import is_v3, stage_order, stage_name, require_dependencies, check_outputs
-from .run_view import (print_stage_start, print_stage_done, plan_detail,
+from .run_view import (print_stage_start, print_stage_done,
                        print_plan, run_snapshot, print_progress_table)
 S = C.STAGES
 
 
-def execute(a,only=None):
-    w = C.workspace()
-    with lock(w):
-        w,p,r,m,pipe = get(a)
+def execute(a, only=None, *, workspace=None, locked=False):
+    w = workspace or C.workspace()
+    with nullcontext() if locked else lock(w):
+        w,p,r,m,pipe = get(a, workspace=w)
         proof = getattr(a, 'proposal', None)
         if proof is not None:
             from .assistant import check_proposal
@@ -36,15 +37,23 @@ def execute(a,only=None):
                 if key not in selected and (record['status'] in ('running', 'failed')
                                             or record.get('submission_uncertain')):
                     raise ValueError('Resolve interrupted stage before targeted execution: ' + key)
+        until = only or getattr(a,'until',None)
+        order = selected if target is not None else stage_order(pipe)
+        limit = order.index(stage_name(pipe,until)) if until else len(order)-1
+        for key in order[:limit+1]:
+            record = m['stages'][key]
+            if record['status'] in ('running', 'failed'):
+                # Known ComfyUI jobs can only resume their existing prompt.
+                if getattr(a, 'retry', False) or record.get('submission_uncertain'):
+                    reason = retry_blocker(pipe['stages'][key], record)
+                    if reason:
+                        raise ValueError(reason)
         if getattr(a, 'retry', False) and target is None:
             from .pipeline_refresh import refresh_run_pipeline_locked
             if refresh_run_pipeline_locked(
                     w, p, r, m, pipe, reason='retry failed stage') is not None:
                 m = C.load(r / 'manifest.json')
                 pipe = C.load(r / 'pipeline.snapshot.json')
-        until = only or getattr(a,'until',None)
-        order = selected if target is not None else stage_order(pipe)
-        limit = order.index(stage_name(pipe,until)) if until else len(order)-1
         print(f'FDM | {m["project"]} | Run {r.name}')
         print(f'Progress: {sum(m["stages"][n]["status"] in ("done", "approved", "skipped") for n in order)}/{len(order)} stages')
         print('Run directory: ' + str(r), flush=True)
@@ -64,24 +73,23 @@ def execute(a,only=None):
             require_dependencies(r,m,pipe,s)
             # A successfully executed planner may legitimately refuse automatic
             # manufacturing. Treat this as an actionable stop, not a failed job.
-            if kind == 'dfam' and c.get('operation') in ('manufacture', 'manufacture_v2'):
-                plan = plan_detail(r, m, pipe)
-                if plan and plan.get('decision') == 'manual_required':
-                    # Preserve the established CLI contract: requesting an
-                    # unsafe manufacture returns nonzero and records FAILED.
-                    # Planning itself remains a completed, useful stage.
-                    reason = ('Manufacture blocked by plan: ' +
-                              ', '.join(plan.get('blockers', [])))
-                    rec.update(status='failed', error=reason)
-                    m['status'] = 'failed'
-                    save(r, m)
-                    print('\nMANUAL GEOMETRY REVIEW REQUIRED')
-                    print_plan(plan)
-                    print('  Inspect: ' + str(plan.get('path', 'plan/manufacturing-plan.json')))
-                    print('  Report: fdm report ' + a.project + ' --run ' + a.run)
-                    event('stage.failed', level='ERROR', stage=s,
-                          reason='manual_manufacturing_required')
-                    raise ValueError(reason)
+            plan = blocking_plan(r, m, pipe, c)
+            if plan:
+                # Preserve the established CLI contract: requesting an
+                # unsafe manufacture returns nonzero and records FAILED.
+                # Planning itself remains a completed, useful stage.
+                reason = ('Manufacture blocked by plan: ' +
+                          ', '.join(plan.get('blockers', [])))
+                rec.update(status='failed', error=reason)
+                m['status'] = 'failed'
+                save(r, m)
+                print('\nMANUAL GEOMETRY REVIEW REQUIRED')
+                print_plan(plan)
+                print('  Inspect: ' + str(plan.get('path', 'plan/manufacturing-plan.json')))
+                print('  Report: fdm report ' + a.project + ' --run ' + a.run)
+                event('stage.failed', level='ERROR', stage=s,
+                      reason='manual_manufacturing_required')
+                raise ValueError(reason)
             if kind=='skip':
                 if files(r/s):
                     raise ValueError('Skipped stage contains files: '+s)

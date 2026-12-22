@@ -124,3 +124,21 @@ test('assembly follows verification and replacement without resetting valid draf
   source.artifacts[0].sha256='two';app.setupAssembly();
   assert.equal(draft.value,'');
 });
+test('recovery uses the Run decision and never retries a known or uncertain prompt',()=>{
+  const app=vm.createContext({document:{querySelector:()=>({}),addEventListener(){}}});
+  vm.runInContext(read('workflow.js')+'\n'+read('app.js'),app);
+  const forms=[],messages=[];
+  app.node=(_,kind,text)=>text;
+  app.renderRetryForm=(_,row,interrupted)=>forms.push([row.id,interrupted]);
+  const container={append:text=>messages.push(text)};
+  const row={id:'generate',status:'running'};
+  const next={stage:row.id,action:'inspect_or_resume_existing',retry_allowed:false};
+  app.renderRecovery(container,row,next);
+  assert.match(messages.pop(),/fdm resume/);
+  app.renderRecovery(container,row,{...next,action:'inspect_ambiguous_submission'});
+  assert.match(messages.pop(),/避免重复提交/);
+  app.renderRecovery(container,row,{...next,stage:'plan',retry_allowed:true});
+  assert.deepEqual(forms,[]);
+  app.renderRecovery(container,row,{...next,retry_allowed:true});
+  assert.deepEqual(forms,[['generate',true]]);
+});

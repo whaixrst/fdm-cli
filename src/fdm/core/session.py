@@ -143,7 +143,7 @@ def record_run_state(run, manifest):
 
 def view(project, *, root=None, summary=False):
     from .run_view import run_snapshot
-    from .agent_handoff import action_for_run
+    from .run_policy import action_for_run
     found = runs(project)
     problems = []
     try:

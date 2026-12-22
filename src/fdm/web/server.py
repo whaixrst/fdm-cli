@@ -1,9 +1,6 @@
-"""Offline, loopback-only FDM dashboard.
+"""Loopback dashboard for Run inspection and explicit user actions.
 
-Read-only Run introspection plus explicit user actions: upload project reference PNGs,
-switch the active Run, create a new Run, or submit a repaired GLB when a plan is
-manual_required. Does not approve, bypass CLI gates, execute external engines,
-or expose the workspace beyond loopback.
+Core services enforce workspace locks, approval and execution policies.
 """
 import contextlib
 import hashlib
@@ -25,10 +22,10 @@ from urllib.parse import parse_qs, urlsplit
 from pathlib import Path, PurePosixPath
 
 from ..core import common as C
-from ..core.agent_handoff import action_for_run
+from ..core import run_service
 from ..core.artifact import reject_link, safe, sha
-from ..core.diagnostics import event, invocation
-from ..core.execution import approve, execute, import_artifacts
+from ..core.diagnostics import invocation
+from ..core.execution import import_artifacts
 from ..core.geometry_repair import (REPAIR_MAX_BYTES, candidate_source, repaired_source_info,
                                     source_digest)
 from ..core.runtime import WorkspaceLocked, load_run, lock, read_run
@@ -39,8 +36,7 @@ from ..core.pipeline import resolved_pipeline
 from ..core.release import release as release_run
 from ..core.references import (MAX_UPLOAD_BYTES, RECOLOR_VIEWS, VIEWS, image_requirements,
                                png_header, png_metadata, reference_name)
-from ..core.v3 import require_dependencies, stage_name, stage_order
-from ..validators.gate import report as validation_report
+from ..validators.gate import validate_run
 from .preview import GLB_VIEWS, embedded_3mf_preview, glb_views
 
 REFERENCE_IMAGES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -419,54 +415,17 @@ def latest_job(root, project_id, run_id):
         return _job_public(max(matches, key=lambda job: job['seq']))
 
 
-def next_gate_stage(manifest, pipe):
-    """Stop the Web execution at the next human-review or planning gate."""
-    for name in stage_order(pipe):
-        if manifest['stages'][name]['status'] in ('done', 'approved', 'skipped'):
-            continue
-        cfg = pipe['stages'][name]
-        if cfg.get('kind') == 'manual':
-            return name
-        if cfg.get('kind') == 'dfam' and cfg.get('operation') in ('plan', 'plan_v2'):
-            return name
-    return None
+def _run_execute_job(root, job, request):
+    def update_gate(until):
+        with _JOBS_LOCK:
+            job['until'] = until
 
-
-def _stage_statuses(root, project_id, run_id):
-    project = project_path(root, project_id)
-    _, manifest, pipe = load_run(project, run_id, verify_inputs=False)
-    return tuple((name, manifest['stages'][name]['status']) for name in stage_order(pipe))
-
-
-def _run_execute_job(root, job, project_id, run_id, until, retry):
-    stream = _JobOutput(job)
     status, error = 'done', None
     try:
-        with invocation(SimpleNamespace(cmd='web-execute', project=project_id,
-                                        run=run_id, verbose=False)):
-            with contextlib.redirect_stdout(stream):
-                current_until = until
-                for step_index in range(8):
-                    before = _stage_statuses(root, project_id, run_id)
-                    args = SimpleNamespace(project=project_id, run=run_id,
-                                           retry=retry if step_index == 0 else False,
-                                           until=current_until)
-                    if job.get('proof'):
-                        args.until, args.target, args.proposal = None, 'recolor', job['proof']
-                    execute(args)
-                    if job.get('proof'):
-                        break  # This confirmation never authorizes a continuation job.
-                    after = _stage_statuses(root, project_id, run_id)
-                    if after == before:
-                        break
-                    project = project_path(root, project_id)
-                    run, manifest, pipe = load_run(project, run_id, verify_inputs=False)
-                    step = action_for_run(run, manifest, pipe)
-                    if step.get('action') != 'execute_pending_stage':
-                        break
-                    current_until = next_gate_stage(manifest, pipe)
-                    with _JOBS_LOCK:
-                        job['until'] = current_until
+        with invocation(SimpleNamespace(cmd='web-execute', project=request.project,
+                                        run=request.run, verbose=False)):
+            with contextlib.redirect_stdout(_JobOutput(job)):
+                run_service.run_to_gate(root, request, update_gate)
     except Exception as exc:  # Background jobs record failures for the dashboard.
         status, error = 'failed', str(exc)
     with _JOBS_LOCK:
@@ -475,133 +434,49 @@ def _run_execute_job(root, job, project_id, run_id, until, retry):
         job['finished_at'] = datetime.now(timezone.utc).isoformat()
 
 
-def start_execution(root, project_id, run_id, *, retry=False, confirmed_stopped=False, proof=None):
-    project = project_path(root, project_id)
-    run, manifest, pipe = load_run(project, run_id, verify_inputs=False)
-    if proof is not None:
-        from ..core.assistant import check_proposal
-        if retry:
-            raise ValueError('Proposals cannot retry interrupted jobs')
-        check_proposal(project, run, manifest, pipe, proof)
-    elif retry:
-        if confirmed_stopped is not True:
-            raise ValueError('Confirm the external process or engine has stopped before retrying')
-        stage = next((name for name in stage_order(pipe)
-                      if manifest['stages'][name]['status'] not in ('done', 'approved', 'skipped')), None)
-        if stage is None or manifest['stages'][stage]['status'] not in ('failed', 'running'):
-            raise ValueError('No failed or interrupted stage to retry')
-        cfg = pipe['stages'][stage]
-        if cfg.get('kind') == 'manual':
-            raise ValueError('Manual stages use artifact import and confirmation instead of retry')
-        record = manifest['stages'][stage]
-        if record.get('prompt_id') or record.get('submission_uncertain'):
-            raise ValueError('ComfyUI job state is uncertain; inspect the external queue before retrying')
-        from ..core.pipeline_refresh import refresh_run_pipeline_if_needed
-        if refresh_run_pipeline_if_needed(
-                root, project_id, run_id, reason='retry failed stage') is not None:
-            run, manifest, pipe = load_run(project, run_id, verify_inputs=False)
-    else:
-        step = action_for_run(run, manifest, pipe)
-        if step.get('action') != 'execute_pending_stage':
-            raise ValueError('Cannot execute the next stage now: ' +
-                             (step.get('reason') or str(step.get('action'))))
+def start_execution(root, project_id, run_id, *, retry=False, confirmed_stopped=False, proof=None, optional=False):
+    request = run_service.plan_execution(root, project_id, run_id, retry=retry, confirmed_stopped=confirmed_stopped,
+                                         proof=proof, optional=optional)
+    if request is None:
+        return None
     with _JOBS_LOCK:
         for existing in _JOBS.values():
             if existing['status'] == 'running' and existing['root'] == str(root):
                 raise WorkspaceLocked('A stage execution job is already running in this workspace')
-        until = 'recolor' if proof is not None else next_gate_stage(manifest, pipe)
         job = {'seq': next(_JOB_SEQ), 'id': uuid.uuid4().hex, 'root': str(root),
-               'project': project_id, 'run_id': run_id, 'until': until,
+               'project': project_id, 'run_id': run_id, 'until': request.until,
                'retry': bool(retry),
                'status': 'running', 'started_at': datetime.now(timezone.utc).isoformat(),
                'finished_at': None, 'error': None, 'output': ''}
         if proof is not None:
-            job.update(proof=proof, proposal_id=proof['message_id'])
+            job.update(proposal_id=proof['message_id'])
         _JOBS[job['id']] = job
         finished = sorted((item for item in _JOBS.values() if item['status'] != 'running'),
                           key=lambda item: item['seq'])
         for old in finished[:-32]:
             _JOBS.pop(old['id'], None)
     threading.Thread(target=_run_execute_job,
-                     args=(root, job, project_id, run_id, until, bool(retry)), daemon=True).start()
+                     args=(root, job, request), daemon=True).start()
     with _JOBS_LOCK:
         return _job_public(job)
 
 
-def _text_field(data, name, limit):
-    value = data.get(name)
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(name + ' is required')
-    value = value.strip()
-    if len(value) > limit:
-        raise ValueError(name + ' is too long')
-    return value
-
-
 def approve_stage(root, data):
-    project_id = data['project']
-    run_id = data['run']
-    stage = data['stage']
-    if not isinstance(stage, str) or not stage:
-        raise ValueError('stage is required')
     by = data.get('by')
     note = data.get('note')
     by = by.strip() if isinstance(by, str) and by.strip() else 'web'
     note = note.strip() if isinstance(note, str) and note.strip() else '网页人工确认'
     if len(by) > 120 or len(note) > 2000:
         raise ValueError('Reviewer or note is too long')
-    project = project_path(root, project_id)
-    run, manifest, pipe = load_run(project, run_id, verify_inputs=False)
-    stage = stage_name(pipe, stage)
-    cfg = pipe['stages'][stage]
-    record = manifest['stages'][stage]
-    written = None
-    incoming = data.get('text')
-    if (cfg.get('kind') == 'manual' and not record.get('artifacts')
-            and record.get('status') in ('pending', 'awaiting_review', 'failed')):
-        declared = [spec for spec in cfg.get('outputs', [])
-                    if isinstance(spec, dict) and isinstance(spec.get('path'), str)]
-        if (len(declared) != 1
-                or PurePosixPath(declared[0]['path']).suffix.lower() not in ('.md', '.txt')):
-            raise ValueError('Import the declared stage artifacts before confirmation')
-        if incoming is not None and (not isinstance(incoming, str) or len(incoming.strip()) > 40000):
-            raise ValueError('Review note is too long')
-        require_dependencies(run, manifest, pipe, stage)
-        body = (incoming or '').strip() or '人工查看渲染预览后确认通过。'
-        content = ('# 人工验收记录\n\n'
-                   '- Run: ' + run_id + '\n'
-                   '- Stage: ' + stage + '\n'
-                   '- 确认方式: 本地网页工作台人工确认\n\n'
-                   + body + '\n')
-        with tempfile.TemporaryDirectory() as folder:
-            target = Path(folder) / PurePosixPath(declared[0]['path']).name
-            target.write_text(content, encoding='utf-8')
-            with invocation(SimpleNamespace(cmd='web-approve', project=project_id,
-                                            run=run_id, verbose=False)):
-                import_artifacts(SimpleNamespace(project=project_id, run=run_id,
-                                                 stage=stage, files=[str(target)]))
-                written = target.name
-    elif incoming is not None and not isinstance(incoming, str):
-        raise ValueError('Review note must be text')
-    args = SimpleNamespace(project=project_id, run=run_id, stage=stage, by=by, note=note)
-    with invocation(SimpleNamespace(cmd='web-approve', project=project_id,
-                                    run=run_id, verbose=False)):
-        approve(args)
-    result = {'stage': stage, 'approved': True}
-    if written:
-        result['review_file'] = written
-    return result
+    args = SimpleNamespace(cmd='web-approve', verbose=False, project=data['project'], run=data['run'],
+                           stage=data['stage'], by=by, note=note)
+    with invocation(args):
+        return run_service.approve_stage(root, args, create_review=True, text=data.get('text'))
 
 
 def continuation_job(root, project_id, run_id):
-    """Start the next automatic stage after a gate resolution when allowed."""
     try:
-        project = project_path(root, project_id)
-        run, manifest, pipe = load_run(project, run_id, verify_inputs=False)
-        step = action_for_run(run, manifest, pipe)
-        if step.get('action') != 'execute_pending_stage':
-            return None
-        return start_execution(root, project_id, run_id)
+        return start_execution(root, project_id, run_id, optional=True)
     except (ValueError, KeyError, OSError):
         return None
 
@@ -616,16 +491,9 @@ def load_repair_candidate(root, project_id, run_id, candidate_path=None, *, conf
 
 
 def validate_run_now(root, project_id, run_id):
-    project = project_path(root, project_id)
-    run, manifest, _ = load_run(project, run_id, verify_inputs=False)
-    with invocation(SimpleNamespace(cmd='web-validate', project=project_id,
-                                    run=run_id, verbose=False)):
-        with lock(root):
-            value = validation_report(run, manifest)
-            C.dump(safe(run, 'validation.json'), value)
-            event('validation.finished', ok=value['ok'], issue_count=len(value['issues']),
-                  checked_stages=len(value['checks']))
-    return {'validation': value}
+    args = SimpleNamespace(cmd='web-validate', project=project_id, run=run_id, verbose=False)
+    with invocation(args):
+        return {'validation': validate_run(root, args)}
 
 
 def release_version(root, data):

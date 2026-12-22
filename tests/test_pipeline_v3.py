@@ -91,6 +91,24 @@ class PipelineV3(unittest.TestCase):
         self.cmd('approve', 'testing/sample', '--run', run.name, 'generate',
                  '--by', 'tester', '--note', 'Reviewed source')
 
+    def test_cli_review_text_preserves_evidence_and_approval_note(self):
+        run = self.new_run()
+        self.approve_source(run)
+        self.cmd('resume', 'testing/sample', '--run', run.name)
+        args = ('approve', 'testing/sample', '--run', run.name, 'review', '--by', 'tester')
+        evidence = run / 'review/review.md'
+        self.cmd(*args, '--note', ' ', '--review-text', 'invalid', fail=True)
+        self.assertFalse(evidence.exists())
+        self.cmd(*args, '--note', 'Reviewed', '--review-text', 'Checked dimensions')
+        original = evidence.read_text()
+        self.assertIn('Checked dimensions', original)
+        self.cmd(*args, '--note', 'Again', '--review-text', 'replacement', fail=True)
+        self.assertEqual(evidence.read_text(), original)
+        review = cli.load(run / 'manifest.json')['stages']['review']
+        self.assertEqual(review['approval']['note'], 'Reviewed')
+        self.assertEqual(review['status'], 'approved')
+        self.cmd('validate', 'testing/sample', '--run', run.name)
+
     def test_full_lifecycle_and_provenance(self):
         r = self.new_run()
         m = cli.load(r / 'manifest.json')
@@ -112,6 +130,38 @@ class PipelineV3(unittest.TestCase):
         self.cmd('release', 'testing/sample', '--run', r.name, '--version', 'v1.0')
         self.assertTrue((self.project / 'releases/v1.0/analyze/report.json').is_file())
         self.assertTrue((self.project / 'releases/v1.0/review/review.md').is_file())
+
+    def test_queued_request_rejects_changed_manifest(self):
+        from fdm.core.run_service import plan_execution, run_to_gate
+        r = self.new_run()
+        self.approve_source(r)
+        request = plan_execution(self.root, 'testing/sample', r.name)
+        m = cli.load(r/'manifest.json')
+        m['updated_at'] = 'changed after scheduling'
+        cli.dump(r/'manifest.json', m)
+        with self.assertRaisesRegex(ValueError, 'Run changed'):
+            run_to_gate(self.root, request)
+        self.assertFalse((r/'analyze/report.json').exists())
+
+    def test_retry_decision_and_cli_agree_before_refresh(self):
+        from fdm.core.agent_handoff import action_for_run
+        from fdm.core.run_service import plan_execution
+        r = self.new_run()
+        self.approve_source(r)
+        m = cli.load(r/'manifest.json')
+        m['stages']['analyze'].update(status='failed', submission_uncertain=True)
+        cli.dump(r/'manifest.json', m)
+        cfg = cli.load(self.path)
+        cfg['stages']['analyze']['timeout'] = 123
+        cli.dump(self.path, cfg)
+        step = action_for_run(r, m, cli.load(r/'pipeline.snapshot.json'))
+        self.assertFalse(step['retry_allowed'])
+        self.assertEqual(step['action'], 'inspect_ambiguous_submission')
+        with self.assertRaisesRegex(ValueError, 'uncertain'):
+            plan_execution(self.root, 'testing/sample', r.name, retry=True, confirmed_stopped=True)
+        self.cmd('resume', 'testing/sample', '--run', r.name, '--retry', fail=True)
+        self.assertEqual(cli.load(r/'manifest.json'), m)
+        self.assertFalse((r/'pipeline-history').exists())
 
     def test_manual_done_without_approval(self):
         from fdm.validators.gate import report

@@ -3,12 +3,14 @@ import json
 from pathlib import Path
 from . import common as C
 from .pipeline import pipeline
-from .execution import execute, import_artifacts, approve
+from .execution import execute, import_artifacts
+from .run_service import approve_command
 from .geometry_repair import submit_repaired_source
 from .pipeline_refresh import refresh_run_pipeline
 from .repair_harness import repair_brief as harness_brief, evaluate_repair_candidate
 from .release import compare, release, verify_release
-from .agent_handoff import next_action, action_for_run
+from .agent_handoff import next_action
+from .run_policy import action_for_run
 from .run_view import run_snapshot, print_report
 from ..validators.gate import validate
 from ..slicing.package_receipt import receipt_draft
@@ -159,10 +161,11 @@ def register(sp):
     p.add_argument('--promote', action='store_true', help='Copy a passing candidate to assets/repaired/source.glb')
     p.add_argument('--require-pass', action='store_true', help='Exit nonzero unless the candidate passes the screen and plan gate')
     p.set_defaults(fn=repair_eval)
-    p=cmd('approve',approve,'Record actual human review')
+    p=cmd('approve',approve_command,'Record actual human review')
     p.add_argument('stage')
     p.add_argument('--by',required=True)
     p.add_argument('--note',required=True)
+    p.add_argument('--review-text', help='Create the declared Markdown/text review before approval')
     p=cmd('package-receipt', package_receipt, 'Show a Bambu package receipt draft and observed object metadata; does not approve')
     p.add_argument('file', help='Actual unsliced Bambu Studio 3MF to inspect')
     p.add_argument('--stage', default='package')

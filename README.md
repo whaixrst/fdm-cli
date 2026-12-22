@@ -88,6 +88,17 @@ fdm resume examples/panda --run $RUN_ID --until plan --verbose
 
 如方案返回 `no_change`，表示闭合单壳通过指定 Profile 的保守筛查，原始 GLB 会逐字节保留并重新扫描；`manual_required` 则表示现有证据不足或没有适用处理方式。**CLI 会保留分析产物并阻断不合格的交付**，不以跳过复检代替验证。
 
+**中断恢复与人工验收**
+
+运行 `fdm next examples/panda --run $RUN_ID` 查看下一步。只有 `retry_allowed` 为真且已确认外部进程停止时，才使用 `fdm resume examples/panda --run $RUN_ID --retry`。已有 ComfyUI 任务 ID 时，先核对队列，再用不带 `--retry` 的 `fdm resume` 继续原任务。提交结果未知时先检查外部队列，避免重复提交。
+
+到达人工验收阶段后，若阶段只声明一个顶层 Markdown 或 TXT 文件且尚未导入，可在人工检查后使用以下命令。已有验收文件时省略 `--review-text`，保留原始证据。
+
+```powershell
+fdm approve examples/panda --run $RUN_ID review --by owner --note "人工验收通过" --review-text "已核对尺寸、材料分配和切片预览"
+```
+
+
 修复与流程刷新支持[中断后恢复](docs/architecture.md#同一-run-内的多阶段更新)。恢复只完成已登记的文件切换，审批仍需人工确认。
 
 ### 增量执行与重新配色

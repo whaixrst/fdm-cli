@@ -39,6 +39,14 @@ def verify_frozen_evidence(root, manifest, pipe):
     evidence = frozen_evidence(manifest, pipe)
     for item in evidence:
         check_evidence_file(root, item)
+    if pipe['stages'].get('split', {}).get('kind') == 'assembly':
+        from ..core.common import load
+        spec = load(safe(root, 'design.snapshot.json'))['assembly']
+        base = manifest['assembly_base']
+        if (base['stage'] != spec['source']['from_stage'] or base['plan'] != spec['plan'] or base['run'] != spec['parent_run']
+                or spec['source']['sha256'] != spec['plan']['source_sha256']
+                or sha(safe(root, 'inputs/source.glb')) != spec['source']['sha256']):
+            raise ValueError('Assembly source changed')
     if manifest.get('candidate_id'):
         from ..core.common import load
         receipt = safe(root, 'inputs/candidate.json')

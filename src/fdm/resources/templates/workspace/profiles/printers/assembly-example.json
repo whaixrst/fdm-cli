@@ -1,0 +1,8 @@
+{
+  "profile_verified": false,
+  "bed_mm": [200, 200, 200],
+  "nozzle_mm": 0.4,
+  "overhang_deg": 45,
+  "model_fraction": 0.35,
+  "support_fraction": 0.15
+}

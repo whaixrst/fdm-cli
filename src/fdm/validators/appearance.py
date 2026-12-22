@@ -14,7 +14,7 @@ def _has_uri(value):
     return isinstance(value, list) and any(_has_uri(x) for x in value)
 
 
-def read_mesh(path):
+def read_mesh(path, *, with_nodes=False):
     np, trimesh, _, _ = dependencies()
     if not 28 <= path.stat().st_size <= MAX_BYTES:
         raise ValueError('Expected a GLB up to 64 MiB')
@@ -31,7 +31,15 @@ def read_mesh(path):
             raise ValueError('仅支持内嵌资源的静态三角网格 GLB')
         scene = trimesh.load_scene(io.BytesIO(raw), file_type='glb', process=False,
                                    skip_materials=True, allow_remote=False)
-        mesh = scene.to_geometry()
+        if with_nodes:
+            pieces = scene.dump()
+            if not pieces or any(not isinstance(m, trimesh.Trimesh) for m in pieces):
+                raise ValueError('Expected triangle meshes')
+            mesh = trimesh.util.concatenate(pieces)
+            owners = np.repeat(np.arange(len(pieces)), [len(m.faces) for m in pieces])
+            nodes = [m.metadata.get('node', '') for m in pieces]
+        else:
+            mesh = scene.to_geometry()
         v = np.asarray(mesh.vertices, dtype='<f4')
         f = np.asarray(mesh.faces, dtype='<u4')
     except (AttributeError, KeyError, IndexError, TypeError, RuntimeError, struct.error) as exc:
@@ -42,7 +50,7 @@ def read_mesh(path):
     a, b, c = v[f].transpose(1, 0, 2)
     if not np.any(np.cross(b-a, c-a)):
         raise ValueError('Empty triangulated surface')
-    return v, f
+    return (v, f, owners, nodes) if with_nodes else (v, f)
 
 
 def compare(folder, vertices, faces, refs, *, registered):

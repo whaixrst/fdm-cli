@@ -72,6 +72,10 @@ def validate_pipeline(d, route):
             or not d['stages']):
         raise ValueError('Invalid v3 Pipeline schema/route/stages')
     stages = d['stages']
+    if any(isinstance(c, dict) and c.get('kind') == 'assembly' for c in stages.values()):
+        from .templates import template_json
+        if d != template_json('workspace', 'workflows/pipelines/assembly.v3.json'):
+            raise ValueError('Assembly requires the standard assembly design archive pipeline')
     if any(isinstance(c, dict) and c.get('kind') == 'cad' for c in stages.values()):
         from .templates import template_json
         if d != template_json('workspace', 'workflows/pipelines/reducer.v3.json'):

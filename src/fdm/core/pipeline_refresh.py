@@ -23,7 +23,7 @@ _REFRESHABLE = ('failed', 'pending')
 def _pipeline_for_refresh(workspace, project, run, manifest):
     # Choosing a draft explicitly forks into a standalone operators graph.
     # The active project's generation engine may use a different graph.
-    if manifest.get('candidate_id'):
+    if manifest.get('candidate_id') or manifest.get('assembly_base'):
         return C.load(safe(run, 'pipeline.snapshot.json'))
     return resolved_pipeline(workspace, project, manifest['route'])
 

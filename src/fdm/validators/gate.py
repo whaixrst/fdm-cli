@@ -91,6 +91,12 @@ def report(r,m):
             checks['slice_evidence'] = verify_slice_evidence(r, m, pipe)
         except (ValueError, OSError, KeyError, TypeError) as exc:
             issues.append('Slice audit provenance: ' + str(exc))
+    if not issues and v3 and pipe['stages'].get('split', {}).get('kind') == 'assembly':
+        from ..adapters.assembly import verify_assembly
+        try:
+            checks['assembly'] = verify_assembly(r)
+        except (ValueError, OSError, TypeError, KeyError, RuntimeError) as exc:
+            issues.append('Assembly verification failed: ' + str(exc))
     if not issues and v3 and pipe['stages'].get('measure', {}).get('kind') == 'cad':
         from ..adapters.cad import verify_dimensions
         try:

@@ -1,0 +1,78 @@
+{
+  "schema": "fdm.pipeline.v3",
+  "route": "reconstruction",
+  "release_grade": "structural_archive",
+  "stages": {
+    "split": {
+      "kind": "assembly",
+      "operation": "split",
+      "depends_on": [],
+      "inputs": [],
+      "outputs": [
+        {
+          "path": "assembly.json",
+          "role": "assembly-manifest",
+          "format": "json",
+          "units": "unitless"
+        },
+        {
+          "path": "assembly.glb",
+          "role": "assembly-preview",
+          "format": "glb",
+          "units": "unitless"
+        }
+      ]
+    },
+    "orient": {
+      "kind": "assembly",
+      "operation": "orient",
+      "depends_on": [
+        "split"
+      ],
+      "inputs": [
+        {
+          "from_stage": "split",
+          "role": "assembly-manifest"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "print-plan.json",
+          "role": "print-plan",
+          "format": "json",
+          "units": "unitless"
+        }
+      ]
+    },
+    "review": {
+      "kind": "manual",
+      "depends_on": [
+        "split",
+        "orient"
+      ],
+      "inputs": [
+        {
+          "from_stage": "split",
+          "role": "assembly-preview"
+        },
+        {
+          "from_stage": "split",
+          "role": "assembly-manifest"
+        },
+        {
+          "from_stage": "orient",
+          "role": "print-plan"
+        }
+      ],
+      "outputs": [
+        {
+          "path": "review.md",
+          "role": "review-evidence",
+          "format": "md",
+          "units": "unitless"
+        }
+      ],
+      "description": "Review cuts, clearance, orientation, fit and estimate assumptions. Design archive only."
+    }
+  }
+}

@@ -147,6 +147,33 @@ class WebDashboard(unittest.TestCase):
         self.assertEqual(selected['session']['active_run'], selected['run_id'])
         self.assertEqual(selected['session']['progress']['stages'][0]['status'], 'awaiting_review')
 
+    def test_assembly_inspect_and_fork(self):
+        import importlib.util
+        if not importlib.util.find_spec('manifold3d'):
+            self.skipTest('Requires assembly extras')
+        import trimesh
+        from fdm.core.project import create_run
+        from fdm.core.templates import template_json
+        ident = 'panda/huahua'
+        C.dump(self.project/'pipeline.json', template_json('workspace', 'workflows/pipelines/operators.v3.json'))
+        run = create_run(self.root, ident)
+        trimesh.creation.box().export(self.root/'source.glb')
+        args = [ident, '--run', run.name]
+        with contextlib.redirect_stdout(__import__('io').StringIO()):
+            self.assertEqual(cli.main(['import', *args, 'generate', 'source.glb']), 0)
+            self.assertEqual(cli.main(['approve', *args, 'generate', '--by', 'fixture', '--note', 'test']), 0)
+        body = dict(project=ident, run=run.name, stage='generate', size_mm=60)
+        self.assertEqual(self.post_json('/api/assembly-inspect', body, token=False)[0], 403)
+        code, result = self.post_json('/api/assembly-inspect', body)
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result['plan']['height_mm'], 30)
+        body.update(plan=result['plan'], request_id=uuid4().hex)
+        self.assertEqual(self.post_json('/api/assembly-create', body, token=False)[0], 403)
+        code, child = self.post_json('/api/assembly-create', body)
+        self.assertEqual(code, 200, child)
+        self.assertEqual(child['session']['assembly']['parent_run'], run.name)
+        self.assertEqual(self.post_json('/api/assembly-create', body)[1]['run_id'], child['run_id'])
+
     def test_cad_preview_and_explicit_creation(self):
         from test_cad import BRIEF
         payload = dict(title='转接头', name='duct', route='text', text_kind='engineering', brief=BRIEF)

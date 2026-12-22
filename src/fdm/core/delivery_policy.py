@@ -5,7 +5,7 @@ GRADES = frozenset((ARCHIVE, MANUFACTURING))
 
 
 def requires_independent_execution(pipe, config):
-    return config['kind'] == 'cad' or (pipe.get('release_grade') == MANUFACTURING and config['kind'] in ('dfam', 'parts'))
+    return config['kind'] in ('cad', 'assembly') or (pipe.get('release_grade') == MANUFACTURING and config['kind'] in ('dfam', 'parts'))
 
 
 def binding(config, role):

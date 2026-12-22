@@ -72,7 +72,8 @@ def new_run(a):
 
 
 def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_base=None,
-               cad_request=None, cad_parent=None, cad_confirmation=None, candidate_id=None):
+               cad_request=None, cad_parent=None, cad_confirmation=None, candidate_id=None,
+               assembly_base=None):
     """Freeze once under the same writer lock used by reference uploads.
 
     The lock is not reentrant. Pass locked=True only when the caller already
@@ -89,6 +90,9 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
         p = safe(w, project(w, ident).relative_to(w))
         from .cad import prepare, available
         design = load(safe(p, 'design.json'))
+        if assembly_base is not None and (not isinstance(assembly_base, dict) or design['route'] != 'reconstruction'
+                                          or any(x is not None for x in (candidate_id, recolor_base, route, cad_request))):
+            raise ValueError('Invalid assembly base')
         if candidate_id is not None and (design['route'] != 'reconstruction' or design.get('text_kind')
                                          or recolor_base or route is not None or cad_request is not None):
             raise ValueError('Select candidates only in reference projects')
@@ -107,6 +111,8 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
                 if old.get('creation_request_id') == request_id:
                     if old.get('requested_route') != route:
                         raise ValueError('Request ID already used with a different route')
+                    if old.get('assembly_base') != assembly_base:
+                        raise ValueError('Request ID already used with a different assembly plan')
                     if old.get('candidate_id') != candidate_id or old.get('recolor_base') != recolor_base:
                         raise ValueError('Request ID already used with a different base')
                     if spec is not None and load(safe(path.parent, 'design.snapshot.json')).get('cad') != spec:
@@ -124,7 +130,12 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
         staging.mkdir(parents=True)
         try:
             design_path = staging / 'design.snapshot.json'
-            if candidate_id is not None:
+            if assembly_base is not None:
+                from . import assembly
+                pipe = assembly.freeze(w, p, assembly_base, staging)
+                selected = 'reconstruction'
+                design_hash = sha(design_path)
+            elif candidate_id is not None:
                 from .candidates import freeze, selected_manifest
                 pipe = freeze(p, candidate_id, staging)
                 selected = 'reconstruction'
@@ -157,7 +168,9 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
                                               affected=names, requires_review=['review'])
             if request_id:
                 manifest.update(creation_request_id=request_id, requested_route=route)
-            if candidate_id is not None:
+            if assembly_base is not None:
+                assembly.publish(staging, manifest, assembly_base)
+            elif candidate_id is not None:
                 selected_manifest(staging, manifest, candidate_id)
             elif recolor_base is None:
                 snapshot(w, p, staging, pipe=pipe, manifest=manifest)

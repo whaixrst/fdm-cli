@@ -1,4 +1,5 @@
 """Adapter dispatch; manual and skip are pipeline control states, not external engines."""
+from .assembly import AssemblyAdapter
 from .silhouette import SilhouetteAdapter
 from .base import AdapterContext
 from .cad import CADAdapter
@@ -13,7 +14,7 @@ from .recolor import RecolorAdapter
 from ..core.runtime import config, ctx, expand
 from ..core.diagnostics import event, stage_scope
 
-ADAPTERS = {'silhouette':SilhouetteAdapter(), 'cad':CADAdapter(), 'comfy':ComfyUIAdapter(), 'blender':BlenderAdapter(), 'bambu':BambuAdapter(), 'command':CommandAdapter(), 'dfam':DFAMAdapter(), 'parts':PartsAdapter(), 'slice-audit':SlicerAuditAdapter(), 'recolor':RecolorAdapter()}
+ADAPTERS = {'assembly':AssemblyAdapter(), 'silhouette':SilhouetteAdapter(), 'cad':CADAdapter(), 'comfy':ComfyUIAdapter(), 'blender':BlenderAdapter(), 'bambu':BambuAdapter(), 'command':CommandAdapter(), 'dfam':DFAMAdapter(), 'parts':PartsAdapter(), 'slice-audit':SlicerAuditAdapter(), 'recolor':RecolorAdapter()}
 
 def get_adapter(kind):
     try:

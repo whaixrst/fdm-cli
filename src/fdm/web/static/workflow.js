@@ -31,7 +31,11 @@ const coloring=[
 
 // Aggregate only for display. Every action still targets a snapshot stage.
 function workflowGroups(progress,route,started){
-  const definitions=progress.stages.some(row=>row.id==="cad")?[
+  const definitions=progress.stages.some(row=>row.id==="split")?[
+    ["拆件与装配","复测间隙并检查干涉",["split"]],
+    ["打印方向","逐件比较六个方向",["orient"]],
+    ["设计复核","查看装配预览与材料估算",["review"]]
+  ]:progress.stages.some(row=>row.id==="cad")?[
     ["生成实体","按冻结尺寸生成 STEP、STL 和预览",["cad"]],
     ["复测尺寸","分别回读实体与网格",["measure"]],
     ["设计确认","核对尺寸和配合，保存设计归档",["review"]]

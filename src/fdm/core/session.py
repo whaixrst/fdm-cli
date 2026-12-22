@@ -175,6 +175,8 @@ def view(project, *, root=None, summary=False):
         # Explicit selection can point outside the recent Web window.
         try:
             run, manifest, pipe = load_run(project, state['active_run'], verify_inputs=not summary)
+            if manifest.get('assembly_base'):
+                result['assembly'] = C.load(run / 'design.snapshot.json')['assembly']
             if manifest.get('candidate_id'):
                 result['candidate_id'] = manifest['candidate_id']
             if (manifest.get('change_set') or {}).get('operation') == 'cad':

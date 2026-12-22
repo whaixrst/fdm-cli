@@ -1,6 +1,8 @@
 "use strict";
 
 const STAGE_META = {
+  split: {name:"拆件与装配",brief:"装配坐标",description:"检查各件位置、间隙与干涉。"},
+  orient: {name:"打印方向",brief:"独立 STL",description:"比较六个方向的支撑估重与平台接触面积。"},
   cad: {name:"生成实体",brief:"CadQuery",description:"根据六项毫米尺寸生成转接头，保存源文件、STEP、STL 和三维预览。"},
   measure: {name:"尺寸复测",brief:"STEP / STL",description:"回读圆形截面和网格顶点，检查内外径、径向壁厚、插深、过渡高度和总高。"},
   generate:      {name:"模型生成",     brief:"参考图片 / ComfyUI / source.glb",description:"导入 GLB 或查看自动生成的模型，核对轮廓、比例和细节。"},
@@ -73,6 +75,7 @@ async function api(url,options={}){
   return response.json();
 }
 function meta(stage){
+  if(stage==="review"&&state.session?.assembly)return {name:"设计复核",brief:"装配与打印",description:"复核装配设计和方向建议，实际打印待验证。"};
   if(stage==="review"&&state.session?.cad)return {name:"设计确认",brief:"配合与尺寸",description:"检查转接头和复测结果。仅归档设计，不含切片或实物验证。"};
   const legacy=legacySteps[stage];
   if(legacy)return {name:legacy[0],description:legacy[1]};
@@ -178,6 +181,7 @@ function renderDashboard(){
   const engineering=cad&&!data.active_run;
   $("#newRunButton").classList.toggle("is-hidden",cad);
   $("#referencePanel").classList.toggle("is-hidden",cad);
+  setupAssembly();
   setupCandidates();
   if(cad)renderCad();
   $("#dashboard").classList.toggle("engineering",engineering);
@@ -378,6 +382,7 @@ function renderDetails(progress){
   const plan=row.artifacts?.find(a=>a.path==="color-plan/color-plan.json");
   if(plan&&state.route==="recolor")renderRegionReview(container,plan);
   renderPreviews(container,row,cfg,progress);
+  if(state.session.assembly&&row.id==="review")renderAssemblyReview(container,progress);
   if(state.session.cad&&row.id==="review"){
     const report=progress.stages.find(s=>s.id==="measure")?.artifacts[0];
     if(report)renderDimensions(container,report);
@@ -406,7 +411,7 @@ function renderDetails(progress){
     const textReviewPending=textEvidence&&!row.artifacts.length&&["pending","failed"].includes(row.status);
     if((row.status==="awaiting_review"&&!needsImport)||textReviewPending){
       const repaired=next.action==="approve_repaired_source" && row.id===next.stage;
-      container.append(node("div","hint warning",state.session.cad?"请核对九项尺寸和实际配合要求，修改尺寸需要新建版本。":repaired
+      container.append(node("div","hint warning",state.session.assembly?"请检查切面、装配间隙和各件打印方向。此版本仅供设计归档。":state.session.cad?"请核对九项尺寸和实际配合要求，修改尺寸需要新建版本。":repaired
         ?"修复后的 source.glb 已进入本版本。请查看上方渲染预览，确认后点击下方「人工确认通过」；网页不会自动批准。"
         :(textReviewPending
           ?"此人工验收阶段等待确认。请查看上方切片预览与上游产物，确认后点击下方「人工确认通过」；网页不会自动批准。"
@@ -514,7 +519,7 @@ function renderApproveForm(container,row,cfg){
   const draft=state.drafts[stage]||(state.drafts[stage]={text:"",continue:stage!=="color-plan"});
   const box=node("div","action-card");
   box.append(node("div","subheading","人工确认关卡"));
-  box.append(node("div","hint",state.session.cad?"确认后保存设计验收记录，未验证实际打印效果。":showText
+  box.append(node("div","hint",state.session.assembly||state.session.cad?"确认后保存设计验收记录，未验证实际打印效果。":showText
     ?"请查看上方切片预览与上游产物，确认外观、颜色、支撑与打印设置后通过。可选填写验收记录，确认时会自动生成 "+((cfg.outputs||[])[0]?.path||"review.md")+"。"
     :"请先查看上方当前产物的渲染预览，确认外观、颜色和结构后再通过。确认会写入版本审计记录。"));
   let note=null;
@@ -1594,4 +1599,80 @@ function setupCandidates(){
 function sameProjection(a,b){
   return a.quality.projection===b.quality.projection&&a.views.length===b.views.length&&
     a.views.every(v=>b.views.includes(v)&&a.files["inputs/original/"+v+".png"]===b.files["inputs/original/"+v+".png"]);
+}
+
+function setupAssembly(){
+  const panel=$("#assemblyPanel"),project=state.project,run=state.session.active_run;
+  const ready=id=>state.session.progress?.stages.some(r=>r.id===id&&["done","approved"].includes(r.status));
+  const visible=run&&state.route==="reconstruction"&&ready("generate");
+  panel.classList.toggle("is-hidden",!visible);
+  const key=JSON.stringify([project,run]);
+  if(panel.dataset.key===key)return;
+  panel.dataset.key=key;
+  panel.open=false;
+  const stage=$("#assemblyStage"),size=$("#assemblySize"),status=$("#assemblyStatus"),editor=$("#assemblyEditor");
+  const text=$("#assemblyPlan"),joint=$("#assemblyJoint"),inspect=$("#assemblyInspect"),create=$("#assemblyCreate");
+  stage.options[1].disabled=!ready("verify");
+  stage.value="generate";size.value=100;
+  function reset(){editor.classList.add("is-hidden");status.textContent="";text.value="";}
+  reset();stage.onchange=size.oninput=reset;
+  const post=(url,data)=>api(url,{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({project,run,stage:stage.value,...data})});
+  function busy(flag){inspect.disabled=create.disabled=stage.disabled=size.disabled=flag;}
+  busy(false);
+  inspect.onclick=async()=>{
+    reset();busy(true);status.textContent="正在检查闭合壳体…";
+    try{
+      const data=await post("/api/assembly-inspect",{size_mm:Number(size.value)});
+      if(panel.dataset.key!==key)return;
+      status.textContent=data.shells.map(s=>"壳体 "+s.index+" 范围 "+s.bounds_mm.map(v=>v.join(", ")).join(" 至 ")).join(" · ");
+      text.value=JSON.stringify(data.plan,null,2);
+      joint.hidden=data.plan.mode!=="plane";
+      editor.classList.remove("is-hidden");
+    }catch(e){if(panel.dataset.key===key)status.textContent=e.message;}
+    finally{if(panel.dataset.key===key)busy(false);}
+  };
+  joint.onclick=()=>{
+    try{
+      const plan=JSON.parse(text.value);
+      plan.joint={x:0,y:0,radius:3,length:6,radial_gap:0.25,end_gap:0.4,wall:1.6};
+      text.value=JSON.stringify(plan,null,2);
+    }catch(e){status.textContent=e.message;}
+  };
+  create.onclick=async()=>{
+    busy(true);
+    try{
+      const plan=JSON.parse(text.value);
+      const id=JSON.stringify(["fdm.assembly",$("#workspacePath").textContent,key,stage.value,plan]);
+      const request_id=sessionStorage.getItem(id)||newRequestId();
+      sessionStorage.setItem(id,request_id);
+      await post("/api/assembly-create",{plan,request_id});
+      sessionStorage.removeItem(id);
+      if(panel.dataset.key!==key)return;
+      await refreshSession();
+      toast("已冻结方案，点击「继续执行」生成零件并检查装配。");
+    }catch(e){if(panel.dataset.key===key)status.textContent=e.message;}
+    finally{if(panel.dataset.key===key)busy(false);}
+  };
+}
+
+async function renderAssemblyReview(container,progress){
+  const box=node("div","action-card");
+  container.append(box);
+  const read=path=>api("/api/artifact?"+params({project:state.project,run:state.session.active_run,path}));
+  try{
+    const [assembly,plan]=await Promise.all([read("split/assembly.json"),read("orient/print-plan.json")]);
+    if(!box.isConnected)return;
+    const j=assembly.fit.joint;
+    box.append(node("h3","","装配与独立打印"),node("p","",assembly.fit.interference_check_passed?"未检出体积干涉":"请检查干涉"));
+    if(j)box.append(node("p","","单边间隙下界 "+j.min_radial_gap_bound_mm.toFixed(3)+" mm · 端部间隙 "+j.measured_end_gap_mm.toFixed(3)+" mm"));
+    const table=node("table","cad-table");
+    for(const cells of [["部件","朝上","支撑估重 (g)","材料费 ("+plan.currency+")"],...plan.parts.map(p=>[
+      p.name,p.selected,p.orientations.find(o=>o.up===p.selected).support_g.toFixed(2),p.material_cost.toFixed(2)])]){
+      const row=node("tr");for(const cell of cells)row.append(node("td","",cell));table.append(row);
+    }
+    box.append(table,node("p","hint","几何估算，未计换料、工时和损耗。请另行切片和试装。"+
+      (plan.printer.profile_verified&&plan.filament.profile_verified?"":"机型或耗材配置未经验证。")));
+    for(const a of progress.stages.find(s=>s.id==="orient").artifacts.filter(a=>a.path.endsWith(".stl")))renderArtifact(box,a);
+  }catch(e){box.textContent=e.message;}
 }

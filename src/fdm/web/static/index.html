@@ -125,6 +125,23 @@
             <div id="referenceDetails"></div>
           </section>
 
+          <details id="assemblyPanel" class="details-card is-hidden">
+            <summary>拆件与装配设计</summary>
+            <p>保留当前模型，在新版本中分别导出装配件与打印件。尺寸按最长边缩放，原点在底面中心，Z 轴向上。</p>
+            <div class="action-row candidate-tools">
+              <select id="assemblyStage" aria-label="拆件来源"><option value="generate">生成模型</option><option value="manufacture">已复核的制造模型</option></select>
+              <label>最长边 (mm) <input id="assemblySize" type="number" min="1" max="2000" value="100"></label>
+              <button id="assemblyInspect" class="button">识别壳体</button>
+            </div>
+            <p id="assemblyStatus" role="status"></p>
+            <div id="assemblyEditor" class="is-hidden">
+              <p>在 names 中按序命名。单个壳体可修改切面高度 height_mm，插销的 radial_gap 是单边间隙。示例参数需按机型试打。</p>
+              <button id="assemblyJoint" class="button">填入中心插销示例</button>
+              <label class="field">拆件方案 (JSON)<textarea id="assemblyPlan" rows="16" spellcheck="false"></textarea></label>
+              <button id="assemblyCreate" class="button primary">新建装配版本</button>
+            </div>
+          </details>
+
           <details id="candidatePanel" class="details-card is-hidden">
             <summary>生成与比较候选模型</summary>
             <p>请上传同尺寸的正方形透明 PNG，主体在各方向使用相同的比例和高度。拉伸仅使用正面建模，其余勾选视图用于比较。轮廓求交需要正背方向和侧面各至少一张。</p>

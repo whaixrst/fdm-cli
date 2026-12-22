@@ -106,7 +106,8 @@ def repair(args):
 
 
 def register(sp):
-    from . import cad, candidates, dialogue, versions
+    from . import assembly, cad, candidates, dialogue, versions
+    assembly.register(sp)
     candidates.register(sp)
     cad.register(sp)
     dialogue.register(sp)

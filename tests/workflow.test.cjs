@@ -90,3 +90,8 @@ test('candidate scores require matching projections and frozen reference bytes',
   assert.equal(context.sameProjection(a,{...a,files:{'inputs/original/front.png':'b'}}),false);
   assert.equal(context.sameProjection(a,{...a,quality:{projection:'centered-max-axis'}}),false);
 });
+
+test('assembly uses independent design review',()=>{
+  const steps=groups('split orient review','review');
+  assert.equal(steps.map(s=>s.name).join('/'),'拆件与装配/打印方向/设计复核');
+});

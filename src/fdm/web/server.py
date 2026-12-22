@@ -1104,6 +1104,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/projects':
                 return self.send_json(create_web_project(root, data))
             project = project_path(root, data['project'])
+            if path == '/api/assembly-inspect':
+                from ..core.assembly import inspect
+                return self.send_json(inspect(project, data['run'], data['stage'], data['size_mm']))
+            if path == '/api/assembly-create':
+                if not data.get('request_id'):
+                    raise ValueError('Request ID required')
+                base = dict(run=data['run'], stage=data['stage'], plan=data['plan'])
+                result = create_run(root, data['project'], assembly_base=base, request_id=data['request_id'])
+                return self.mutation_receipt(project, run_id=result.name)
             if path == '/api/candidate-create':
                 from ..core.candidates import create
                 if data['engine'] not in ('extrude', 'hull', 'smooth', 'run'):

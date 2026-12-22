@@ -95,3 +95,32 @@ test('assembly uses independent design review',()=>{
   const steps=groups('split orient review','review');
   assert.equal(steps.map(s=>s.name).join('/'),'拆件与装配/打印方向/设计复核');
 });
+
+test('assembly follows verification and replacement without resetting valid drafts',()=>{
+  const elements={};
+  const document={addEventListener(){}, querySelector(key){
+    return elements[key]??={dataset:{},options:[{},{}],classList:{toggle(){},add(){}}};
+  }};
+  const app=vm.createContext({document});
+  vm.runInContext(read('workflow.js')+'\n'+read('app.js'),app);
+  const state=vm.runInContext('state',app);
+  const source={id:'generate',status:'approved',artifacts:[{path:'generate/source.glb',sha256:'one'}]};
+  const verify={id:'verify',status:'pending'};
+  state.project='test';state.route='reconstruction';
+  state.session={active_run:'one',progress:{stages:[source,verify]}};
+  app.setupAssembly();
+  const picker=elements['#assemblyStage'],draft=elements['#assemblyPlan'];
+  assert.equal(picker.options[1].disabled,true);
+  draft.value='keep';
+  verify.status='done';app.setupAssembly();
+  assert.equal(picker.options[1].disabled,false);
+  assert.equal(draft.value,'keep');
+  picker.value='manufacture';picker.onchange();draft.value='expired';
+  verify.status='pending';app.setupAssembly();
+  assert.equal(picker.options[1].disabled,true);
+  assert.equal(picker.value,'generate');
+  assert.equal(draft.value,'');
+  draft.value='old';
+  source.artifacts[0].sha256='two';app.setupAssembly();
+  assert.equal(draft.value,'');
+});

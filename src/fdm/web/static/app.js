@@ -1103,7 +1103,7 @@ function renderPlan(container,plan){
       renderRepairCandidatePreview(box,source);
       const btn=node("button","button primary","确认加载修复模型到当前版本");
       btn.type="button";btn.disabled=!!runningJob();
-      btn.onclick=confirmLoadRepair;
+      btn.onclick=()=>confirmLoadRepair(source);
       box.append(btn);container.append(box);
     }else{
       container.append(node("div","hint","尚未检测到修复候选 GLB。AI 修复流程评估通过后会把候选写入 assets/repaired/source.glb（fdm repair-eval --promote）；页面自动识别后只需要你确认是否加载，无需选择文件。"));
@@ -1135,7 +1135,7 @@ function renderSourceCandidateCard(container,source,title,message){
   renderRepairCandidatePreview(box,source);
   const btn=node("button","button primary","确认加载修复模型到当前版本");
   btn.type="button";btn.disabled=!!runningJob();
-  btn.onclick=confirmLoadRepair;
+  btn.onclick=()=>confirmLoadRepair(source);
   box.append(btn);container.append(box);
 }
 function renderGenerateSourceCandidate(container,progress){
@@ -1171,16 +1171,17 @@ function renderRepairCandidatePreview(container,source){
   section.append(node("div","hint","由浏览器内本地 WebGL 渲染当前修复候选；可旋转/缩放核对造型与分色。确认后仅替换当前版本的源模型并自动重跑 几何分析与制造方案。"));
   container.append(section);
 }
-async function confirmLoadRepair(){
+async function confirmLoadRepair(source){
   if(!state.project||state.busy||runningJob())return;
   const run=state.session?.active_run;
-  const source=state.repairedSource||{};
-  if(!run)return;
-  if(!window.confirm("确认加载修复候选 "+(source.path||"")+" 到当前版本？将归档当前源模型、分析与制造方案并在当前版本内自动重新运行 几何分析与制造方案，不新建版本。"))return;
+  if(!run||source!==state.repairedSource||!source.sha256||!source.base_sha256){
+    toast("候选状态已变化，请刷新后重新预览。",true);return;
+  }
+  if(!window.confirm("确认加载修复候选 "+(source.path||"")+" 到当前版本并批准该模型？将归档原模型和下游产物，自动继续几何分析与制造方案，不新建版本。"))return;
   state.busy=true;
   try{
     const result=await api("/api/repair-source?"+params({project:state.project,run}),{
-      method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({source_sha256:source.sha256,base_sha256:source.base_sha256})});
     toast("已确认加载修复模型（第 "+(result.attempt||"?")+" 次迭代），正在自动重新分析…");
     await refreshSession().catch(()=>{});
     if(result.job){
@@ -1606,15 +1607,22 @@ function setupAssembly(){
   const ready=id=>state.session.progress?.stages.some(r=>r.id===id&&["done","approved"].includes(r.status));
   const visible=run&&state.route==="reconstruction"&&ready("generate");
   panel.classList.toggle("is-hidden",!visible);
-  const key=JSON.stringify([project,run]);
-  if(panel.dataset.key===key)return;
-  panel.dataset.key=key;
-  panel.open=false;
   const stage=$("#assemblyStage"),size=$("#assemblySize"),status=$("#assemblyStatus"),editor=$("#assemblyEditor");
   const text=$("#assemblyPlan"),joint=$("#assemblyJoint"),inspect=$("#assemblyInspect"),create=$("#assemblyCreate");
+  const digest=id=>state.session.progress?.stages.find(r=>r.id===id)?.artifacts?.find(a=>a.path.endsWith(".glb"))?.sha256;
   stage.options[1].disabled=!ready("verify");
+  const key=JSON.stringify([project,run,!!visible,digest("generate")]);
+  const invalid=stage.value==="manufacture"&&(stage.options[1].disabled||stage.dataset.digest!==(digest("manufacture")||""));
+  if(panel.dataset.key===key&&!invalid)return;
+  panel.dataset.key=key;
+  panel.open=false;
   stage.value="generate";size.value=100;
-  function reset(){editor.classList.add("is-hidden");status.textContent="";text.value="";}
+  function reset(){
+    stage.dataset.digest=digest(stage.value)||"";
+    editor.classList.add("is-hidden");status.textContent="";text.value="";
+  }
+  const generation=Symbol();
+  panel.assemblyGeneration=generation;
   reset();stage.onchange=size.oninput=reset;
   const post=(url,data)=>api(url,{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({project,run,stage:stage.value,...data})});
@@ -1624,13 +1632,13 @@ function setupAssembly(){
     reset();busy(true);status.textContent="正在检查闭合壳体…";
     try{
       const data=await post("/api/assembly-inspect",{size_mm:Number(size.value)});
-      if(panel.dataset.key!==key)return;
+      if(panel.assemblyGeneration!==generation)return;
       status.textContent=data.shells.map(s=>"壳体 "+s.index+" 范围 "+s.bounds_mm.map(v=>v.join(", ")).join(" 至 ")).join(" · ");
       text.value=JSON.stringify(data.plan,null,2);
       joint.hidden=data.plan.mode!=="plane";
       editor.classList.remove("is-hidden");
-    }catch(e){if(panel.dataset.key===key)status.textContent=e.message;}
-    finally{if(panel.dataset.key===key)busy(false);}
+    }catch(e){if(panel.assemblyGeneration===generation)status.textContent=e.message;}
+    finally{if(panel.assemblyGeneration===generation)busy(false);}
   };
   joint.onclick=()=>{
     try{
@@ -1648,11 +1656,11 @@ function setupAssembly(){
       sessionStorage.setItem(id,request_id);
       await post("/api/assembly-create",{plan,request_id});
       sessionStorage.removeItem(id);
-      if(panel.dataset.key!==key)return;
+      if(panel.assemblyGeneration!==generation)return;
       await refreshSession();
       toast("已冻结方案，点击「继续执行」生成零件并检查装配。");
-    }catch(e){if(panel.dataset.key===key)status.textContent=e.message;}
-    finally{if(panel.dataset.key===key)busy(false);}
+    }catch(e){if(panel.assemblyGeneration===generation)status.textContent=e.message;}
+    finally{if(panel.assemblyGeneration===generation)busy(false);}
   };
 }
 

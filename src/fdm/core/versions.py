@@ -5,6 +5,7 @@ import shutil
 from uuid import uuid4
 
 from . import common as C
+from .delivery_policy import check_completion
 from .artifact import checked_artifacts, files, safe, sha
 from .runtime import load_run, lock, now
 from .session import append_event, ensure, paths, project_update
@@ -49,17 +50,7 @@ def _inventory(root, manifest, pipe):
             if record.get('artifacts') or files(safe(root, stage)):
                 raise ValueError('Unconfirmed files at stage: ' + stage)
             continue
-        if status not in ('done', 'approved') or config['kind'] == 'skip':
-            raise ValueError('Invalid checkpoint stage: ' + stage)
-        if config['kind'] == 'manual' and status != 'approved':
-            raise ValueError('Missing manual approval: ' + stage)
-        if status == 'approved':
-            approval = record.get('approval') or {}
-            if (not isinstance(approval, dict) or type(record.get('manual_override')) is not bool
-                    or record.get('error')
-                    or any(not isinstance(approval.get(k), str) or not approval[k].strip()
-                           for k in ('by', 'note'))):
-                raise ValueError('Invalid approval: ' + stage)
+        check_completion(pipe, stage, record)
         parents = config['depends_on'] if is_v3(pipe) else order[:order.index(stage)]
         if any(manifest['stages'][key]['status'] not in ('done', 'approved', 'skipped')
                for key in parents):

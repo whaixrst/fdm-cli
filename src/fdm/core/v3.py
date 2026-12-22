@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 
 from . import common as C
 from .artifact import checked_artifacts, safe, sha
-from .delivery_policy import validate_delivery_policy
+from .delivery_policy import check_completion, validate_delivery_policy
 from ..adapters.base import ADAPTER_KINDS, timeout_seconds
 from ..validators.structure import check_file, check_stage
 from ..validators.quality import validate_gate, evaluate_gate
@@ -170,9 +170,13 @@ def validate_pipeline(d, route):
 def require_dependencies(r, m, pipe, s):
     if not is_v3(pipe):
         from .artifact import require_previous
+        for prior in C.STAGES[:C.STAGES.index(s)]:
+            if m['stages'][prior]['status'] in ('done', 'approved'):
+                check_completion(pipe, prior, m['stages'][prior])
         return require_previous(r, m, s)
     c = pipe['stages'][s]
     def verify(dep, record):
+        check_completion(pipe, dep, record)
         checked_artifacts(r, dep, record['artifacts'])
         verify_saved_outputs(r, dep, pipe['stages'][dep], record)
         verify_package_handoff(r, m, dep, pipe['stages'][dep])
@@ -180,7 +184,7 @@ def require_dependencies(r, m, pipe, s):
     checked = set()
     for dep in c['depends_on']:
         record = m['stages'][dep]
-        if record['status'] == 'skipped':
+        if record['status'] == 'skipped' and pipe['stages'][dep]['kind'] == 'skip':
             continue
         if record['status'] not in ('done', 'approved'):
             raise ValueError('Dependency incomplete: ' + dep)

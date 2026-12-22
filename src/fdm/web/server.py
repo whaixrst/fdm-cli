@@ -30,7 +30,7 @@ from ..core.artifact import reject_link, safe, sha
 from ..core.diagnostics import event, invocation
 from ..core.execution import approve, execute, import_artifacts
 from ..core.geometry_repair import (REPAIR_MAX_BYTES, candidate_source, repaired_source_info,
-                                    source_digest, submit_repaired_source)
+                                    source_digest)
 from ..core.runtime import WorkspaceLocked, load_run, lock, read_run
 from ..core.session import append_event, ensure, project_update, select_run, view
 from ..core.project import create_project, create_run
@@ -606,12 +606,11 @@ def continuation_job(root, project_id, run_id):
         return None
 
 
-def load_repair_candidate(root, project_id, run_id, candidate_path=None):
-    result = submit_repaired_source(root, project_id, run_id, candidate_path, allow_completed=True)
-    # This path is reached only from the explicit human "confirm load" action.
-    approved = approve_stage(root, {'project': project_id, 'run': run_id,
-                                    'stage': result['source_stage'],
-                                    'by': 'web', 'note': '网页人工确认加载修复模型'})
+def load_repair_candidate(root, project_id, run_id, candidate_path=None, *, confirmation=None):
+    from ..core.geometry_repair import confirm_repair
+    with invocation(SimpleNamespace(cmd='web-approve', project=project_id, run=run_id, verbose=False)):
+        result = confirm_repair(root, project_id, run_id, candidate_path, confirmation)
+    approved = {'stage': result['source_stage'], 'approved': True}
     job = continuation_job(root, project_id, run_id)
     return {**result, 'approved': True, 'approval': approved, 'job': job}
 
@@ -876,6 +875,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 project = project_path(root, q['project'])
                 state = self.session_view(project)
                 active_source = None
+                repair_base = None
                 stage_info = {}
                 execution = None
                 proposal_result = None
@@ -883,6 +883,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     try:
                         run_dir, active_manifest = read_run(project, state['active_run'])
                         active_source = source_digest(active_manifest)
+                        repair_base = sha(safe(run_dir, 'manifest.json'))
                         paint = active_manifest['stages'].get('recolor', {})
                         if paint.get('confirmed_proposal'):
                             proposal_result = {'id': paint['confirmed_proposal']['message_id'],
@@ -931,7 +932,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self.send_json({'session': state, 'dialogue': dialogue,
                                        'references': refs(project, root),
                                        'run_references': run_refs(project, state['active_run']),
-                                       'repaired_source': repaired_source_info(project, active_source),
+                                       'repaired_source': {**repaired_source_info(project, active_source),
+                                                           'base_sha256': repair_base},
                                        'repair_progress': repair_progress(project),
                                        'stage_info': stage_info, 'execution': execution})
             if path == '/api/job':
@@ -954,15 +956,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if view not in GLB_VIEWS:
                     raise ValueError('Unknown preview view')
                 candidate_path, digest = candidate_source(project)
+                if q.get('v', digest) != digest:
+                    raise ValueError('修复候选已变化，请刷新后重新预览')
                 views = glb_views(root, candidate_path, digest)
                 return self.send_file(views[view], 'image/png',
                                       cache_control='private, max-age=60')
             if path == '/api/repair-model':
                 project = project_path(root, q['project'])
                 candidate_path, digest = candidate_source(project)
+                if q.get('v', digest) != digest:
+                    raise ValueError('修复候选已变化，请刷新后重新预览')
                 if candidate_path.stat().st_size > MODEL_MAX_BYTES:
                     raise ValueError('Repair candidate GLB exceeds the 3D viewer size limit')
-                return self.send_file(candidate_path, 'model/gltf-binary',
+                return self.send_file(candidate_path, 'model/gltf-binary', expected_sha=digest,
                                       cache_control='private, max-age=60')
             if path in ('/api/region-preview', '/api/region-component', '/api/region-review'):
                 from ..regions import connected_faces, resolve_regions
@@ -1087,7 +1093,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 media = self.headers.get('Content-Type', '').split(';')[0].strip().lower()
                 project = project_path(root, q['project'])
                 if length == 0 or media == 'application/json':
-                    result = load_repair_candidate(root, q['project'], q['run'])
+                    proof = json.loads(body or b'{}')
+                    if not isinstance(proof, dict):
+                        raise ValueError('Expected repair preview confirmation')
+                    result = load_repair_candidate(root, q['project'], q['run'], confirmation=proof)
                 elif media in ('application/octet-stream', 'model/gltf-binary'):
                     with tempfile.TemporaryDirectory() as folder:
                         target = Path(folder) / 'source.glb'

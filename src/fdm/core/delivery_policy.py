@@ -52,3 +52,21 @@ def validate_delivery_policy(pipe):
                 or binding(verified, 'manufactured-mesh') != model_id):
             raise ValueError('Manufacturing evidence requires the same independently verified DFAM model for Parts and package')
     return grade
+
+
+def check_completion(pipe, stage, record):
+    """Shared rules for consuming, saving or releasing a finalized stage."""
+    config = pipe['stages'][stage]
+    status = record['status']
+    if config['kind'] == 'manual' and status != 'approved':
+        raise ValueError('Missing manual approval: ' + stage)
+    if config['kind'] == 'skip' or status not in ('done', 'approved'):
+        raise ValueError('Invalid stage completion: ' + stage)
+    if requires_independent_execution(pipe, config) and (status != 'done' or record.get('manual_override')):
+        raise ValueError(stage + ': manufacturing evidence requires independent execution')
+    if status == 'approved':
+        approval = record.get('approval')
+        if (type(record.get('manual_override')) is not bool or not isinstance(approval, dict)
+                or record.get('error') or any(not isinstance(approval.get(k), str) or not approval[k].strip()
+                                              for k in ('by', 'note'))):
+            raise ValueError(stage + ': invalid approval provenance; create a new run')

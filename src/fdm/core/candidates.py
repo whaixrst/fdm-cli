@@ -6,6 +6,7 @@ import shutil
 import tempfile
 
 from . import common as C
+from .delivery_policy import check_completion
 from .artifact import checked_artifacts, entries, safe, sha
 from .runtime import load_run, lock, now
 from .templates import template_json
@@ -79,6 +80,7 @@ def create(workspace, ident, *, engine, views=None, depth=None, parent=None, top
             if record.get('status') not in ('done', 'approved'):
                 raise ValueError('需要已完成或已审核的 generate 阶段')
             from .v3 import verify_saved_outputs
+            check_completion(pipe, 'generate', record)
             checked_artifacts(run, 'generate', record['artifacts'])
             verify_saved_outputs(run, 'generate', stage, record)
             frozen = {x['path']: x['sha256'] for x in manifest['inputs']}

@@ -8,6 +8,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from uuid import uuid4
+from unittest.mock import patch
 
 from fdm import cli
 from fdm.adapters.assembly import verify_assembly
@@ -22,6 +23,43 @@ from fdm.slicing.estimate import metrics, totals
 
 
 class Estimates(unittest.TestCase):
+    def test_ineligible_or_failed_baseline_keeps_candidate(self):
+        from fdm.slicing.estimate import compare_part
+        result = dict(time_s=90, total_g=10, warning=None, material_cost=1, support_time_s=None)
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            for stage in ('split', 'orient'):
+                (run/stage).mkdir()
+                (run/stage/'a.stl').write_bytes(b'fixture')
+            digest = sha(run/'split/a.stl')
+            baseline = dict(up='+Z', eligible=False, fits=False)
+            row = dict(name='a', selected='+X', file='a.stl', sha256=digest, source_sha256=digest,
+                       orientations=[baseline, dict(up='+X', eligible=True, fits=True)])
+            with patch('fdm.slicing.estimate.slice_one', return_value=result) as slicer:
+                part = compare_part(run, row, 'fixture', {}, 100)
+                self.assertEqual(slicer.call_count, 1)
+                self.assertEqual(part['baseline']['status'], 'ineligible')
+            baseline.update(eligible=True, fits=True)
+            with patch('fdm.slicing.estimate.slice_one', side_effect=[ValueError('failed'), result]):
+                part = compare_part(run, row, 'fixture', {}, 100)
+                self.assertEqual(part['baseline']['status'], 'failed')
+            self.assertIsNone(part['faster_up'])
+            self.assertIsNone(part['lower_mass_up'])
+            self.assertIsNone(totals([part])['baseline']['total_g'])
+            self.assertEqual(totals([part])['candidate']['total_g'], 10)
+            (run/'split/a.stl').write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'digest'):
+                compare_part(run, row, 'fixture', {}, 100)
+
+    def test_slice_profile_differences(self):
+        from fdm.slicing.estimate import profile_differences
+        plan = dict(printer=dict(bed_mm=[200]*3, nozzle_mm=.4),
+                    filament=dict(material='PLA', density_g_cm3=1.24))
+        presets = {'machine.json': dict(nozzle_diameter=['0.4'], printable_height='256',
+                                        printable_area=['0x0', '256x0', '256x256', '0x256']),
+                   'filament.json': dict(filament_type=['PLA'], filament_density=['1.26'])}
+        self.assertEqual(set(profile_differences(plan, presets)), {'bed_mm', 'density_g_cm3'})
+
     def test_missing_mass_is_unknown(self):
         plate = dict(objects=[{}], filaments=[dict(total_used_g=0)], total_predication=50)
         data = dict(return_code=0, sliced_plates=[plate])

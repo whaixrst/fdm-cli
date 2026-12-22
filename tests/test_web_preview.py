@@ -15,7 +15,7 @@ class GLBPreviewCache(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        self.digest = hashlib.sha256(b'glb-fixture').hexdigest()
+        self.digest = hashlib.sha256(b'glTF-fixture').hexdigest()
         self.artifact = self.root / 'model.glb'
         self.artifact.write_bytes(b'glTF-fixture')
         self.exe = self.root / 'fake-blender.exe'
@@ -34,6 +34,13 @@ class GLBPreviewCache(unittest.TestCase):
                 (outdir / (name + '.png')).write_bytes(b'\x89PNG\r\n\x1a\n' + name.encode())
             return SimpleNamespace(returncode=0, stdout='', stderr='')
         return run
+
+    def test_changed_source_does_not_populate_old_preview_cache(self):
+        self.artifact.write_bytes(b'new contents')
+        with patch.object(preview.subprocess, 'run') as renderer:
+            with self.assertRaisesRegex(preview.PreviewUnavailable, 'changed'):
+                preview.glb_views(self.root, self.artifact, self.digest)
+            renderer.assert_not_called()
 
     def test_glb_views_render_once_into_runtime_cache(self):
         calls = []

@@ -688,6 +688,106 @@ class WebDashboard(unittest.TestCase):
         C.dump(run / 'manifest.json', manifest)
         return run
 
+    def test_repair_confirmation_binds_preview(self):
+        from tests.test_run_visibility import source_glb
+        from fdm.core.artifact import sha
+        run = self.pause_manual_plan()
+        candidate = self.project/'assets/repaired/source.glb'
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        candidate.write_bytes(source_glb('r'))
+        proof = dict(source_sha256=sha(candidate), base_sha256=sha(run/'manifest.json'))
+        url = '/api/repair-source?project=panda%2Fhuahua&run='+run.name
+        candidate.write_bytes(source_glb('b'))
+        with patch('fdm.web.server.continuation_job', return_value=None) as job:
+            for body in [{}, proof, dict(proof, source_sha256=sha(candidate), base_sha256='old')]:
+                self.assertEqual(self.post_json(url, body)[0], 400)
+            job.assert_not_called()
+        self.assertEqual(sha(run/'manifest.json'), proof['base_sha256'])
+        self.assertFalse((run/'repair-history').exists())
+        self.assertEqual(self.request('/api/repair-model?project=panda%2Fhuahua&v='+proof['source_sha256'])[0], 400)
+
+    def test_repair_rename_interruption_and_tampered_replay(self):
+        from tests.test_run_visibility import source_glb
+        from fdm.core.geometry_repair import submit_repaired_source
+        from fdm.core.runtime import load_run
+        run = self.pause_manual_plan()
+        candidate = self.root/'candidate.glb'
+        candidate.write_bytes(source_glb('r'))
+        rename = Path.rename
+
+        def interrupt(path, dest):
+            if path == run/'.run-update/next/generate':
+                raise OSError('after archive rename')
+            return rename(path, dest)
+
+        with patch.object(Path, 'rename', interrupt):
+            with self.assertRaisesRegex(OSError, 'after archive'):
+                submit_repaired_source(self.root, 'panda/huahua', run.name, candidate)
+        prepared = run/'.run-update/next/generate/source.glb'
+        prepared.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'contents changed'):
+            load_run(self.project, run.name)
+        self.assertTrue((run/'repair-history/attempt-001/generate/source.glb').exists())
+        prepared.write_bytes(candidate.read_bytes())
+        _, m, _ = load_run(self.project, run.name)
+        self.assertEqual(m['stages']['generate']['status'], 'awaiting_review')
+        self.assertEqual((run/'generate/source.glb').read_bytes(), candidate.read_bytes())
+        self.assertFalse((run/'.run-update').exists())
+
+    def test_refresh_replay_after_manifest_commit(self):
+        from fdm.core.pipeline_refresh import refresh_run_pipeline_if_needed
+        from fdm.core.runtime import load_run
+        run = self.pause_manual_plan()
+        cfg = C.load(self.project/'pipeline.json')
+        cfg['stages']['manufacture']['timeout'] = 321
+        C.dump(self.project/'pipeline.json', cfg)
+        rename = Path.rename
+
+        def interrupt(path, dest):
+            if path == run/'.run-update':
+                raise OSError('retirement failed')
+            return rename(path, dest)
+
+        with patch.object(Path, 'rename', interrupt):
+            with self.assertRaisesRegex(OSError, 'retirement'):
+                refresh_run_pipeline_if_needed(self.root, 'panda/huahua', run.name)
+        saved = (run/'manifest.json').read_bytes()
+        _, m, pipe = load_run(self.project, run.name)
+        self.assertEqual((run/'manifest.json').read_bytes(), saved)
+        self.assertEqual(len(m['pipeline_history']), 1)
+        self.assertEqual(pipe['stages']['manufacture']['timeout'], 321)
+        self.assertFalse((run/'.run-update').exists())
+
+    def test_interrupted_repair_and_refresh(self):
+        from tests.test_run_visibility import source_glb
+        from fdm.core.geometry_repair import submit_repaired_source
+        from fdm.core.pipeline_refresh import refresh_run_pipeline_if_needed
+        from fdm.core.runtime import load_run, lock
+        from fdm.core.artifact import sha, checked_artifacts
+        run = self.pause_manual_plan()
+        candidate = self.root/'candidate.glb'
+        candidate.write_bytes(source_glb('r'))
+        old = sha(run/'generate/source.glb')
+        with patch('fdm.core.geometry_repair.save', side_effect=OSError('interrupted')):
+            with self.assertRaises(OSError):
+                submit_repaired_source(self.root, 'panda/huahua', run.name, candidate)
+        with lock(self.root):
+            _, m, _ = load_run(self.project, run.name)
+        self.assertEqual(m['stages']['generate']['status'], 'awaiting_review')
+        checked_artifacts(run, 'generate', m['stages']['generate']['artifacts'])
+        self.assertEqual(sha(run/m['repair_history'][0]['archived']/'generate/source.glb'), old)
+        self.assertEqual(m['stages']['plan']['status'], 'pending')
+        cfg = C.load(self.project/'pipeline.json')
+        cfg['stages']['manufacture']['timeout'] = 123
+        C.dump(self.project/'pipeline.json', cfg)
+        with patch('fdm.core.pipeline_refresh.save', side_effect=OSError('interrupted')):
+            with self.assertRaises(OSError):
+                refresh_run_pipeline_if_needed(self.root, 'panda/huahua', run.name)
+        _, m, pipe = load_run(self.project, run.name)
+        self.assertEqual(pipe['stages']['manufacture']['timeout'], 123)
+        self.assertEqual(len(m['pipeline_history']), 1)
+        self.assertIsNone(refresh_run_pipeline_if_needed(self.root, 'panda/huahua', run.name))
+
     def test_repair_preserves_independent_branch_after_source(self):
         from fdm.core.geometry_repair import submit_repaired_source
         from tests.test_run_visibility import source_glb
@@ -751,9 +851,8 @@ class WebDashboard(unittest.TestCase):
                          'until': args.until, 'retry': args.retry})
 
         with patch('fdm.web.server.execute', side_effect=fake_execute):
-            code, body, _ = self.request(path, b'{}', content_type='application/json')
-            self.assertEqual(code, 200, body)
-            data = json.loads(body)
+            code, data = self.post_json(path, dict(source_sha256=digest, base_sha256=info['base_sha256']))
+            self.assertEqual(code, 200, data)
             self.assertEqual(data['run_id'], run.name)
             self.assertTrue(data['approved'])
             self.assertEqual(data['attempt'], 1)
@@ -854,7 +953,8 @@ class WebDashboard(unittest.TestCase):
         self.assertTrue(info['available'])
         self.assertTrue(info['matches_source'])
         path = '/api/repair-source?' + urlencode({'project': 'panda/huahua', 'run': run.name})
-        code, body, _ = self.request(path, b'{}', content_type='application/json')
+        proof = dict(source_sha256=info['sha256'], base_sha256=info['base_sha256'])
+        code, body, _ = self.request(path, json.dumps(proof).encode(), content_type='application/json')
         self.assertEqual(code, 400, body)
         self.assertIn(b'matches the source already recorded in run ' + run.name.encode(), body)
         code, body, _ = self.request(path, payload, content_type='model/gltf-binary')

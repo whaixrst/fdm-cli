@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 
 from . import common as C
+from .delivery_policy import check_completion
 from .artifact import safe, sha, checked_artifacts, entries, resolve_input
 from .runtime import load_run
 from .templates import template_json
@@ -19,6 +20,7 @@ def source_of(project, run_id, stage):
     role = 'source-mesh' if stage == 'generate' else 'manufactured-mesh'
     record = manifest['stages'][stage]
     path, proof = resolve_input(run, manifest, [{'from_stage': stage, 'role': role}], role)
+    check_completion(pipe, stage, record)
     checked_artifacts(run, stage, record['artifacts'])
     verify_saved_outputs(run, stage, pipe['stages'][stage], record)
     if path.suffix.lower() != '.glb' or pipe['route'] != 'reconstruction':
@@ -29,6 +31,7 @@ def source_of(project, run_id, stage):
             raise ValueError('独立制造复核尚未完成')
         check, _ = resolve_input(run, manifest, [{'from_stage': 'verify', 'role': 'verification-report'}],
                                  'verification-report')
+        check_completion(pipe, 'verify', verify)
         checked_artifacts(run, 'verify', verify['artifacts'])
         verify_saved_outputs(run, 'verify', pipe['stages']['verify'], verify)
         data = C.load(check)

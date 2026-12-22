@@ -14,7 +14,7 @@ import uuid
 import zipfile
 from pathlib import Path
 
-from ..core.artifact import safe
+from ..core.artifact import safe, sha
 from ..core.runtime import config, location
 
 GLB_VIEWS = ('front', 'left', 'back', 'right')
@@ -157,6 +157,10 @@ def glb_views(workspace, artifact, digest):
         folder.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='fdm-preview-') as temp:
             temp_dir = Path(temp)
+            frozen = temp_dir / 'model.glb'
+            shutil.copyfile(artifact, frozen)
+            if sha(frozen) != digest:
+                raise PreviewUnavailable('GLB changed before rendering; refresh the preview')
             script = temp_dir / 'render_preview.py'
             script.write_text(_RENDER_SCRIPT, encoding='utf-8')
             output = temp_dir / 'out'
@@ -164,7 +168,7 @@ def glb_views(workspace, artifact, digest):
             try:
                 result = subprocess.run(
                     [str(exe), '--background', '--factory-startup', '--python-exit-code', '1',
-                     '--python', str(script), '--', str(artifact), str(output)],
+                     '--python', str(script), '--', str(frozen), str(output)],
                     capture_output=True, text=True, encoding='utf-8', errors='replace',
                     timeout=RENDER_TIMEOUT)
             except (OSError, subprocess.TimeoutExpired) as exc:

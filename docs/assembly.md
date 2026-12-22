@@ -50,3 +50,10 @@ fdm assembly PROJECT --run CHILD --estimate --presets PRESETS > estimates.json
 分别以原装配方向和推荐方向离线切片，每次只放一个 STL，关闭自动定向。按件核对 baseline、candidate、warning 和汇总 totals。lower_mass_up 与 faster_up 可能不同。未返回的支撑分项、冲刷重量等保留 null。结果包含预设和可执行文件的摘要，保存在命令指定的外部文件中。该命令不修改版本、不导出生产 3MF、不下发打印。
 
 人工确认后只允许作为 structural_archive 归档。独立切片预测不能代替实物装配、打印或多色 3MF 验收。
+
+### 如何判断比较结果是否有效
+
+- 网页会在当前版本复核完成后更新可选来源。源模型被替换或选中的制造模型失效时，旧草稿会被清空，需要重新识别壳体。
+- 每个方向单独记录 status。sliced 表示切片完成，ineligible 表示未通过冻结方案的平台或接触面检查，failed 表示本次切片失败。缺少的数值及相应的合计为 null。若全部失败，命令以错误退出。产物摘要不一致会直接中止。
+- 两个方向都切片成功、没有警告且存在所需数值时，才填写 faster_up 或 lower_mass_up。只成功一个方向时可查看该方向的原始数值，无法据此断言更省。
+- profile_differences 列出平台包围尺寸、喷嘴直径、材料、密度的差异或缺失值。比较仅适用于本次传入的 Bambu 预设。没有列出差异也不能证明全部工艺一致，尤其是异形平台的禁用区、支撑和填充设置。

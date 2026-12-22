@@ -113,6 +113,25 @@ class PipelineV3(unittest.TestCase):
         self.assertTrue((self.project / 'releases/v1.0/analyze/report.json').is_file())
         self.assertTrue((self.project / 'releases/v1.0/review/review.md').is_file())
 
+    def test_manual_done_without_approval(self):
+        from fdm.validators.gate import report
+        from fdm.core.v3 import require_dependencies
+        r = self.new_run()
+        self.approve_source(r)
+        m = cli.load(r/'manifest.json')
+        record = m['stages']['generate']
+        record['status'] = 'done'
+        record.pop('approval')
+        with self.assertRaisesRegex(ValueError, 'manual approval'):
+            require_dependencies(r, m, cli.load(r/'pipeline.snapshot.json'), 'analyze')
+        self.assertIn('manual approval', str(report(r, m)['issues']))
+        from fdm.core.agent_handoff import action_for_run
+        from fdm.core.versions import _inventory
+        pipe = cli.load(r/'pipeline.snapshot.json')
+        self.assertEqual(action_for_run(r, m, pipe)['action'], 'inspect_invalid_evidence')
+        with self.assertRaisesRegex(ValueError, 'manual approval'):
+            _inventory(r, m, pipe)
+
     def test_tamper_blocks_release(self):
         r = self.new_run()
         self.approve_source(r)

@@ -269,3 +269,22 @@ core/assistant.py 只允许结构化的 answer、clarify 和满足条件的 reco
 [拆件与打印优化](assembly.md) 使用 assembly.v3.json 的 split → orient → review。core/assembly.py 校验父版本的类型化 GLB，冻结输入副本、来源摘要、方案和机型与耗材配置。新版本沿用 reconstruction 路由，独立记录父版本，不继承审批。重试使用本版本冻结的图。
 
 adapters/assembly.py 调用 parts/assembly.py 做壳体提取、切割、配孔和导出后干涉检查，调用 parts/orientation.py 计算逐件放置矩阵与支撑估算。两个计算阶段禁止人工导入替换。validators/gate.py 在归档前复核放置、间隙和产物摘要。slicing/estimate.py 仅由 CLI 显式运行，使用隔离临时目录比较本机切片结果，不向制造流程写入回执。
+
+## 第二轮可靠性优化 P5a
+
+### 人工确认与依赖检查
+
+网页检测到修复文件时，预览使用文件 SHA-256。确认请求同时声明该摘要和 Run 清单摘要。core/geometry_repair.py 的 confirm_repair 在工作空间写锁内重新读取候选和基线，核对暂存副本后调用标准审批逻辑。任一摘要不匹配时拒绝加载和续跑。直接上传 GLB 的兼容接口由请求本身提供文件内容。命令行修复仍停在待确认状态。
+
+core/delivery_policy.py 的 check_completion 统一检查人工阶段的 approved 状态、确认人和说明，并检查需要独立完成的阶段。执行器复用产物、依赖检查、改色派生、装配来源、设计快照和发布校验都使用此规则。摘要轮询仍以清单状态为主，完整校验在实际操作时执行。
+
+### 同一 Run 内的多阶段更新
+
+core/run_update.py 处理原地修复与流程刷新。已有的单阶段导入和重试仍使用 core/stage_transactions.py。两类事务互斥。
+
+1. 写锁内在 Run 隐藏目录准备新流程、工作流副本以及本次需要替换的阶段目录。准备失败时，原有文件保持原位。
+2. 准备好新旧文件摘要、原清单摘要、目标清单和归档位置后，将暂存目录重命名为 .run-update。这是继续提交的决定点。
+3. 将旧目录移至 repair-history 或 pipeline-history 的对应轮次，再将暂存内容移入原位，核验后保存清单。若清单已经写入，仅核对内容并收尾。
+4. 下次 read_run 检测到 .run-update 时，先取得工作空间写锁，继续未完成的切换，再执行常规快照检查。内容被修改则停止并保留现场。恢复本身不会审批、启动外部引擎或提交打印。
+
+这些保证针对本地文件系统上的进程中断，依赖同卷重命名和写锁。突然断电、硬盘损坏以及升级前已经损坏且没有日志的 Run 不在本次恢复保证范围内。强制终止进程后若遗留 runtime/fdm.lock，仍须先确认写入者与外部任务已停止，再按维护流程处理。不要手工清除 .run-update。

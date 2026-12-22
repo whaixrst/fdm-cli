@@ -57,6 +57,61 @@ def totals(parts):
     return result
 
 
+def profile_differences(plan, settings):
+    """Expose common differences without inferring that two profiles are equivalent."""
+    machine, filament = settings['machine.json'], settings['filament.json']
+
+    def scalar(values):
+        return values[0] if isinstance(values, list) and len(values) == 1 else values
+
+    def numeric(value):
+        try:
+            return number(float(scalar(value)), 0, 1e6)
+        except (TypeError, ValueError):
+            return None
+
+    try:
+        coords = [tuple(map(float, point.split('x'))) for point in machine['printable_area']]
+        xs, ys = zip(*coords, strict=True)
+        bed = [max(xs)-min(xs), max(ys)-min(ys), numeric(machine.get('printable_height'))]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        bed = None
+    fields = {
+        'bed_mm': (plan['printer']['bed_mm'], bed),
+        'nozzle_mm': (plan['printer']['nozzle_mm'], numeric(machine.get('nozzle_diameter'))),
+        'density_g_cm3': (plan['filament']['density_g_cm3'], numeric(filament.get('filament_density'))),
+        'material': (plan['filament']['material'], scalar(filament.get('filament_type'))),
+    }
+    return {key: dict(plan=a, preset=b) for key, (a, b) in fields.items() if a != b}
+
+
+def compare_part(run, row, exe, presets, price):
+    comparison = dict(name=row['name'], selected=row['selected'], faster_up=None, lower_mass_up=None)
+    orientations = {option['up']: option for option in row['orientations']}
+    for label, stage, field in [('baseline', 'split', 'source_sha256'), ('candidate', 'orient', 'sha256')]:
+        path = safe(run/stage, row['file'])
+        if sha(path) != row[field]:
+            raise ValueError('STL digest mismatch')
+        up = '+Z' if label == 'baseline' else row['selected']
+        option = orientations[up]
+        record = dict(sha256=row[field], up=up, total_g=None, time_s=None, support_time_s=None,
+                      material_cost=None, support_g=None, purge_g=None)
+        comparison[label] = record
+        if not option['eligible']:
+            record.update(status='ineligible', warning='insufficient_contact' if option['fits'] else 'outside_bed')
+            continue
+        try:
+            record.update(status='sliced', **slice_one(exe, presets, path, price))
+        except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+            record.update(status='failed', warning=str(exc))
+    a, b = comparison['baseline'], comparison['candidate']
+    if all(item['status'] == 'sliced' and not item['warning'] for item in (a, b)):
+        for key, choice in [('time_s', 'faster_up'), ('total_g', 'lower_mass_up')]:
+            if a[key] and b[key]:
+                comparison[choice] = b['up'] if b[key] < a[key] else '+Z'
+    return comparison
+
+
 def estimate(workspace, project, run_id, directory):
     run, manifest, pipe = load_run(project, run_id)
     for stage in ('split', 'orient'):
@@ -77,24 +132,13 @@ def estimate(workspace, project, run_id, directory):
         raise ValueError('请提供已展开继承的完整预设')
     plan = C.load(run/'orient/print-plan.json')
     price = plan['filament']['price_per_kg']
-    parts = []
-    for row in plan['parts']:
-        comparison = dict(name=row['name'], selected=row['selected'])
-        for label, stage, field in [('baseline', 'split', 'source_sha256'), ('candidate', 'orient', 'sha256')]:
-            path = safe(run/stage, row['file'])
-            if sha(path) != row[field]:
-                raise ValueError('STL digest mismatch')
-            comparison[label] = dict(sha256=row[field], **slice_one(exe, presets, path, price))
-        a, b = comparison['baseline'], comparison['candidate']
-        comparison['faster_up'] = None
-        if a['time_s'] and b['time_s'] and not (a['warning'] or b['warning']):
-            comparison['faster_up'] = row['selected'] if b['time_s'] < a['time_s'] else '+Z'
-        comparison['lower_mass_up'] = None
-        if a['total_g'] and b['total_g'] and not (a['warning'] or b['warning']):
-            comparison['lower_mass_up'] = row['selected'] if b['total_g'] < a['total_g'] else '+Z'
-        parts.append(comparison)
+    differences = profile_differences(plan, settings)
+    parts = [compare_part(run, row, exe, presets, price) for row in plan['parts']]
+    if not any(part[label]['status'] == 'sliced' for part in parts for label in ('baseline', 'candidate')):
+        raise ValueError('No successful slices: ' + str([p['candidate']['warning'] for p in parts]))
     return dict(run=run_id, estimate_only=True, physical_print_verified=False, parts=parts,
                 totals=totals(parts), price_per_kg=price, currency=plan['currency'], slicer_sha256=sha(exe),
+                profile_differences=differences, comparison_scope='supplied_slicer_presets_only',
                 presets={name: dict(name=settings[name].get('name'), sha256=hashlib.sha256(data).hexdigest())
                          for name, data in presets.items()},
                 enable_support=settings['process.json'].get('enable_support'))

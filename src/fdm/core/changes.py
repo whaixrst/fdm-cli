@@ -2,6 +2,7 @@
 import json
 
 from . import common as C
+from .delivery_policy import check_completion
 from .artifact import checked_artifacts, safe, sha
 from .runtime import load_run
 from .v3 import is_v3, stage_name, stage_order, verify_saved_outputs
@@ -91,6 +92,7 @@ def load_recolor_base(project, base):
     record = old['stages']['source']
     if record['status'] != 'approved':
         raise ValueError('Recolor branch requires an approved source')
+    check_completion(pipe, 'source', record)
     checked_artifacts(parent, 'source', record['artifacts'])
     verify_saved_outputs(parent, 'source', pipe['stages']['source'], record)
     if base.get('painted'):
@@ -99,6 +101,7 @@ def load_recolor_base(project, base):
             item = old['stages'][key]
             if item['status'] != status or item.get('manual_override'):
                 raise ValueError('Branch requires a finished paint result')
+            check_completion(pipe, key, item)
             checked_artifacts(parent, key, item['artifacts'])
             verify_saved_outputs(parent, key, pipe['stages'][key], item)
         verify_color_result(parent, old, parent/'source/source.3mf', parent/'color-plan/color-plan.json',

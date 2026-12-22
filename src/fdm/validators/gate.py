@@ -3,7 +3,7 @@ import json
 from ..core import common as C
 from ..core.runtime import get, lock
 from ..core.artifact import checked_artifacts, files, safe
-from ..core.delivery_policy import ARCHIVE, MANUFACTURING, requires_independent_execution, validate_delivery_policy
+from ..core.delivery_policy import ARCHIVE, MANUFACTURING, check_completion, validate_delivery_policy
 from ..core.stage_transactions import pending_transactions
 from .structure import check_stage
 from .frozen_evidence import check_snapshots, verify_frozen_evidence
@@ -63,15 +63,8 @@ def report(r,m):
         if v['status'] not in ('done','approved'):
             issues.append(s+': '+v['status'])
             continue
-        if requires_independent_execution(pipe, config) and (v['status'] != 'done' or v.get('manual_override')):
-            issues.append(s+': manufacturing evidence requires independent execution')
-        if v['status']=='approved':
-            a=v.get('approval')
-            if (type(v.get('manual_override')) is not bool or not isinstance(a,dict)
-                    or any(not isinstance(a.get(k),str) or not a[k].strip() for k in ('by','note'))
-                    or v.get('error')):
-                issues.append(s+': invalid approval provenance; create a new run')
         try:
+            check_completion(pipe, s, v)
             checked_artifacts(r,s,v['artifacts'])
             checks[s]=(verify_saved_outputs(r,s,config,v) if v3 else check_stage(r,s))
             if v3:

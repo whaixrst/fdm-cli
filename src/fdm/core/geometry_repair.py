@@ -6,9 +6,8 @@ downstream stages are reset to pending so analyze/plan run again. This module
 does not approve the mesh, resume analysis, or start manufacture.
 """
 import copy
-import os
+from contextlib import nullcontext
 import shutil
-import tempfile
 from pathlib import Path
 
 from . import common as C
@@ -17,6 +16,7 @@ from .pipeline_refresh import write_refreshed_snapshot
 from .run_view import plan_detail, source_mesh_stage
 from .runtime import load_run, lock, now, read_run, save
 from .changes import scope
+from .run_update import prepare_update
 
 SCHEMA = 'fdm.geometry-repair.v1'
 MIN_GLB_BYTES = 20
@@ -193,24 +193,8 @@ def _source_digest(run, stage):
     return sha(path)
 
 
-def _archive_stage(run, archive_root, stage):
-    source = safe(run, stage)
-    if not source.exists():
-        return
-    reject_link(source)
-    if not source.is_dir():
-        raise ValueError('Stage path is not a directory: ' + stage)
-    destination = safe(archive_root, stage)
-    destination.mkdir(parents=True, exist_ok=True)
-    for child in sorted(source.iterdir()):
-        reject_link(child)
-        if child.is_dir():
-            for nested in child.rglob('*'):
-                reject_link(nested)
-        shutil.move(str(child), str(destination / child.name))
-
-
-def submit_repaired_source(workspace, project_id, run_id, glb_path=None, *, allow_completed=False):
+def submit_repaired_source(workspace, project_id, run_id, glb_path=None, *, allow_completed=False,
+                           confirmation=None, locked=False):
     """Load the repaired GLB into the current Run and reset downstream stages.
 
     With no path, use the project's auto-detected repaired GLB. The previous
@@ -224,17 +208,20 @@ def submit_repaired_source(workspace, project_id, run_id, glb_path=None, *, allo
         if glb_path is None:
             raise ValueError('No repaired GLB at assets/repaired/source.glb')
     path = _validate_glb(glb_path)
-    with lock(workspace):
+    with nullcontext() if locked else lock(workspace):
         project = C.project(workspace, project_id)
         run, manifest, pipe = load_run(project, run_id)
         _require_manual_plan(run, manifest, pipe, allow_completed=allow_completed)
         digest = sha(path)
+        if confirmation is not None and (
+                not isinstance(confirmation, dict) or confirmation.get('source_sha256') != digest
+                or confirmation.get('base_sha256') != sha(safe(run, 'manifest.json'))):
+            raise ValueError('修复候选或版本已变化，请刷新后重新预览并确认')
         used = _repair_chain_sources(project, manifest)
         if digest in used:
             raise ValueError(
                 'Repaired GLB matches the source already recorded in run ' + used[digest] +
                 '; change the geometry before loading another repair')
-        old_source_sha = None
         attempt = len(manifest.get('repair_history') or []) + 1
         while True:
             archive_rel = 'repair-history/attempt-{:03d}'.format(attempt)
@@ -242,46 +229,26 @@ def submit_repaired_source(workspace, project_id, run_id, glb_path=None, *, allo
             if not archive_root.exists():
                 break
             attempt += 1
-        with tempfile.TemporaryDirectory(prefix='fdm-repair-') as folder:
-            staged = Path(folder) / 'source.glb'
+        stage = source_mesh_stage(pipe)
+        _, affected = scope(pipe, stage)
+        preserve = {key: config for key, config in pipe['stages'].items() if key not in affected}
+        old_source_sha = _source_digest(run, stage) or source_digest(manifest)
+        with prepare_update(run, manifest, archive_rel, affected, save) as prepared:
+            staged = safe(prepared, stage + '/source.glb')
             shutil.copyfile(path, staged)
             if sha(staged) != digest:
                 raise ValueError('Repair file changed while it was being loaded')
-            archive_root.mkdir(parents=True)
-            # Refresh the frozen Pipeline from the current project config, keeping
-            # the previous snapshot in the attempt archive.
-            stage = source_mesh_stage(pipe)
-            _, affected = scope(pipe, stage)
-            preserve = {key: config for key, config in pipe['stages'].items()
-                        if key not in affected}
             _, previous_pipeline_sha = write_refreshed_snapshot(
-                workspace, project, run, manifest, archive_root, preserve=preserve, check_structure=True)
-            downstream = affected[1:]
-            old_source_sha = _source_digest(run, stage) or source_digest(manifest)
-            previous_stages = {}
-            previous_stages[stage] = copy.deepcopy(manifest['stages'][stage])
-            _archive_stage(run, archive_root, stage)
-            target_dir = safe(run, stage)
-            target_dir.mkdir(parents=True, exist_ok=True)
-            pending = safe(target_dir, '.source.glb.tmp')
-            try:
-                shutil.copyfile(staged, pending)
-                if sha(pending) != digest:
-                    raise ValueError('Staged repair source does not match its digest')
-                os.replace(pending, safe(target_dir, 'source.glb'))
-            finally:
-                pending.unlink(missing_ok=True)
+                workspace, project, run, manifest, prepared, preserve=preserve, check_structure=True)
+            previous_stages = {name: copy.deepcopy(manifest['stages'][name]) for name in affected}
             manifest['stages'][stage] = {
                 'status': 'awaiting_review',
-                'artifacts': entries(run, stage),
+                'artifacts': entries(prepared, stage),
                 'manual_override': True,
                 'imported_at': now(),
                 'last_import_files': {'source.glb': digest},
             }
-            for name in downstream:
-                previous_stages[name] = copy.deepcopy(manifest['stages'].get(name, {}))
-                _archive_stage(run, archive_root, name)
-                safe(run, name).mkdir(parents=True, exist_ok=True)
+            for name in affected[1:]:
                 manifest['stages'][name] = {'status': 'pending', 'artifacts': []}
             history = manifest.setdefault('repair_history', [])
             history.append({
@@ -297,10 +264,24 @@ def submit_repaired_source(workspace, project_id, run_id, glb_path=None, *, allo
                 'previous_stages': previous_stages,
             })
             manifest['status'] = 'blocked'
-            save(run, manifest)
         project_update(append_event, project, 'repair_loaded', run_id=run.name,
                        attempt=attempt, source_sha256=digest,
                        previous_source_sha256=old_source_sha)
         return {'schema': SCHEMA, 'run_id': run.name, 'source_stage': stage,
                 'source_sha256': digest, 'stage_status': 'awaiting_review',
                 'approved': False, 'attempt': attempt, 'archived': archive_rel}
+
+
+def confirm_repair(workspace, project_id, run_id, candidate_path, confirmation):
+    """Apply one explicit Web confirmation to exactly the previewed repair."""
+    from types import SimpleNamespace
+    from .execution import approve
+    with lock(workspace):
+        # A direct binary upload contains the exact bytes chosen by the caller.
+        if candidate_path is None and confirmation is None:
+            raise ValueError('Missing repair confirmation')
+        result = submit_repaired_source(workspace, project_id, run_id, candidate_path,
+                                        allow_completed=True, confirmation=confirmation, locked=True)
+        approve(SimpleNamespace(project=project_id, run=run_id, stage=result['source_stage'],
+                                by='web', note='网页人工确认加载修复模型'), locked=True, workspace=workspace)
+        return result

@@ -14,6 +14,7 @@ from .artifact import safe, sha
 from .pipeline import resolved_pipeline
 from .runtime import load_run, location, lock, now, save
 from .stage_transactions import recover_transactions
+from .run_update import prepare_update
 
 SCHEMA = 'fdm.pipeline-refresh.v1'
 _STRUCTURAL = ('kind', 'depends_on', 'inputs', 'outputs')
@@ -28,8 +29,8 @@ def _pipeline_for_refresh(workspace, project, run, manifest):
     return resolved_pipeline(workspace, project, manifest['route'])
 
 
-def write_refreshed_snapshot(workspace, project, run, manifest, archive_root, *, preserve=None, check_structure=False):
-    """Freeze the project's current Pipeline into this Run, archiving the previous snapshot.
+def write_refreshed_snapshot(workspace, project, run, manifest, prepared, *, preserve=None, check_structure=False):
+    """Build the replacement snapshot without modifying live files.
 
     Stage inventory must stay identical; structural Pipeline changes need a new Run.
     ``preserve`` keeps frozen old configs for stages that are not being refreshed.
@@ -45,28 +46,17 @@ def write_refreshed_snapshot(workspace, project, run, manifest, archive_root, *,
             previous = frozen['stages'][name]
             if any(config.get(key) != previous.get(key) for key in _STRUCTURAL):
                 raise ValueError('Pipeline structural change requires a new Run: ' + name)
-    snapshot_path = safe(run, 'pipeline.snapshot.json')
-    old_snapshot = snapshot_path.read_bytes() if snapshot_path.is_file() else None
-    if old_snapshot is not None:
-        (archive_root / 'pipeline.snapshot.json').write_bytes(old_snapshot)
-    workflow_dir = safe(run, 'workflow-sources')
-    if workflow_dir.is_dir() and any(workflow_dir.iterdir()):
-        destination = archive_root / 'workflow-sources'
-        destination.mkdir(parents=True, exist_ok=True)
-        for child in sorted(workflow_dir.iterdir()):
-            if child.is_symlink() or not child.is_file():
-                raise ValueError('Unexpected workflow source entry: ' + child.name)
-            shutil.move(str(child), str(destination / child.name))
+    snapshot_path = safe(prepared, 'pipeline.snapshot.json')
     for name, config in new_pipe['stages'].items():
         if name in (preserve or {}):
             old_config = copy.deepcopy(preserve[name])
             new_pipe['stages'][name] = old_config
             config = old_config
             if config.get('kind') == 'comfy':
-                archived = archive_root / 'workflow-sources' / (name + '.json')
+                archived = safe(run, 'workflow-sources/' + name + '.json')
                 if not archived.is_file() or sha(archived) != config.get('workflow_sha256'):
                     raise ValueError('Frozen workflow copy is missing or changed: ' + name)
-                destination = safe(run, 'workflow-sources/' + name + '.json')
+                destination = safe(prepared, 'workflow-sources/' + name + '.json')
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(archived, destination)
             continue
@@ -77,7 +67,7 @@ def write_refreshed_snapshot(workspace, project, run, manifest, archive_root, *,
             raise ValueError('Registered ComfyUI workflow is a link: ' + name)
         if not source.is_file():
             raise ValueError('Registered ComfyUI workflow is missing: ' + name)
-        destination = safe(run, 'workflow-sources/' + name + '.json')
+        destination = safe(prepared, 'workflow-sources/' + name + '.json')
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, destination)
         digest = sha(destination)
@@ -142,23 +132,22 @@ def _refresh_locked(workspace, project, run, manifest, pipe, *, reason, allow_no
         if not archive_root.exists():
             break
         attempt += 1
-    archive_root.mkdir(parents=True)
-    new_pipe, returned_previous = write_refreshed_snapshot(
-        workspace, project, run, manifest, archive_root, preserve=preserve)
-    if returned_previous != previous_hash:
-        raise ValueError('Pipeline snapshot changed while refreshing the Run')
-    history = manifest.setdefault('pipeline_history', [])
-    history.append({
-        'attempt': attempt,
-        'at': now(),
-        'reason': reason or 'project pipeline updated',
-        'archived': archive_rel,
-        'previous_pipeline_sha256': previous_hash,
-        'pipeline_sha256': manifest.get('pipeline_sha256'),
-        'changed_stages': changed,
-        'previous_stage_configs': previous_configs,
-    })
-    save(run, manifest)
+    with prepare_update(run, manifest, archive_rel, [], save) as prepared:
+        new_pipe, returned_previous = write_refreshed_snapshot(
+            workspace, project, run, manifest, prepared, preserve=preserve)
+        if returned_previous != previous_hash:
+            raise ValueError('Pipeline snapshot changed while refreshing the Run')
+        history = manifest.setdefault('pipeline_history', [])
+        history.append({
+            'attempt': attempt,
+            'at': now(),
+            'reason': reason or 'project pipeline updated',
+            'archived': archive_rel,
+            'previous_pipeline_sha256': previous_hash,
+            'pipeline_sha256': manifest.get('pipeline_sha256'),
+            'changed_stages': changed,
+            'previous_stage_configs': previous_configs,
+        })
     return {
         'schema': SCHEMA,
         'run_id': run.name,

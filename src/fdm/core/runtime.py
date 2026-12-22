@@ -1,5 +1,6 @@
 """Run locking, snapshot verification and execution context helpers."""
 import contextlib
+from contextvars import ContextVar
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -7,6 +8,9 @@ from . import common as C
 from .artifact import safe, sha
 from .diagnostics import bind_run, event
 from urllib.parse import urlsplit
+
+_held_workspace = ContextVar('held_workspace', default=None)
+
 
 class WorkspaceLocked(ValueError):
     """Another Workspace writer holds the operation lock."""
@@ -26,6 +30,11 @@ def read_run(project, run_id):
     path = safe(r, 'manifest.json')
     if r.parent != project / 'runs' or r.name != run_id or not path.is_file():
         raise ValueError('Run not found')
+    from .run_update import PENDING, recover
+    if safe(r, PENDING).exists():
+        workspace = project.parents[2]
+        with contextlib.nullcontext() if _held_workspace.get() == workspace.resolve() else lock(workspace):
+            recover(r, save)
     return r, C.load(path)
 
 
@@ -64,7 +73,11 @@ def lock(w):
         with os.fdopen(fd,'w') as f:
             f.write(str(os.getpid()))
         event('lock.acquired',level='DEBUG')
-        yield
+        token = _held_workspace.set(w.resolve())
+        try:
+            yield
+        finally:
+            _held_workspace.reset(token)
     finally:
         p.unlink(missing_ok=True)
         event('lock.released',level='DEBUG')

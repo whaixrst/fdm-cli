@@ -4,6 +4,7 @@ This command suggests the *next permitted workflow action*. It never approves,
 edits a Run, selects a filament, or submits a print.
 """
 from .runtime import get
+from .delivery_policy import check_completion
 from .v3 import stage_order
 from .run_view import plan_detail, source_mesh_stage
 from .stage_transactions import pending_transactions
@@ -54,6 +55,12 @@ def action_for_run(run, manifest, pipe, *, validate_completed=True):
         record = manifest['stages'][name]
         status = record['status']
         if status in ('done', 'approved', 'skipped'):
+            if validate_completed and status != 'skipped':
+                try:
+                    check_completion(pipe, name, record)
+                except ValueError as exc:
+                    result.update(stage=name, action='inspect_invalid_evidence', reason=str(exc))
+                    return result
             continue
         kind = pipe['stages'][name]['kind']
         result['stage'] = name

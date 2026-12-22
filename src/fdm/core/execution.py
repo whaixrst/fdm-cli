@@ -1,11 +1,12 @@
 """Pipeline state transitions, execution, manual imports and approvals."""
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from . import common as C
 from .artifact import checked_artifacts, entries, files, reject_link, sha
 from .runtime import get, lock, save, now
 from .diagnostics import event, error_fields
-from .delivery_policy import requires_independent_execution
+from .delivery_policy import check_completion, requires_independent_execution
 from .stage_transactions import commit_stage, recover_transactions
 from ..adapters.registry import run_adapter, get_adapter
 from ..validators.structure import check_stage
@@ -54,6 +55,7 @@ def execute(a,only=None):
             kind, status = c['kind'], rec['status']
             event('stage.inspect',level='DEBUG',stage=s,adapter=kind,status=status)
             if status in ('done','approved'):
+                check_completion(pipe, s, rec)
                 checked_artifacts(r,s,rec['artifacts'])
                 event('stage.reused',stage=s,status=status,artifact_count=len(rec['artifacts']))
                 continue
@@ -231,10 +233,10 @@ def import_artifacts(a, *, locked=False, workspace=None):
             publish()
 
 
-def approve(a):
-    w = C.workspace()
-    with lock(w):
-        w,p,r,m,pipe = get(a)
+def approve(a, *, locked=False, workspace=None):
+    w = workspace or C.workspace()
+    with nullcontext() if locked else lock(w):
+        w,p,r,m,pipe = get(a, workspace=w)
         recover_transactions(r, m)
         s = stage_name(pipe,a.stage)
         rec = m['stages'][s]

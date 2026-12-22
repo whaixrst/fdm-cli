@@ -45,13 +45,13 @@ def _xml(data):
     return minidom.parseString(data)
 
 
-def _load(source):
+def _load(source, *, allow_sliced=False):
     """Restrict v1 to a single mesh and one build item; no pre-sliced projects."""
     with zipfile.ZipFile(source) as z:
         infos = z.infolist()
         if sum(i.file_size for i in infos) > MAX_BYTES:
             raise ValueError('Project exceeds recolor size limit')
-        if any(i.filename.lower().endswith(('.gcode', '.gcode.md5')) for i in infos):
+        if not allow_sliced and any(i.filename.lower().endswith(('.gcode', '.gcode.md5')) for i in infos):
             raise ValueError('Save an unsliced Bambu project before recoloring')
         for i in infos:
             if i.filename.lower().endswith(('.model', '.xml', 'model_settings.config')):

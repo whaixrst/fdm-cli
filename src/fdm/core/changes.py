@@ -79,7 +79,7 @@ def fork_command(args):
 
 
 def load_recolor_base(project, base):
-    from .pipeline import default_pipeline
+    from .pipeline import standard_recolor
     if 'version' in base:
         from .versions import read_version
         parent, old, pipe = read_version(project, base['version'])
@@ -87,7 +87,7 @@ def load_recolor_base(project, base):
         parent, old, pipe = load_run(project, base['run_id'])
         if sha(safe(parent, 'manifest.json')) != base['sha256']:
             raise ValueError('Base Run changed; repeat impact before branching')
-    if old['route'] != 'recolor' or pipe != default_pipeline('recolor'):
+    if old['route'] != 'recolor' or not standard_recolor(pipe):
         raise ValueError('Only the standard recolor pipeline supports branching')
     record = old['stages']['source']
     if record['status'] != 'approved':

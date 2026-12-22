@@ -64,25 +64,7 @@ def _xml(archive, path):
     return ET.fromstring(data)
 
 
-def project_inventory(path):
-    """Read a deliberately bounded native Bambu assembly layout.
-
-    Assembly v1 accepts uniquely placed objects, one normal volume per
-    object and one configured material per part; it is not an AMS reader.
-    """
-    with ZipFile(path) as archive:
-        names = archive.namelist()
-        if len({name.casefold() for name in names}) != len(names) or any(
-                name.lower().endswith('.gcode') for name in names):
-            raise ValueError('Expected an unsliced Bambu project with unique members')
-        settings = json.loads(_read(archive, 'Metadata/project_settings.config'))
-        config = _xml(archive, 'Metadata/model_settings.config')
-        model = _xml(archive, '3D/3dmodel.model')
-    application = [row.text for row in model.findall('./{*}metadata') if row.get('name') == 'Application']
-    if (model.get('unit', 'millimeter') != 'millimeter' or len(application) != 1 or
-            not re.fullmatch(r'BambuStudio[- ][\d.]+', application[0] or '')):
-        raise ValueError('Expected a millimeter Bambu Studio project with recorded Studio version')
-    model_objects = {int(node.attrib['id']): node for node in model.findall('./{*}resources/{*}object')}
+def printer_profile(settings):
     try:
         profile = {key: settings[key] for key in ('printer_model', 'printer_settings_id', 'print_settings_id')}
         if not all(isinstance(value, str) and value.strip() for value in profile.values()):
@@ -105,6 +87,29 @@ def project_inventory(path):
             raise ValueError('Invalid configured Bambu filament slots')
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError('Incomplete Bambu printer and filament metadata') from exc
+    return profile, slots
+
+
+def project_inventory(path):
+    """Read a deliberately bounded native Bambu assembly layout.
+
+    Assembly v1 accepts uniquely placed objects, one normal volume per
+    object and one configured material per part; it is not an AMS reader.
+    """
+    with ZipFile(path) as archive:
+        names = archive.namelist()
+        if len({name.casefold() for name in names}) != len(names) or any(
+                name.lower().endswith('.gcode') for name in names):
+            raise ValueError('Expected an unsliced Bambu project with unique members')
+        settings = json.loads(_read(archive, 'Metadata/project_settings.config'))
+        config = _xml(archive, 'Metadata/model_settings.config')
+        model = _xml(archive, '3D/3dmodel.model')
+    application = [row.text for row in model.findall('./{*}metadata') if row.get('name') == 'Application']
+    if (model.get('unit', 'millimeter') != 'millimeter' or len(application) != 1 or
+            not re.fullmatch(r'BambuStudio[- ][\d.]+', application[0] or '')):
+        raise ValueError('Expected a millimeter Bambu Studio project with recorded Studio version')
+    model_objects = {int(node.attrib['id']): node for node in model.findall('./{*}resources/{*}object')}
+    profile, slots = printer_profile(settings)
     builds = {}
     for node in model.findall('./{*}build/{*}item'):
         ident = int(node.attrib['objectid'])

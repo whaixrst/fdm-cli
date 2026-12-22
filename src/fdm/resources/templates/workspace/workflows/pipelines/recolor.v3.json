@@ -115,6 +115,7 @@
     "slice-audit": {
       "kind": "recolor",
       "operation": "audit",
+      "material_policy": "bambu-object-slots-v1",
       "depends_on": [
         "slice"
       ],

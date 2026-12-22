@@ -7,7 +7,7 @@ import threading
 from . import common as C
 from . import dialogue
 from .artifact import safe
-from .pipeline import default_pipeline
+from .pipeline import standard_recolor
 from .project import REQUEST_ID
 from .runtime import load_run, lock, WorkspaceLocked
 from .stage_transactions import pending_transactions
@@ -60,7 +60,7 @@ def _json(options, path, payload=None):
 
 
 def ready(run, manifest, pipe):
-    if (manifest.get('route') != 'recolor' or pipe != default_pipeline('recolor')
+    if (manifest.get('route') != 'recolor' or not standard_recolor(pipe)
             or pending_transactions(run)):
         return False
     stages = manifest['stages']

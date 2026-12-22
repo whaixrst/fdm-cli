@@ -150,3 +150,16 @@ fdm session $project --use $base
 ```
 
 最后一行切回旧版本，保留新分支。版本选择不会复原同一 Run 内的任意历史操作。发布前仍需实际切片、逐盘审计和人工验收。
+
+## 单盘多色切片复核
+
+新版标准模板在 `slice-audit` 上设置 `"material_policy": "bambu-object-slots-v1"`。已有工作空间保留原模板。要启用这项检查，请在项目的 `pipeline.json` 或工作空间的 `workflows/pipelines/recolor.v3.json` 中给改色审计阶段添加上述配置，然后新建 Run。旧 Run 和从旧快照直接派生的分支沿用冻结策略。旧报告没有 `materials` 字段，无法据此确认对象用料。
+
+运行 `fdm resume PROJECT --run RUN --until slice-audit` 后，检查 `slice-audit/slice-validation.json` 的 `materials` 和工作台的「切片用料核对」。该策略适用于单网格、单盘、完整保留网格及整面涂装的 Bambu 工程。已在 Bambu Studio 02.09.02.62 的 A1 双色试件上验证。
+
+- 比较上色工程和切片工程的顶点、面索引及逐面槽位。重排网格、缺失模型或缺失涂色也会中止复核。
+- 对照两份工程的机型、喷嘴直径、打印和耗材预设名称、材料类型及槽位颜色。预设名称相同无法证明所有自定义参数相同。
+- 读取 `Metadata/slice_info.config`，按盘号关联 G-code 并核对 Studio 版本。标记用于对象的耗材槽集合必须与涂色面使用的槽集合一致，每槽必须有正的预计克重。仅支撑使用的槽不计入对象槽集合。缺少这些元数据的切片器版本无法通过此策略。
+- `fdm validate`、发布和完整证据包的 `fdm verify-release` 会重算并比较报告。离线复验无需安装 Studio。
+
+每槽克重来自切片器估算，可能包括冲刷等消耗。内嵌缩略图可能保留旧颜色。人工验收前请在 Studio 中检查实际预览、逐层走线、耗材和 AMS 映射。此检查无法证明每条走线的真实用料、物理色差或成品质量。

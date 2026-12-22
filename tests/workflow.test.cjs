@@ -142,3 +142,21 @@ test('recovery uses the Run decision and never retries a known or uncertain prom
   app.renderRecovery(container,row,{...next,retry_allowed:true});
   assert.deepEqual(forms,[['generate',true]]);
 });
+test('material review displays estimates only with verified embedded paint',async()=>{
+  const app=vm.createContext({document:{querySelector:()=>({}),addEventListener(){}},URLSearchParams});
+  vm.runInContext(read('workflow.js')+'\n'+read('app.js'),app);
+  vm.runInContext('state.session={active_run:"fixture"}',app);
+  const messages=[];
+  const box={isConnected:true,append(...items){messages.push(...items)}};
+  app.node=(tag,kind,text)=>text||box;
+  const materials={schema:'fdm.recolor.materials.v1',studio_version:'02.09.02.62',
+    profile:{printer_settings_id:'A1',print_settings_id:'Standard'},
+    filament_slots:[{slot:2,color_hex:'#0000FF',preset:'PLA'}],estimated_g_by_object_slot:{2:4.08}};
+  app.api=async()=>({materials});
+  await app.renderMaterialReview({append(){}},'slice-audit/slice-validation.json');
+  assert.match(messages.pop(),/没有逐面颜色/);
+  materials.embedded_mesh_and_paint_match=true;
+  await app.renderMaterialReview({append(){}},'slice-audit/slice-validation.json');
+  assert.match(messages.join(' '),/槽 2 .*预计 4\.08 g/);
+  assert.match(messages.pop(),/AMS/);
+});

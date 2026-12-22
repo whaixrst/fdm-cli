@@ -6,6 +6,7 @@ from ..core import common as C
 from ..core.artifact import safe, sha
 from ..recolor import run_recolor, verify_paint, project_views
 from ..slicing.audit import audit_3mf
+from ..slicing.recolor import material_evidence
 from ..regions import SCHEMA as REGIONS, resolve_regions
 
 
@@ -83,6 +84,9 @@ def _audit(run, manifest, config):
     audit['painted_project_sha256'] = sha(project)
     if not audit['basic_toolpath_ok']:
         raise ValueError('Recolored project failed minimum toolpath checks')
+    if 'material_policy' in config:
+        audit['materials'] = material_evidence(
+            project, sources['sliced-project'], audit)
     return audit
 
 
@@ -98,6 +102,8 @@ class RecolorAdapter(EngineAdapter):
         op = options.get('operation')
         if op not in contracts:
             raise ValueError('Unknown recolor operation')
+        if 'material_policy' in options and (op != 'audit' or options['material_policy'] != 'bambu-object-slots-v1'):
+            raise ValueError('Unsupported recolor material policy')
         required, outputs = contracts[op]
         inputs = [x.get('role') for x in options.get('inputs', [])]
         declared = {x.get('role'): x.get('path') for x in options.get('outputs', [])}

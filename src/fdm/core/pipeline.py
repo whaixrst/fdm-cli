@@ -24,6 +24,16 @@ def default_pipeline(route):
         raise ValueError('Unknown route: '+route)
     return template_json('workspace', 'workflows/pipelines/'+pipeline_filename(route))
 
+
+def standard_recolor(pipe):
+    """Accept exactly the current template or its pre-material-audit snapshot."""
+    current = default_pipeline('recolor')
+    if pipe == current:
+        return True
+    del current['stages']['slice-audit']['material_policy']
+    return pipe == current
+
+
 def install_templates(w):
     names = ['workflows/pipelines/'+pipeline_filename(route) for route in C.ROUTES]
     names += ['docs/fdm-workflow.md', 'workflows/comfyui/adapter.example.json', 'skills/fdm/SKILL.md']

@@ -396,6 +396,11 @@ function renderDetails(progress){
   if(!state.selectedStage)renderExecuteAction(container);
   const plan=row.artifacts?.find(a=>a.path==="color-plan/color-plan.json");
   if(plan&&state.route==="recolor")renderRegionReview(container,plan);
+  if(state.route==="recolor"&&["slice-audit","review"].includes(row.id)){
+    const audit=progress.stages.find(s=>s.id==="slice-audit"&&s.status==="done");
+    const evidence=audit?.artifacts.find(a=>a.path==="slice-audit/slice-validation.json");
+    if(evidence)renderMaterialReview(container,evidence.path);
+  }
   renderPreviews(container,row,cfg,progress);
   if(state.session.assembly&&row.id==="review")renderAssemblyReview(container,progress);
   if(state.session.cad&&row.id==="review"){
@@ -806,6 +811,27 @@ function renderGlbPreview(container,artifact,prefix){
   section.append(node("div","hint","由浏览器内本地 WebGL（离线 three.js）渲染，支持旋转/缩放/平移、视角预设、线框与截图；首次需解析模型，不会修改版本产物。失败时自动回退静态四视图。"));
   container.append(section);
 }
+async function renderMaterialReview(container,path){
+  const box=node("div","action-card");
+  container.append(box);
+  try{
+    const report=await api("/api/artifact?"+params({project:state.project,run:state.session.active_run,path}));
+    if(!box.isConnected)return;
+    const data=report.materials;
+    if(data?.schema!=="fdm.recolor.materials.v1"||data.embedded_mesh_and_paint_match!==true){
+      box.append(node("p","hint warning","此报告没有逐面颜色和对象用料复核记录，请在拓竹软件中检查切片。"));
+      return;
+    }
+    box.append(node("div","subheading","切片用料核对"),
+      node("p","hint",`Bambu Studio ${data.studio_version} · ${data.profile.printer_settings_id} · ${data.profile.print_settings_id}`));
+    for(const slot of data.filament_slots){
+      const grams=data.estimated_g_by_object_slot[slot.slot];
+      if(grams!=null)box.append(node("p","",`槽 ${slot.slot} · ${slot.color_hex} · ${slot.preset} · 预计 ${grams} g`));
+    }
+    box.append(node("p","hint","切片包中的网格和逐面颜色与上色工程一致。请在拓竹软件中核对实际走线、颜色与 AMS 映射，缩略图可能保留旧颜色。"));
+  }catch(e){box.textContent="无法读取切片用料记录："+e.message;}
+}
+
 function renderPreviews(container,row,cfg,progress){
   if(!state.session?.active_run)return;
   const entries=[];

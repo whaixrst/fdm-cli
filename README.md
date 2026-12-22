@@ -134,7 +134,10 @@ fdm status panda/huahua
 fdm report panda/huahua --run $RUN_ID
 fdm report panda/huahua --run $RUN_ID --json   # 供 Codex / Grok 等 Agent 解析
 fdm next panda/huahua --run $RUN_ID            # 只读下一步建议
+fdm metrics panda/huahua --run $RUN_ID         # 汇总锁占用、引擎耗时与失败重跑
 ```
+
+省略 `--run` 可查看项目汇总，直接运行 `fdm metrics` 可查看整个工作空间。各层耗时相互包含，统计范围和示例见[运行诊断](docs/maintenance.md#运行诊断)。
 
 `report` 不修改历史 Run，也不等于完整质量验收；需正式检查或发布时，使用 `fdm validate`。
 

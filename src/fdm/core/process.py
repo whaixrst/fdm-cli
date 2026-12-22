@@ -22,6 +22,6 @@ def log_command(argv,r,s,timeout):
             f.flush()
             result=subprocess.run(argv,cwd=r/s,stdout=f,stderr=subprocess.STDOUT,timeout=timeout,check=True,shell=False)
     except Exception as exc:
-        event('process.failed',level='ERROR',stage=s,duration_ms=round((time.monotonic()-started)*1000),**error_fields(exc))
+        event('process.failed',level='ERROR',stage=s,executable=Path(argv[0]).name,duration_ms=round((time.monotonic()-started)*1000),**error_fields(exc))
         raise
-    event('process.completed',stage=s,returncode=result.returncode,duration_ms=round((time.monotonic()-started)*1000))
+    event('process.completed',stage=s,executable=Path(argv[0]).name,returncode=result.returncode,duration_ms=round((time.monotonic()-started)*1000))

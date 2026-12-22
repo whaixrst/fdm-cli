@@ -1,4 +1,6 @@
 """Adapter dispatch; manual and skip are pipeline control states, not external engines."""
+import time
+
 from .assembly import AssemblyAdapter
 from .silhouette import SilhouetteAdapter
 from .base import AdapterContext
@@ -27,8 +29,19 @@ def run_adapter(w,p,r,m,s,c):
     adapter=get_adapter(options['kind'])
     context=AdapterContext(w,p,r,s,options,config(w),m)
     event('adapter.dispatch',stage=s,adapter=options['kind'],timeout_seconds=context.timeout)
+    resume = bool(adapter.reusable_submission and m['stages'][s].get('prompt_id'))
     with stage_scope(s):
-        if adapter.reusable_submission and m['stages'][s].get('prompt_id'):
-            adapter.resume(context)
-        else:
-            adapter.execute(context)
+        started = time.monotonic()
+        outcome = 'interrupted'
+        try:
+            if resume:
+                adapter.resume(context)
+            else:
+                adapter.execute(context)
+            outcome = 'completed'
+        except Exception:
+            outcome = 'failed'
+            raise
+        finally:
+            event('adapter.finished', adapter=options['kind'], mode='resume' if resume else 'execute',
+                  outcome=outcome, duration_ms=round((time.monotonic()-started)*1000))

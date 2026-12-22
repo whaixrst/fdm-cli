@@ -131,6 +131,12 @@ def execute(a, only=None, *, workspace=None, locked=False):
             m['status']='running'
             save(r,m)
             started=time.monotonic()
+            if status in ('running', 'failed'):
+                if rec.get('prompt_id') and get_adapter(kind).reusable_submission:
+                    event('stage.resuming', stage=s, adapter=kind, reason='existing_prompt')
+                else:
+                    event('stage.retrying', stage=s, adapter=kind,
+                          reason='previous_failure' if status == 'failed' else 'interrupted')
             event('stage.started',stage=s,adapter=kind)
             try:
                 run_adapter(w,p,r,m,s,c)

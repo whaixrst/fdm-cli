@@ -56,7 +56,7 @@ class Session:
         self.records = []
         self.warned = False
         self.policy = LogPolicy()
-        self.auto_prune = args.cmd != "logs-prune"
+        self.auto_prune = args.cmd not in ('logs-prune', 'metrics')
         self.markers = []
         self.segments = {}
         # Do not rely on parsing workspace.json to locate diagnostic logs: it may be invalid.

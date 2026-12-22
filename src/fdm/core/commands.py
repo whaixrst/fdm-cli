@@ -108,6 +108,12 @@ def repair(args):
 
 
 def register(sp):
+    from .metrics import metrics_command
+    p = sp.add_parser('metrics', help='Summarize retained workspace timing, conflicts and retry events as JSON')
+    p.add_argument('project', nargs='?', help='Filter by SERIES/SLUG')
+    p.add_argument('--run', help='Filter a project by Run ID')
+    p.set_defaults(fn=metrics_command)
+
     from . import assembly, cad, candidates, dialogue, versions
     assembly.register(sp)
     candidates.register(sp)

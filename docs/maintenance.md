@@ -78,3 +78,27 @@ runtime/smoke/<id>/
 ## 4. 测试边界
 
 v0.3.3 本地 Linux 源码与 Wheel 测试覆盖 32 项（新增日志轮转、保留、dry-run 和 smoke 测试），smoke 测试使用替身。修复了 macOS 上绑定未监听端口可能超时的连接拒绝测试构造；生产代码仍不把超时视为确定未提交。Ruff 与跨平台结果以 GitHub Actions 为准。真实三款外部软件尚未在本机执行。
+
+## 运行诊断
+
+在工作空间内执行以下命令，标准输出为 `fdm.metrics.v1` JSON。
+
+```powershell
+fdm metrics
+fdm metrics panda/huahua
+fdm metrics panda/huahua --run $RUN_ID
+```
+
+命令按日志中的项目和 Run ID 精确过滤。未指定项目时查看整个工作空间。它只扫描保留的 `runtime/logs/cli-*.jsonl` 及轮转分段，不重复统计 Run 副本，不加载模型或修改 Run。查询本身会留下 CLI 日志，查询时不自动清理过期日志。
+
+| 字段 | 含义 |
+| --- | --- |
+| `timings` | 按层次、阶段和名称提供结束事件数、累计毫秒、最长单次毫秒以及记录到的失败和中断次数 |
+| `lock_conflicts` | 创建工作空间写锁时发现已有锁的次数。锁立即返回冲突，Web 调度器在进入写锁前拒绝的请求不计入 |
+| `recoveries` | `previous_failure` 表示失败后重跑，`interrupted` 表示恢复中断阶段，`existing_prompt` 表示继续已有 ComfyUI 任务。只有进入运行状态才记录，传入重试参数本身不计数 |
+| `stage_failures` | 阶段失败的异常类别或阻断原因。失败后没有重试也会记录 |
+| `skipped` | 无法读取的日志段、损坏行和缺失计时。无法识别归属的坏行按工作空间计数 |
+
+排查时先看 `lock` 的持有时间，再看其中的 `stage`、`adapter` 与 `process`。例如双色测试件的一次续跑持锁 587 ms，其中切片阶段 337 ms，Bambu 适配器 301 ms，Bambu Studio 子进程 291 ms。这四个数不能相加。阶段还涉及产物校验和清单保存，适配器包含引擎调用前后的处理。ComfyUI 通过网络工作，适配器时间包括排队、轮询与下载，不能直接换算为 GPU 推理时间。
+
+统计仅覆盖已建立诊断会话并写入对应事件的操作。未绑定 Run ID 的事件仅在更宽范围可见。旧日志缺少耗时的事件不按零毫秒计入，旧子进程记录可能显示 `unknown`。进程被强制终止时可能缺少结束事件，日志轮转清理也会缩短可追溯区间。空结果不能证明从未执行。需要逐次追溯时，用原日志中的 `invocation_id` 关联同一次调用。

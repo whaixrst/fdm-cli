@@ -2,6 +2,7 @@
 import contextlib
 from contextvars import ContextVar
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from . import common as C
@@ -68,7 +69,9 @@ def lock(w):
     try:
         fd=os.open(p,os.O_CREAT|os.O_EXCL|os.O_WRONLY)
     except FileExistsError:
+        event('lock.conflict', level='WARNING')
         raise WorkspaceLocked(f'Workspace locked: {p}. Retry when the operation finishes; remove a stale lock only after verifying no writer/engine job is active.') from None
+    acquired = time.monotonic()
     try:
         with os.fdopen(fd,'w') as f:
             f.write(str(os.getpid()))
@@ -80,7 +83,7 @@ def lock(w):
             _held_workspace.reset(token)
     finally:
         p.unlink(missing_ok=True)
-        event('lock.released',level='DEBUG')
+        event('lock.released', level='DEBUG', duration_ms=round((time.monotonic()-acquired)*1000))
 def config(w):
     p=w/'config.local.json'
     data=C.load(p) if p.exists() else C.load(w/'config.local.example.json')

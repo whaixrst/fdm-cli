@@ -60,6 +60,8 @@ fdm assembly PROJECT --run CHILD --estimate --presets PRESETS > estimates.json
 
 ## 试打记录与偏差分析
 
+也可以在[工作台的设计复核页面](web-ui.md#装配试打与偏差分析)选择估算文件，逐件录入并下载实测表和偏差报告。
+
 完成逐件切片估算后，使用同一个装配 Run 生成试打表。旧估算没有装配清单和摆放方案的摘要，需要重新执行一次估算。以下命令的输出文件放在 Run 目录外，使用 UTF-8 保存。
 
 ```sh

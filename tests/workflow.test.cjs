@@ -6,7 +6,7 @@ const vm=require('node:vm');
 const path=require('node:path');
 const read=file=>fs.readFileSync(path.join(__dirname,'../src/fdm/web/static',file),'utf8');
 const context=vm.createContext({document:{querySelector:()=>({}),addEventListener(){}}});
-vm.runInContext(read('workflow.js')+'\n'+read('app.js'),context);
+vm.runInContext(read('workflow.js')+'\n'+read('trial.js')+'\n'+read('app.js'),context);
 const {workflowGroups,meta}=context;
 function groups(ids,current,started=true,route='reconstruction'){
   const stages=ids.split(' ').map(id=>({id,status:id===current?'pending':'done'}));
@@ -159,4 +159,18 @@ test('material review displays estimates only with verified embedded paint',asyn
   await app.renderMaterialReview({append(){}},'slice-audit/slice-validation.json');
   assert.match(messages.join(' '),/槽 2 .*预计 4\.08 g/);
   assert.match(messages.pop(),/AMS/);
+});
+test('trial report preserves signed gaps and server totals for mixed orientations',()=>{
+  const item={name:'底座',total_g:{delta:1},time_s:{delta:-30},material_cost:{delta:0.1}};
+  const report={parts:[item],currency:'CNY',totals:{total_g:{delta:-2},time_s:{delta:10},material_cost:{delta:-0.2}}};
+  const rows=context.trialRows(report);
+  assert.equal(rows.length,6);
+  assert.equal(rows[1][2].delta,-30);
+  assert.equal(rows[3][0],'合计');
+  assert.equal(rows[3][2].delta,-2);
+  assert.match(rows[5][1],/CNY/);
+  report.clearance={radial_gap_mm:{measured:-0.1},end_gap_mm:{measured:0}};
+  const gaps=context.trialRows(report).slice(-2);
+  assert.equal(gaps[0][2].measured,-0.1);
+  assert.equal(gaps[1][2].measured,0);
 });

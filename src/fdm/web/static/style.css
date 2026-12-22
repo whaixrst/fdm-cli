@@ -281,3 +281,16 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 #draftCompare article{min-width:0}
 .draft-scores img{display:block;width:96px;border-radius:6px}
 .draft-scores,.candidate-tools{margin-block:12px}
+.trial-dialog{height:auto;width:min(770px,94vw);max-height:88vh;color:#203b56}
+.trial-dialog header{position:sticky;top:0;background:white;z-index:1}
+.trial-dialog>.form-grid{padding:15px 22px 22px;overflow-wrap:anywhere}
+.trial-dialog fieldset{display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px;border:1px solid #d9e3ec;border-radius:9px;padding:12px;min-width:0}
+.trial-dialog fieldset.trial-joint{grid-template-columns:repeat(4,1fr)}
+.trial-dialog legend{font-weight:600}
+.trial-dialog label{display:grid;gap:5px;font-size:13px;min-width:0}
+.trial-dialog :is(input,select){padding:8px;border-radius:7px;border:1px solid #c7d6e4;background:white;min-width:0;width:100%;color:inherit}
+.trial-results{overflow-x:auto}
+.trial-results table{min-width:460px}
+.trial-results td:first-child{text-align:left}
+.trial-results tr:nth-child(even){background:#f0f6fc}
+@media(max-width:640px){.trial-dialog fieldset,.trial-dialog fieldset.trial-joint{grid-template-columns:1fr 1fr}.trial-dialog fieldset:not(.trial-joint) label:first-of-type{grid-column:1/-1}}

@@ -1712,6 +1712,9 @@ async function renderAssemblyReview(container,progress){
     }
     box.append(table,node("p","hint","几何估算，未计换料、工时和损耗。请另行切片和试装。"+
       (plan.printer.profile_verified&&plan.filament.profile_verified?"":"机型或耗材配置未经验证。")));
+    const trial=node("button","button","试打记录与偏差分析");
+    trial.onclick=()=>openTrial(state.project,state.session.active_run);
+    box.append(trial);
     for(const a of progress.stages.find(s=>s.id==="orient").artifacts.filter(a=>a.path.endsWith(".stl")))renderArtifact(box,a);
   }catch(e){box.textContent=e.message;}
 }

@@ -9,8 +9,7 @@ from ..parts.assembly import number
 from .estimate import verified_plan
 
 
-def _read(path):
-    data = path.read_bytes()
+def _read(data):
     return json.loads(data.decode('utf-8-sig')), hashlib.sha256(data).hexdigest()
 
 
@@ -120,6 +119,12 @@ def _compare_sheet(run, draft, sheet, digest):
 
 
 def trial(project, run_id, estimates, measurements=None):
+    return trial_bytes(project, run_id, estimates.read_bytes(),
+                       measurements.read_bytes() if measurements is not None else None)
+
+
+def trial_bytes(project, run_id, estimates, measurements=None):
+    """Consume the exact file bytes for CLI and browser comparisons."""
     run, plan = verified_plan(project, run_id)
     try:
         draft = _draft(run, plan, *_read(estimates))

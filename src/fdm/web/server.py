@@ -907,10 +907,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/logs':
                 project = project_path(root, q['project'])
                 return self.send_json(tail_log(project, q['run']))
-            if path in ('/', '/index.html', '/app.js', '/workflow.js', '/style.css', '/viewer.js'):
+            if path in ('/', '/index.html', '/app.js', '/workflow.js', '/trial.js', '/style.css', '/viewer.js'):
                 name = 'index.html' if path == '/' else path[1:]
                 mime = {'index.html': 'text/html; charset=utf-8',
                         'app.js': 'text/javascript; charset=utf-8',
+                        'trial.js': 'text/javascript; charset=utf-8',
                         'workflow.js': 'text/javascript; charset=utf-8',
                         'style.css': 'text/css; charset=utf-8',
                         'viewer.js': 'text/javascript; charset=utf-8'}[name]
@@ -940,6 +941,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             length = int(self.headers.get('Content-Length', '-1'))
             limit = (REPAIR_MAX_BYTES if path in ('/api/repair-source', '/api/import')
                      else MAX_UPLOAD_BYTES)
+            if path == '/api/assembly-trial':
+                limit = MAX_JSON_PREVIEW
             if length < 0 or length > limit:
                 raise ValueError('Request exceeds maximum size or has no Content-Length')
             body = self.rfile.read(length)
@@ -981,6 +984,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/projects':
                 return self.send_json(create_web_project(root, data))
             project = project_path(root, data['project'])
+            if path == '/api/assembly-trial':
+                from ..slicing.trial import trial_bytes
+                estimates = data.get('estimates')
+                sheet = data.get('measurements')
+                if (not isinstance(estimates, str) or not estimates
+                        or ('measurements' in data and not isinstance(sheet, str))):
+                    raise ValueError('请提供估算文件和可选的实测表内容')
+                try:
+                    result = trial_bytes(project, data['run'], estimates.encode('utf-8'),
+                                         sheet.encode('utf-8') if sheet is not None else None)
+                    json.dumps(result, allow_nan=False)
+                except (RecursionError, OverflowError, json.JSONDecodeError) as exc:
+                    raise ValueError('请检查估算文件和实测表的 JSON 格式') from exc
+                return self.send_json(result)
             if path == '/api/assembly-inspect':
                 from ..core.assembly import inspect
                 return self.send_json(inspect(project, data['run'], data['stage'], data['size_mm']))

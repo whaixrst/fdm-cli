@@ -147,7 +147,7 @@ class WebDashboard(unittest.TestCase):
         self.assertEqual(selected['session']['active_run'], selected['run_id'])
         self.assertEqual(selected['session']['progress']['stages'][0]['status'], 'awaiting_review')
 
-    def test_assembly_inspect_and_fork(self):
+    def create_assembly_child(self):
         import importlib.util
         if not importlib.util.find_spec('manifold3d'):
             self.skipTest('Requires assembly extras')
@@ -173,6 +173,51 @@ class WebDashboard(unittest.TestCase):
         self.assertEqual(code, 200, child)
         self.assertEqual(child['session']['assembly']['parent_run'], run.name)
         self.assertEqual(self.post_json('/api/assembly-create', body)[1]['run_id'], child['run_id'])
+        return child['run_id']
+
+    def test_assembly_inspect_and_fork(self):
+        self.create_assembly_child()
+
+    def test_trial_matches_cli_and_rechecks_artifacts(self):
+        import sys
+        run_id = self.create_assembly_child()
+        run = self.project/'runs'/run_id
+        args = ['panda/huahua', '--run', run_id]
+        C.dump(self.root/'config.local.json', {'bambu_studio_exe': sys.executable})
+        for key in ('machine', 'process', 'filament'):
+            C.dump(self.root/(key+'.json'), {})
+        with contextlib.redirect_stdout(__import__('io').StringIO()):
+            self.assertEqual(cli.main(['run', *args]), 0)
+        before = (run/'manifest.json').read_bytes()
+        with patch('fdm.slicing.estimate.slice_one', return_value=dict(total_g=10, time_s=60,
+                   warning=None, support_time_s=None, material_cost=1)), contextlib.redirect_stdout(
+                       __import__('io').StringIO()) as out:
+            self.assertEqual(cli.main(['assembly', *args, '--estimate', '--presets', '.']), 0)
+        payload = dict(project=args[0], run=run_id, estimates='\ufeff'+out.getvalue())
+        url = '/api/assembly-trial'
+        self.assertEqual(self.post_json(url, payload, token=False)[0], 403)
+        for invalid in (None, 'estimates.json', {}, '[]'):
+            self.assertEqual(self.post_json(url, dict(payload, estimates=invalid))[0], 400)
+        code, sheet = self.post_json(url, payload)
+        self.assertEqual(code, 200, sheet)
+        self.assertEqual(sheet['estimate_sha256'], hashlib.sha256(payload['estimates'].encode()).hexdigest())
+        sheet.update(operator='测试', fit='fits')
+        for part in sheet['parts']:
+            part.update(choice='candidate', total_g=12, time_s=70)
+        payload['measurements'] = json.dumps(sheet, ensure_ascii=False)
+        code, result = self.post_json(url, payload)
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result['totals']['total_g']['delta'], 4)
+        for key in ('estimates', 'measurements'):
+            (self.root/key).write_bytes(payload[key].encode())
+        with contextlib.redirect_stdout(__import__('io').StringIO()) as out:
+            self.assertEqual(cli.main(['assembly', *args, '--trial', 'estimates',
+                                       '--measurements', 'measurements']), 0)
+        self.assertEqual(result, json.loads(out.getvalue()))
+        self.assertEqual(self.post_json(url, dict(payload, estimates=payload['estimates']+' '))[0], 400)
+        self.assertEqual((run/'manifest.json').read_bytes(), before)
+        (run/'orient/part-01.stl').write_bytes(b'changed')
+        self.assertEqual(self.post_json(url, payload)[0], 400)
 
     def test_cad_preview_and_explicit_creation(self):
         from test_cad import BRIEF

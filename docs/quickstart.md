@@ -1,33 +1,62 @@
 # FDM CLI 使用指南
 
-这份指南针对 **v1.3.0 / Windows PowerShell**，先用一个现成 GLB 验证 DFAM，再选择接入 ComfyUI。当前不保证复杂模型自动改造成可打印成品，也不会自动向打印机发送任务。
+## 1. 从 GitHub 安装并启动
 
-## 本地 Web 工作台
+先安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)，打开新终端。以下命令适用于 Windows PowerShell、macOS 和 Linux。安装地址跟踪 GitHub 的 `main` 分支。工具包名是 `fdm-workbench`，安装后使用的命令是 `fdm`。
 
-进入工作空间后执行 `fdm web`，即可在浏览器查看全部 Stage、结果文件和日志，或上传四视图 PNG。详细说明见 [本地 Web 工作台](web-ui.md)。
-
-## 1. 安装 CLI
-
-需要 Python 3.10 或更高版本。建议独立安装，不与 ComfyUI 的 Python 环境混用。
-
-```powershell
-git clone https://github.com/whaixrst/fdm-cli.git
-cd fdm-cli
-py -3.12 -m pip install --user .
+```sh
+uv tool install --python 3.12 "fdm-workbench @ https://github.com/whaixrst/fdm-cli/archive/refs/heads/main.zip"
 fdm --version
+fdm web
 ```
 
-已有仓库时，在代码目录执行 `git pull`、重新安装，再查看 `fdm --version`。如果提示找不到 `fdm`，检查 Python Scripts 目录是否加入 PATH。
+首次在网页中选择工作空间和项目根目录。新工作空间会自动初始化。之后从任意目录运行 `fdm web` 即可。详见[工作台目录设置](web-ui.md#目录设置)。
+
+- 终端找不到 `fdm` 时运行 `uv tool update-shell`，然后重开终端。
+- 浏览器没有自动打开时，访问终端显示的地址。默认是 http://127.0.0.1:8765/ 。端口被占用时运行 `fdm web --port 8766`。
+- 若提示 `No FDM workspace found`，请按下方步骤更新旧版，再重新启动。
+
+### 安装可选依赖
+
+基础安装可启动 Web、管理项目和查看记录。需要上色、参考图建模、拆件装配或 CAD 时，可直接使用下方命令安装完整环境。也可以只保留方括号中需要的功能名，例如 `[recolor]`。已经安装基础版时先按 Ctrl+C 停止服务。
+
+```sh
+uv tool install --python 3.12 --reinstall "fdm-workbench[recolor,reference,assembly,cad] @ https://github.com/whaixrst/fdm-cli/archive/refs/heads/main.zip"
+fdm web
+```
+
+Blender、Bambu Studio、ComfyUI 按流程需要另行安装和配置。
+
+### 更新与卸载
+
+停止服务后，基础版执行下方命令获取最新的 main。若已选装功能，请重新运行上面带方括号的安装命令，保留所需依赖。
+
+```sh
+uv tool install --python 3.12 --reinstall "fdm-workbench @ https://github.com/whaixrst/fdm-cli/archive/refs/heads/main.zip"
+```
+
+卸载运行 `uv tool uninstall fdm-workbench`。工作空间、项目文件和 `~/.fdm/workbench.json` 保留在本机。
+
+### 开发者从源码安装
+
+仅在需要修改代码时克隆仓库。下面的安装方式会让工具直接使用本地源码。
+
+```sh
+git clone https://github.com/whaixrst/fdm-cli.git
+cd fdm-cli
+uv tool install --python 3.12 --editable .
+fdm web
+```
 
 ## 2. 初始化工作空间并确认外部软件
 
-工作空间可以放在任意磁盘，无需和 ComfyUI 安装在同一位置。
+以下是可选的 Windows PowerShell 命令行示例，采用默认项目布局。已在网页初始化的用户直接进入对应工作空间即可。仅在尚无 `config.local.json` 时复制配置样例。
 
 ```powershell
 mkdir D:\FDM-Workspace
 cd D:\FDM-Workspace
 fdm init
-Copy-Item config.local.example.json config.local.json
+if (!(Test-Path config.local.json)) { Copy-Item config.local.example.json config.local.json }
 ```
 
 修改 `config.local.json`。下面仅为**示例路径**，按本机实际安装位置填写：

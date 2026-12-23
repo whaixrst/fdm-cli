@@ -61,7 +61,10 @@ class Session:
         self.segments = {}
         # Do not rely on parsing workspace.json to locate diagnostic logs: it may be invalid.
         try:
-            if args.cmd == 'init':
+            if args.cmd.startswith('web-'):
+                from .common import workspace
+                root = workspace()
+            elif args.cmd == 'init':
                 root = Path(args.path).expanduser().resolve()
             else:
                 root = next((p for p in (Path.cwd(), *Path.cwd().parents)

@@ -65,7 +65,7 @@ function toast(message,isError=false){
 }
 async function api(url,options={}){
   const headers=new Headers(options.headers||{});
-  if(options.method==="POST")headers.set("X-FDM-Token",state.token||"");
+  if(state.token)headers.set("X-FDM-Token",state.token||"");
   const response=await fetch(url,{...options,headers,cache:"no-store"});
   if(!response.ok){
     let reason="HTTP "+response.status;
@@ -88,11 +88,45 @@ function statusView(row,progress){
   return STATUS_META[row.status]||[row.status,"pending"];
 }
 
+function bindLocations(config){
+  const dialog=$("#locationsDialog"), workspace=$("#workspaceInput"), projects=$("#projectsInput");
+  const error=$("#locationsError"), save=$("#saveLocations"), cancel=$("#cancelLocations");
+  const open=()=>{
+    workspace.value=config.workspace||config.suggested;
+    projects.value=config.projects||"";
+    error.textContent="";
+    dialog.showModal();
+  };
+  workspace.oninput=()=>{projects.value=workspace.value.trim()===config.workspace?config.projects:"";};
+  cancel.hidden=!config.workspace;
+  cancel.onclick=()=>dialog.close();
+  dialog.oncancel=event=>{if(!config.workspace||save.disabled)event.preventDefault();};
+  $("#openLocations").disabled=false;
+  $("#openLocations").onclick=open;
+  $("#locationsForm").onsubmit=async event=>{
+    event.preventDefault();
+    error.textContent="";
+    save.disabled=cancel.disabled=true;
+    try{
+      await api("/api/workspace",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({workspace:workspace.value.trim(),projects:projects.value.trim()})});
+      location.reload();
+    }catch(e){
+      error.textContent=e.message;
+      save.disabled=cancel.disabled=false;
+    }
+  };
+  if(!config.workspace)open();
+}
+
 async function init(){
   try{
     const bootstrap=await api("/api/bootstrap");
     state.token=bootstrap.token;
-    $("#workspacePath").textContent=bootstrap.workspace;
+    $("#workspacePath").textContent=bootstrap.workspace||"尚未设置";
+    bindLocations(bootstrap);
+    if(!bootstrap.workspace)return;
+    state.directoryKey=JSON.stringify([bootstrap.workspace,bootstrap.projects]);
     await refreshProjects();
     $("#lastUpdated").textContent="已连接";
   }catch(err){toast("连接失败："+err.message,true);$("#lastUpdated").textContent="连接失败";}
@@ -265,7 +299,7 @@ $("#askLocal").onclick=async()=>{
   const data=state.dialogue,project=state.project;
   if(state.busy||!data?.pending_id||!data.local_model)return;
   if(!window.confirm("将初始需求、最近 8 条对话和步骤状态发给本机 Ollama（"+data.local_model+"）？不会上传模型或参考图。"))return;
-  const key=JSON.stringify(["fdm.suggest",$("#workspacePath").textContent,project,data.context_id]);
+  const key=JSON.stringify(["fdm.suggest",state.directoryKey,project,data.context_id]);
   state.busy=true;
   $("#askLocal").disabled=true;
   $("#dialogueStatus").textContent="正在等待本地模型回复…";
@@ -306,7 +340,7 @@ $("#messageForm").onsubmit=async event=>{
   if(!text||!project||!context||state.busy)return;
   if(input.dataset.context&&input.dataset.context!==context&&
      !window.confirm("项目或对话已更新。确认将这条需求记录到最新上下文？"))return;
-  const key=JSON.stringify(["fdm.message",$("#workspacePath").textContent,project]);
+  const key=JSON.stringify(["fdm.message",state.directoryKey,project]);
   state.busy=true;
   input.readOnly=true;
   try{
@@ -1338,7 +1372,7 @@ $("#reloadDesigns").onclick=loadDesigns;
 async function forkRecolor(version=null,painted=false){
   const project=state.project,run=state.session?.active_run;
   if(!project||(!version&&!run)||state.busy)return;
-  const key=JSON.stringify([painted?"fdm.painted":"fdm.recolor",$("#workspacePath").textContent,project,version||run]);
+  const key=JSON.stringify([painted?"fdm.painted":"fdm.recolor",state.directoryKey,project,version||run]);
   const post=(path,data)=>api(path,{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify(data)});
   state.busy=true;
@@ -1373,7 +1407,7 @@ async function forkRecolor(version=null,painted=false){
 }
 async function createRun(){
   if(!state.project||state.busy)return;
-  const key="fdm.create:"+$("#workspacePath").textContent+":"+state.project;
+  const key="fdm.create:"+state.directoryKey+":"+state.project;
   const pending=sessionStorage.getItem(key);
   if(!window.confirm(pending?"确认重试上次创建？已提交的版本将直接返回，不会重复创建。":
     "确认创建新的版本？将快照当前参考图片与制作流程，历史运行不变。"))return;
@@ -1605,7 +1639,7 @@ function setupCandidates(){
         if(!window.confirm("使用该候选及其冻结参考图新建标准模型优化版本？将停在 GLB 人工审核，原版本保留。")){
           status.textContent="已取消采用";return;
         }
-        const key=JSON.stringify(["fdm.candidate",$("#workspacePath").textContent,project,c.id]);
+        const key=JSON.stringify(["fdm.candidate",state.directoryKey,project,c.id]);
         const request_id=sessionStorage.getItem(key)||newRequestId();
         sessionStorage.setItem(key,request_id);
         await post("/api/candidate-select",{id:c.id,request_id});
@@ -1682,7 +1716,7 @@ function setupAssembly(){
     busy(true);
     try{
       const plan=JSON.parse(text.value);
-      const id=JSON.stringify(["fdm.assembly",$("#workspacePath").textContent,key,stage.value,plan]);
+      const id=JSON.stringify(["fdm.assembly",state.directoryKey,key,stage.value,plan]);
       const request_id=sessionStorage.getItem(id)||newRequestId();
       sessionStorage.setItem(id,request_id);
       await post("/api/assembly-create",{plan,request_id});

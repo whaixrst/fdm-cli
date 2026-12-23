@@ -34,6 +34,7 @@
         <div class="breadcrumb"><button class="button subtle" id="home">项目首页</button><span class="crumb-separator">/</span><strong id="projectBreadcrumb">新建或继续制作</strong></div>
         <div class="top-actions">
           <span id="lastUpdated" class="updated-at">未连接</span>
+          <button id="openLocations" class="button" type="button" disabled>目录设置</button>
           <button id="refreshButton" class="button subtle" type="button">↻ 刷新</button>
         </div>
       </header>
@@ -216,6 +217,22 @@
   </div>
 
   <div id="toast" role="status" aria-live="polite" class="toast is-hidden"></div>
+  <dialog id="locationsDialog" class="document-dialog" aria-labelledby="locationsTitle">
+    <form id="locationsForm">
+      <h2 id="locationsTitle">设置工作空间</h2>
+      <p>选择本机目录。首次使用时，工作台会在空目录中创建配置和工作流。</p>
+      <label for="workspaceInput">工作空间</label>
+      <input id="workspaceInput" required autocomplete="off" spellcheck="false">
+      <label for="projectsInput">项目根目录 <small>可选</small></label>
+      <input id="projectsInput" placeholder="沿用该工作空间的设置，默认使用 projects 子目录" autocomplete="off" spellcheck="false">
+      <p>可填写独立的绝对路径，项目按「系列 / 项目」保存。切换目录不会移动原有文件。</p>
+      <div id="locationsError" role="alert"></div>
+      <footer>
+        <button class="button subtle" id="cancelLocations" type="button">取消</button>
+        <button class="button primary" id="saveLocations" type="submit">保存并打开</button>
+      </footer>
+    </form>
+  </dialog>
   <dialog id="documentDialog" class="document-dialog">
     <header>
       <strong id="documentTitle">报告预览</strong>

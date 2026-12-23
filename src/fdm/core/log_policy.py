@@ -131,7 +131,8 @@ def log_directories(root):
                     yield safe(run, 'logs')
             except (OSError, ValueError):
                 continue
-    projects = safe(root, 'projects')
+    from .locations import projects_dir
+    projects = projects_dir(root)
     if not projects.is_dir():
         return
     for series in projects.iterdir():
@@ -167,7 +168,7 @@ def prune_command(args):
     root = workspace()
     policy = LogPolicy.from_config(root)
     with lock(root):
-        removed = [p.relative_to(root).as_posix() for directory in log_directories(root)
+        removed = [(p.relative_to(root) if p.is_relative_to(root) else p).as_posix() for directory in log_directories(root)
                    for p in prune_directory(directory, policy, dry_run=args.dry_run)]
     event('logs.pruned', dry_run=args.dry_run, count=len(removed))
     print(json.dumps({'dry_run': args.dry_run, 'retention_days': policy.retention_days,

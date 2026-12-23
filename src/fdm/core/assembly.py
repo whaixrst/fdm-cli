@@ -108,7 +108,7 @@ def publish(staging, manifest, base):
 def command(args):
     from .project import create_run
     workspace = C.workspace()
-    project = safe(workspace, C.project(workspace, args.project).relative_to(workspace))
+    project = C.project(workspace, args.project)
     if args.create and not args.plan or args.request_id and not args.create:
         raise ValueError('--create requires --plan, --request-id requires --create')
     if args.estimate != bool(args.presets) or args.estimate and args.plan:

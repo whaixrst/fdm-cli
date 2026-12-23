@@ -25,7 +25,7 @@ class ExecutionRequest:
 def plan_execution(workspace, project_id, run_id, *, retry=False, confirmed_stopped=False,
                    proof=None, optional=False):
     """Inspect a request without refreshing the Pipeline or starting an engine."""
-    project = safe(workspace, C.project(workspace, project_id).relative_to(workspace))
+    project = C.project(workspace, project_id)
     run, _ = read_run(project, run_id)
     baseline = sha(safe(run, 'manifest.json'))
     _, manifest, pipe = load_run(project, run_id, verify_inputs=False)

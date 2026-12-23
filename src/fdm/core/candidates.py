@@ -54,7 +54,7 @@ def inventory(project):
 def create(workspace, ident, *, engine, views=None, depth=None, parent=None, top=None,
            run_id=None, external=None):
     with lock(workspace):
-        project = safe(workspace, C.project(workspace, ident).relative_to(workspace))
+        project = C.project(workspace, ident)
         design = C.load(safe(project, 'design.json'))
         if design['route'] != 'reconstruction' or design.get('text_kind'):
             raise ValueError('需要参考图建模项目')
@@ -189,7 +189,7 @@ def selected_manifest(staging, manifest, key):
 def command(args):
     from .project import create_run
     w = C.workspace()
-    p = safe(w, C.project(w, args.project).relative_to(w))
+    p = C.project(w, args.project)
     if args.action == 'list':
         result = inventory(p)
     elif args.action == 'select':

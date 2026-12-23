@@ -135,7 +135,7 @@ def seed(project, brief):
 
 def send(workspace, ident, request_id, token, text):
     with lock(workspace):
-        project = safe(workspace, C.project(workspace, ident).relative_to(workspace))
+        project = C.project(workspace, ident)
         return _append(project, request_id, token, text, 'user', 'requirement')
 
 
@@ -179,7 +179,7 @@ def context(workspace, project):
 
 def command(args):
     workspace = C.workspace()
-    project = safe(workspace, C.project(workspace, args.project).relative_to(workspace))
+    project = C.project(workspace, args.project)
     if args.operation in ('send', 'reply'):
         text = sys.stdin.read(8001) if args.text == '-' else args.text
     if args.operation == 'context':

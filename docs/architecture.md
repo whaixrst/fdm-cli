@@ -48,7 +48,7 @@ FDM CLI 面向 **AI 生成的三维视觉模型向 FDM 制造工程的转换**�
 | 组件 | 代码位置 | 对外契约 / 职责 |
 | --- | --- | --- |
 | CLI | `src/fdm/cli.py`、`core/commands.py` | 解析命令、调用业务模块、返回状态/错误与诊断信息 |
-| Workspace / Project | `core/workspace.py`、`core/project.py` | 工作空间初始化、Project、Run、参考图与快照 |
+| Workspace / Project | `core/locations.py`、`core/workspace.py`、`core/project.py` | 工作空间初始化、Project、Run、参考图与快照 |
 | Pipeline / Execution | `core/pipeline.py`、`core/v3.py`、`core/execution.py` | Pipeline v3 校验、依赖拓扑顺序、执行状态和人工审核 |
 | Runtime / Artifact | `core/runtime.py`、`core/artifact.py` | 运行锁、输入定位、不可变快照检查、文件哈希和安全路径 |
 | ComfyUI | `adapters/comfyui/` | 工作流注册、输入节点绑定、任务提交/恢复、GLB 输出 |
@@ -167,6 +167,8 @@ CLI 和 Web 在同一工作空间写入锁内冻结 Pipeline 与参考素材。�
 `fdm next` 只读 Run 状态，返回可执行、需人工处理或需排障的建议。它不会代替 `run`、`approve`、`validate` 或 `release`。
 
 ## 5. 项目与证据存储
+
+下图展示默认布局。用户可在 Web 中将 `projects` 指向独立的项目根目录。CLI 和 Web 通过 `core/locations.py` 读取本机 `~/.fdm/workbench.json` 中的关联，项目 ID 仍为 `系列/项目`。工作流、设备配置和写锁始终属于工作空间。Web 请求和后台任务各自绑定工作空间，避免更改整个进程的当前目录。切换时会更新请求令牌，旧页面必须刷新后才能继续提交。
 
 ```text
 workspace/

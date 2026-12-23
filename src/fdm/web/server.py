@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 from pathlib import Path, PurePosixPath
 
 from ..core import common as C
-from ..core import run_service
+from ..core import run_service, locations
 from ..core.artifact import reject_link, safe, sha
 from ..core.diagnostics import invocation
 from ..core.execution import import_artifacts
@@ -180,7 +180,7 @@ def create_web_project(root, data):
                            text_kind=data.get('text_kind') if route == 'text' else None,
                            brief=data.get('brief') or None)
     with lock(root):
-        if safe(root, 'projects/' + ident).exists():
+        if safe(locations.projects_dir(root), ident).exists():
             raise ValueError('该项目目录已存在，请更换目录名')
         pipeline = None
         if route == 'reconstruction' and preset != 'workspace':
@@ -198,8 +198,9 @@ def create_web_project(root, data):
 
 def list_projects(workspace):
     response = []
-    for item in sorted((workspace / 'projects').glob('*/*/design.json')):
-        safe(workspace, item.relative_to(workspace))
+    directory = locations.projects_dir(workspace)
+    for item in sorted(directory.glob('*/*/design.json')):
+        safe(directory, item.relative_to(directory))
         p = item.parent
         reject_link(p)
         d = C.load(item)
@@ -220,7 +221,7 @@ def list_projects(workspace):
 
 
 def project_path(root, ident):
-    return safe(root, C.project(root, ident).relative_to(root))
+    return C.project(root, ident)
 
 
 def recorded_artifact(project, run_id, relative):
@@ -422,8 +423,8 @@ def _run_execute_job(root, job, request):
 
     status, error = 'done', None
     try:
-        with invocation(SimpleNamespace(cmd='web-execute', project=request.project,
-                                        run=request.run, verbose=False)):
+        args = SimpleNamespace(cmd='web-execute', project=request.project, run=request.run, verbose=False)
+        with C.use_workspace(root), invocation(args):
             with contextlib.redirect_stdout(_JobOutput(job)):
                 run_service.run_to_gate(root, request, update_gate)
     except Exception as exc:  # Background jobs record failures for the dashboard.
@@ -698,7 +699,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_json({'error': str(exc) if code != 500 else 'Internal server error'}, status=code)
 
     def session_view(self, project):
-        return view(project, root=self.server.workspace, summary=True)
+        return view(project, root=self.root, summary=True)
 
     def mutation_receipt(self, project, **data):
         # A readback failure must not turn a committed write into a retryable error.
@@ -708,16 +709,65 @@ class DashboardHandler(BaseHTTPRequestHandler):
             data['warning'] = 'Change saved; could not refresh Session. Refresh the dashboard before retrying.'
         return self.send_json(data)
 
+    _guard = threading.Lock()
+
     def do_GET(self):
+        self.dispatch(self.read_request)
+
+    def do_POST(self):
+        self.dispatch(self.write_request)
+
+    def dispatch(self, action):
+        with self._guard:
+            self.root = self.server.workspace
+            self.token = self.server.token
+            self.server.active = getattr(self.server, 'active', 0) + 1
+        try:
+            self.directory = None
+            if self.root and self.path.startswith('/api/'):
+                try:
+                    current = locations.projects_dir(self.root)
+                    if current == getattr(self.server, 'projects', current):
+                        self.directory = current
+                except (ValueError, OSError):
+                    pass
+                if self.directory is None and self.path.split('?', 1)[0] not in ('/api/bootstrap', '/api/workspace'):
+                    return self.send_json({'error': '目录已更改或不可用，请刷新后重新设置'}, 409)
+            with C.use_workspace(self.root):
+                action()
+        finally:
+            with self._guard:
+                self.server.active -= 1
+
+    def configure(self, data):
+        with self._guard:
+            if self.server.active > 1:
+                raise WorkspaceLocked('正在处理其他请求，请稍后重试')
+            with _JOBS_LOCK:
+                if any(job['status'] == 'running' for job in _JOBS.values()):
+                    raise WorkspaceLocked('请等待后台任务结束后再切换目录')
+            root = locations.configure(data)
+            self.server.workspace = root
+            self.server.projects = locations.projects_dir(root)
+            self.server.token = secrets.token_urlsafe(32)
+        return self.send_json({'workspace': str(root)})
+
+    def read_request(self):
         if not self.secure():
             self.send_json({'error': 'Host not allowed'}, 403)
             return
         try:
             path, q = self.query()
-            root = self.server.workspace
+            root = self.root
             if path == '/api/bootstrap':
-                return self.send_json({'token': self.server.token, 'workspace': str(root),
-                                       'version': '1.0'})
+                return self.send_json({'token': self.token, 'workspace': str(root) if self.directory else None,
+                                       'projects': str(self.directory) if self.directory else None,
+                                       'suggested': str(Path.home() / 'FDM-Workspace'), 'version': '1.0'})
+            if path.startswith('/api/'):
+                if root is None:
+                    raise ValueError('请先设置工作空间')
+                if self.headers.get('X-FDM-Token', self.token) != self.token:
+                    return self.send_json({'error': '目录已切换，请刷新页面'}, 409)
             if path == '/api/projects':
                 return self.send_json({'projects': list_projects(root)})
             if path in ('/api/candidates', '/api/candidate-file'):
@@ -807,7 +857,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/job':
                 with _JOBS_LOCK:
                     job = _JOBS.get(q.get('id', ''))
-                    payload = _job_public(job) if job is not None else None
+                    payload = _job_public(job) if job is not None and job['root'] == str(root) else None
                 if payload is None:
                     raise ValueError('Execution job not found')
                 return self.send_json(payload)
@@ -925,7 +975,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except (ValueError, KeyError, OSError, json.JSONDecodeError) as exc:
             self.handle_error(exc)
 
-    def do_POST(self):
+    def write_request(self):
         if not self.secure():
             return self.send_json({'error': 'Host not allowed'}, 403)
         origin = self.headers.get('Origin')
@@ -934,7 +984,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if origin not in (None, *allowed):
             return self.send_json({'error': 'Origin not allowed'}, 403)
         if not secrets.compare_digest(self.headers.get('X-FDM-Token', ''),
-                                      self.server.token):
+                                      self.token):
             return self.send_json({'error': 'Invalid request token'}, 403)
         try:
             path, q = self.query()
@@ -948,7 +998,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             body = self.rfile.read(length)
             if len(body) != length:
                 raise ValueError('Incomplete request body')
-            root = self.server.workspace
+            root = self.root
+            if path == '/api/workspace':
+                if self.headers.get_content_type() != 'application/json':
+                    raise ValueError('Expected application/json')
+                return self.configure(json.loads(body))
+            if root is None:
+                raise ValueError('请先设置工作空间')
             if path == '/api/reference':
                 if self.headers.get('Content-Type', '').split(';')[0] != 'image/png':
                     raise ValueError('Upload a PNG image')
@@ -1097,16 +1153,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
 
 def serve(port=8765, open_browser=True, root=None):
-    root = root or C.workspace()
+    if root is None:
+        try:
+            root = locations.startup()
+        except (OSError, ValueError) as exc:
+            print(f'Workspace unavailable: {exc}', flush=True)
     if not isinstance(port, int) or not 1024 <= port <= 65535:
         raise ValueError('Port must be between 1024 and 65535')
     server = ThreadingHTTPServer(('127.0.0.1', port), DashboardHandler)
     server.workspace = root
+    server.projects = locations.projects_dir(root) if root else None
     server.token = secrets.token_urlsafe(32)
     server.daemon_threads = True
     url = f'http://127.0.0.1:{port}'
     print('FDM Workbench: ' + url, flush=True)
-    print('Workspace: ' + str(root), flush=True)
+    print('Workspace: ' + (str(root) if root else 'configure in browser'), flush=True)
     print('Local only. Press Ctrl+C to stop.', flush=True)
     if open_browser:
         webbrowser.open(url)

@@ -294,3 +294,14 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 .trial-results td:first-child{text-align:left}
 .trial-results tr:nth-child(even){background:#f0f6fc}
 @media(max-width:640px){.trial-dialog fieldset,.trial-dialog fieldset.trial-joint{grid-template-columns:1fr 1fr}.trial-dialog fieldset:not(.trial-joint) label:first-of-type{grid-column:1/-1}}
+
+#locationsDialog{width:min(510px,94vw);height:auto;color:#203b56}
+#locationsForm{padding:28px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+#locationsForm h2{margin:0;font-size:21px}
+#locationsForm p{margin:0;color:#52647b;line-height:1.65;font-size:14px}
+#locationsForm label{margin-top:10px;font-weight:650;font-size:14px}
+#locationsForm small{font-weight:400;color:#52647b}
+#locationsForm input{min-width:0;padding:11px;border:1px solid #c7d6e4;border-radius:8px;color:inherit;font:inherit;font-size:14px}
+#locationsForm footer{display:flex;justify-content:flex-end;gap:10px;margin-top:8px}
+#locationsError{color:#a43824;overflow-wrap:anywhere;font-size:14px}
+@media(max-width:600px){.topbar{flex-wrap:wrap;gap:8px}.top-actions{gap:6px}}

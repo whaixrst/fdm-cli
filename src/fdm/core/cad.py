@@ -70,9 +70,8 @@ def prepare(project, request, parent=None):
 
 def command(args):
     from .project import create_run
-    from .artifact import safe
     w = C.workspace()
-    p = safe(w, C.project(w, args.project).relative_to(w))
+    p = C.project(w, args.project)
     design = C.load(p / 'design.json')
     if design.get('text_kind') != 'engineering':
         raise ValueError('需要工程类文字建模项目')

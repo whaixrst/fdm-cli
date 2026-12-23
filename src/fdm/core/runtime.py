@@ -33,7 +33,8 @@ def read_run(project, run_id):
         raise ValueError('Run not found')
     from .run_update import PENDING, recover
     if safe(r, PENDING).exists():
-        workspace = project.parents[2]
+        from .locations import owner
+        workspace = owner(project.parents[1]) or project.parents[2]
         with contextlib.nullcontext() if _held_workspace.get() == workspace.resolve() else lock(workspace):
             recover(r, save)
     return r, C.load(path)
@@ -55,7 +56,6 @@ def load_run(project, run_id, *, verify_inputs=True):
 def get(a, *, verify_inputs=True, workspace=None):
     w = workspace or C.workspace()
     p=C.project(w,a.project)
-    safe(w,p.relative_to(w))
     r, m, pipe = load_run(p, a.run, verify_inputs=verify_inputs)
     bind_run(r)
     event('run.loaded',status=m['status'],route=m['route'])

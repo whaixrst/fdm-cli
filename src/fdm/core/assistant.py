@@ -142,7 +142,7 @@ def infer(options, state, can_paint):
 
 
 def suggest(workspace, ident, token, request_id):
-    project = safe(workspace, C.project(workspace, ident).relative_to(workspace))
+    project = C.project(workspace, ident)
     if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
         raise ValueError('Invalid request ID')
     with _MUTEX:

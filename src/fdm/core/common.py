@@ -1,4 +1,6 @@
 """Shared constants and filesystem primitives; no CLI or engine dependencies."""
+from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 import os
 import re
@@ -44,19 +46,38 @@ def slug(s):
         raise ValueError('Use a Windows-safe lowercase slug (a-z, 0-9, hyphen).')
     return s
 
+
+_active_root = ContextVar('fdm_workspace', default=None)
+
+
+@contextmanager
+def use_workspace(root):
+    token = _active_root.set(root)
+    try:
+        yield
+    finally:
+        _active_root.reset(token)
+
+
 def workspace():
+    from .locations import validate_workspace, settings
+    if _active_root.get() is not None:
+        return _active_root.get()
     for p in (Path.cwd(), *Path.cwd().parents):
         if (p/'workspace.json').is_file():
-            if load(p/'workspace.json').get('schema') not in ('fdm.workspace.v1','printforge.workspace.v1'):
-                raise ValueError('Unsupported workspace.json schema.')
-            return p
+            return validate_workspace(p)
+    for root, projects in settings()['projects'].items():
+        if Path.cwd().is_relative_to(Path(projects)):
+            return validate_workspace(Path(root))
     raise ValueError('No FDM workspace found; run fdm init first.')
 
 def project(w, ident):
     parts=ident.split('/')
     if len(parts)!=2:
         raise ValueError('Project ID must be SERIES/SLUG.')
-    p=w/'projects'/slug(parts[0])/slug(parts[1])
-    if not (p/'design.json').is_file():
+    from .artifact import safe
+    from .locations import projects_dir
+    p = safe(projects_dir(w), Path(slug(parts[0])) / slug(parts[1]))
+    if not safe(p, 'design.json').is_file():
         raise ValueError(f'Project not found: {ident}')
     return p

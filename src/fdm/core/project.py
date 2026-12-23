@@ -4,6 +4,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
+from .locations import projects_dir
 from .common import slug, workspace, project, dump, load
 from .artifact import safe, sha
 from .runtime import lock, now
@@ -37,7 +38,7 @@ def create_project(w, a, *, pipeline=None):
         brief = clean_text(brief)
     series=slug(a.series)
     name=slug(a.name)
-    p=safe(w, Path('projects') / series / name)
+    p=safe(projects_dir(w), Path(series) / name)
     if p.exists():
         raise ValueError(f'Project directory already exists: {p}')
     p.mkdir(parents=True)
@@ -87,7 +88,7 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
         raise ValueError('Request ID must be 32 lowercase hexadecimal characters')
 
     def publish():
-        p = safe(w, project(w, ident).relative_to(w))
+        p = project(w, ident)
         from .cad import prepare, available
         design = load(safe(p, 'design.json'))
         if assembly_base is not None and (not isinstance(assembly_base, dict) or design['route'] != 'reconstruction'
@@ -195,7 +196,7 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
 
 def status(a):
     w=workspace()
-    items=[project(w,a.project)] if a.project else sorted(x.parent for x in (w/'projects').glob('*/*/design.json'))
+    items=[project(w,a.project)] if a.project else sorted(x.parent for x in projects_dir(w).glob('*/*/design.json'))
     if not items:
         print('No projects.')
         return

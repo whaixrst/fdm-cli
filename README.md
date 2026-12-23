@@ -18,18 +18,30 @@ FDM CLI 将三维模型生成、面向增材制造的几何处理（DFAM）、�
   <a href="docs/examples/huahua/README.md">花花测试案例</a>
 </p>
 
-## 本地可视化工作台
+## 快速开始
 
-在工作空间内运行：
+**从 GitHub 安装一次，之后在任意目录运行 `fdm web`。** 不需要手动下载源码、安装 Git 或创建虚拟环境。
 
-```powershell
+1. 安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)，重新打开终端。已有 uv 可跳过。
+2. 在 Windows PowerShell、macOS 或 Linux 终端执行以下命令。uv 会准备 Python 3.12 和独立的工具环境。
+
+```sh
+uv tool install --python 3.12 "fdm-workbench @ https://github.com/whaixrst/fdm-cli/archive/refs/heads/main.zip"
 fdm web
 ```
+
+3. 浏览器自动打开 [本地工作台](http://127.0.0.1:8765/)。首次使用时，确认工作空间路径并点击「保存并打开」。可以使用新目录、空目录或已有 FDM 工作空间。项目根目录留空时默认使用工作空间下的 `projects`，也可填写独立目录的绝对路径。
+
+下次只需运行 `fdm web`。顶部「目录设置」可切换目录，原有文件不会被移动。保持终端开启，按 Ctrl+C 停止服务。
+
+如果找不到 `fdm`，执行 `uv tool update-shell` 后重新打开终端。基础安装可启动工作台和管理项目。上色、参考图建模、装配和 CAD 需要[安装可选依赖](docs/quickstart.md#安装可选依赖)。[更新与卸载](docs/quickstart.md#更新与卸载)
+
+## 本地可视化工作台
 
 首页提供三个入口。
 
 - **参考图建模**可用正面图拉伸或多视图轮廓求交，支持[比较候选与局部平滑](docs/candidates.md)。也可导入 GLB 或使用已注册的 ComfyUI 工作流。已有模型可[拆件、设计插销配孔并比较独立打印方向](docs/assembly.md)。
-- **已有模型编辑**目前支持单网格 Bambu 3MF 上色，需要安装 `pip install ".[recolor]"`，可按对齐参考图上色，也可在已有整面涂装上[选择区域改色](docs/recolor.md#局部改色)。
+- **已有模型编辑**目前支持单网格 Bambu 3MF 上色，需要安装[上色依赖](docs/quickstart.md#安装可选依赖)，可按对齐参考图上色，也可在已有整面涂装上[选择区域改色](docs/recolor.md#局部改色)。
 - **文字描述建模**可选择艺术或工程。艺术项目先保存描述，再由外部工具建模并导入 GLB。工程项目可用 [CadQuery 生成圆形变径转接头](docs/cad.md)，复测 STEP 和 STL 尺寸，按旧版本修改参数。
 
 项目对话保存在工作空间。外部 Agent 可用 `fdm agent PROJECT context` 读取需求并通过 `reply` 写回建议。也可按需[配置本地 Ollama](docs/session.md#可选的本地模型回复)，从网页请求回复，核对建议后仅执行已审核的上色方案。默认关闭，不自动切片。详见[项目对话与接入](docs/session.md#项目对话与外部-agent)。
@@ -38,22 +50,18 @@ fdm web
 
 [查看 FDM Workbench 使用与设计说明](docs/web-ui.md)
 
-## 快速开始
+## 可选的命令行工作流
 
-以下命令针对 Windows PowerShell。首次验证建议使用**已有 GLB 模型**，先确认 Blender 与 DFAM 的实际运行结果，再接入 ComfyUI 图生模型工作流。
+完成上方安装后，也可全程使用命令行。以下命令针对 Windows PowerShell。首次验证建议使用**已有 GLB 模型**，先确认 Blender 与 DFAM 的实际运行结果，再接入 ComfyUI 图生模型工作流。
 
 **环境要求**：Python 3.10+；Blender、Bambu Studio 按需要独立安装。CLI 与 ComfyUI 不要求共用 Python 环境。
 
 ```powershell
-git clone https://github.com/whaixrst/fdm-cli.git
-cd fdm-cli
-py -3.12 -m pip install --user .
-
-# 初始化工作空间
+# 示例使用默认项目布局。已在网页中初始化的用户只需进入对应工作空间。
 mkdir D:\FDM-Workspace
 cd D:\FDM-Workspace
 fdm init
-Copy-Item config.local.example.json config.local.json
+if (!(Test-Path config.local.json)) { Copy-Item config.local.example.json config.local.json }
 ```
 
 先在 `config.local.json` 中配置实际的 `blender_exe` 等软件路径，再执行环境检查和测试：

@@ -102,6 +102,55 @@ class WebDashboard(unittest.TestCase):
                                      content_type='application/json', **kwargs)
         return code, json.loads(body)
 
+    def test_web_setup_outside_workspace_and_switch(self):
+        from fdm.core import locations
+        from tests.test_run_visibility import source_glb
+        with tempfile.TemporaryDirectory() as tmp, patch.object(locations, 'preferences', return_value=self.root/'prefs.json'):
+            base = Path(tmp).resolve()
+            root, projects = base/'工作空间', base/'model files'
+            self.server.workspace = None
+            self.assertIsNone(json.loads(self.request('/api/bootstrap')[1])['workspace'])
+            self.assertEqual(self.request('/api/projects')[0], 400)
+            config = dict(workspace=str(root), projects=str(projects))
+            self.assertEqual(self.post_json('/api/workspace', config, token=False)[0], 403)
+            self.assertFalse(root.exists())
+            self.assertEqual(self.post_json('/api/workspace', config)[0], 200)
+            token = self.server.token
+            self.assertEqual(json.loads(self.request('/api/bootstrap')[1])['projects'], str(projects))
+            data = dict(route='reconstruction', name='huahua', series='panda', title='新项目')
+            self.assertEqual(self.post_json('/api/projects', data)[0], 200)
+            ident = 'panda/huahua'
+            self.assertEqual(C.project(root, ident), projects/ident)
+            code, result = self.post_json('/api/new-run', dict(project=ident))
+            self.assertEqual(code, 200, result)
+            run = result['session']['active_run']
+            media, body = self.multipart_body(dict(project=ident, run=run, stage='generate'),
+                                              [('source.glb', source_glb('i'))])
+            self.assertEqual(self.request('/api/import', body, content_type=media)[0], 200)
+            self.assertFalse((self.project/'runs'/run).exists())
+            with patch.object(Path, 'cwd', return_value=base):
+                self.assertEqual(locations.startup(), root)
+            with patch.object(Path, 'cwd', return_value=projects/ident):
+                self.assertEqual(C.workspace(), root)
+            self.assertEqual(self.post_json('/api/workspace', dict(workspace=str(self.root)))[0], 200)
+            self.assertNotEqual(token, self.server.token)
+            req = Request(f'http://127.0.0.1:{self.port}/api/new-run', b'{}', {'X-FDM-Token': token})
+            with self.assertRaises(HTTPError) as error:
+                urlopen(req, timeout=5)
+            self.assertEqual(error.exception.code, 403)
+            self.assertTrue((projects/ident/'runs'/run).is_dir())
+
+    def test_web_setup_rejects_unsafe_or_busy_directory(self):
+        from fdm.core import locations
+        from fdm.core.runtime import lock
+        with patch.object(locations, 'preferences', return_value=self.root/'prefs.json'):
+            for path in ('.', str(self.project), str(self.root/'workflows')):
+                self.assertEqual(self.post_json('/api/workspace', dict(workspace=path))[0], 400)
+            with lock(self.root):
+                self.assertEqual(self.post_json('/api/workspace', dict(workspace=str(self.root)))[0], 409)
+            self.assertFalse(locations.preferences().exists())
+            self.assertEqual(self.server.workspace, self.root)
+
     def test_web_project_creation_and_snapshot_selection(self):
         payload = dict(title='花花', series='panda', name='new-model', route='reconstruction')
         self.assertEqual(self.post_json('/api/projects', payload, token=False)[0], 403)

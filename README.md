@@ -215,6 +215,8 @@ fdm metrics panda/huahua --run $RUN_ID         # 汇总锁占用、引擎耗时�
 
 ## 系统架构
 
+开发者可从[源码任务索引](docs/dev/index.md)定位实现、约束和回归用例，修改前请阅读[开发规则](AGENTS.md)。
+
 系统采用**控制层与业务能力分离**的设计。FDM CLI 负责工作流调度、状态管理、产物溯源和发布验证；三项业务能力分别完成模型生成、制造处理、切片验证。外部软件以 Adapter 方式接入。
 
 <p align="center">

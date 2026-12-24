@@ -1,0 +1,41 @@
+# 从任务定位源码
+
+先读[根规则](../../AGENTS.md)，按下表选一行。第一列链接到专题，第二列从 src/fdm 起算，第三列给出可用 unittest -k 筛选的用例。先看入口和失败断言，再按需要追踪上下游。
+
+| 任务 | 首查代码 | 回归入口 |
+| --- | --- | --- |
+| [切换目录、外置项目](domains/workspace.md) | `core/locations.py::configure` | `tests/test_web_dashboard.py::test_web_setup_outside_workspace_and_switch` |
+| [初始化或生成用户规则](domains/workspace.md) | `core/workspace.py::init` | `tests/test_templates.py::test_resource_and_init` |
+| [新建 Run、找回历史](flows/run-lifecycle.md) | `core/project.py::create_run` | `tests/test_project_session.py::test_legacy_project_rebuilds_session_from_saved_runs` |
+| [下一步或重试提示](domains/pipeline.md) | `core/run_policy.py::action_for_run` | `tests/test_pipeline_v3.py::test_retry_decision_and_cli_agree_before_refresh` |
+| [增量目标、依赖](contracts/pipeline.md) | `core/changes.py::scope` | `tests/test_changes.py::test_target_skips_unrelated_gate_but_keeps_final_review` |
+| [排队后 Run 已改变](flows/execution-recovery.md) | `core/run_service.py::run_to_gate` | `tests/test_pipeline_v3.py::test_queued_request_rejects_changed_manifest` |
+| [重试时工作空间正忙](domains/web.md) | `web/server.py::start_execution` | `tests/test_web_dashboard.py::test_busy_retry_cannot_refresh_pipeline` |
+| [审批后自动续跑](flows/run-lifecycle.md) | `core/run_service.py::approve_stage` | `tests/test_web_dashboard.py::test_approval_continue_starts_background_execution_server_side` |
+| [导入中断与重放](flows/execution-recovery.md) | `core/stage_transactions.py::recover_transactions` | `tests/test_stage_transactions.py::test_retry_after_directory_rename_before_manifest_is_idempotent` |
+| [刷新流程配置](contracts/manifest.md) | `core/pipeline_refresh.py::refresh_run_pipeline_locked` | `tests/test_run_visibility.py::test_refresh_pipeline_rejects_completed_or_structural_changes` |
+| [原地加载修复 GLB](flows/repair-iteration.md) | `core/geometry_repair.py::submit_repaired_source` | `tests/test_run_visibility.py::test_repair_iterates_in_current_run_and_waits_for_approval` |
+| [保存、恢复版本](flows/version-restore.md) | `core/versions.py::restore_version` | `tests/test_versions.py::test_concurrent_selection_and_aba` |
+| [改色分支、请求重放](domains/recolor.md) | `core/changes.py::fork_recolor` | `tests/test_changes.py::test_recolor_fork_replay_and_return` |
+| [局部选色和保护面](domains/recolor.md) | `regions.py::resolve_regions` | `tests/test_regions.py::test_audit_recomputes_protected_faces` |
+| [外部 Agent 回复过期](domains/agent.md) | `core/dialogue.py::send` | `tests/test_dialogue.py::test_stale_reply_and_preview_only` |
+| [本地模型建议与确认](flows/proposal-execution.md) | `core/assistant.py::suggest` | `tests/test_dialogue.py::test_local_model_is_opt_in_and_bound_to_original_context` |
+| [新增引擎](playbooks/adapter.md) | `adapters/registry.py::run_adapter` | `tests/test_architecture.py::test_registry_and_facade` |
+| [ComfyUI 工作流注册](domains/generation.md) | `adapters/comfyui/registry.py::compile_stage` | `tests/test_workflow_registry.py::test_bind_types_and_snapshot_pin` |
+| [参考图候选](domains/generation.md) | `core/candidates.py::freeze` | `tests/test_candidates.py::test_bad_masks_and_changed_candidate` |
+| [工程文字建模](domains/generation.md) | `core/cad.py::prepare` | `tests/test_cad.py::test_preview_rejects_ambiguous_input_and_missing_engine` |
+| [制造风险与算子](domains/dfam.md) | `dfam/operators.py::apply_operations` | `tests/test_geometry_operators.py::test_no_opt_in_does_not_silently_modify` |
+| [拆件、装配配合](domains/assembly.md) | `parts/assembly.py::verify_fit` | `tests/test_assembly.py::test_shells_and_guard` |
+| [试打比较与报告下载](domains/assembly.md) | `slicing/trial.py::trial_bytes` | `tests/test_web_dashboard.py::test_trial_matches_cli_and_rechecks_artifacts` |
+| [切片审计](domains/slicing.md) | `slicing/evidence.py::verify_slice_evidence` | `tests/test_slicing_audit.py::test_empty_or_comment_only_toolpath_blocked` |
+| [工程交接与耗材槽](contracts/evidence.md) | `slicing/package_receipt.py::verify_package_handoff` | `tests/test_package_receipt.py::test_wrong_slot_rejected` |
+| [最终校验与发布](domains/quality-release.md) | `validators/gate.py::validate_run` | `tests/test_pipeline_v3.py::test_tamper_blocks_release` |
+| [离线证据包](domains/quality-release.md) | `core/release.py::verify_release` | `tests/test_release_evidence.py::test_evidence_release_verifies_without_original_run_and_detects_changes` |
+| [GLB 缓存与预览](domains/web.md) | `web/preview.py::glb_views` | `tests/test_web_preview.py::test_changed_source_does_not_populate_old_preview_cache` |
+| [日志、冲突与重试指标](module-map.md) | `core/metrics.py::summarize` | `tests/test_metrics.py::test_conflict_failure_and_retry` |
+
+## 找不到任务时
+
+- 按概念查[术语](glossary.md)、[模块地图](module-map.md)和[决策背景](decisions/0001-run-consistency.md)。按命令、类或用例名局部搜索[生成表](generated/code.md)，例如 `rg -n 'fdm repair|submit_repaired_source' docs/dev/generated/code.md`。
+- 用户操作看 [README](../../README.md)，边界看[架构](../architecture.md)。[路线计划](../implementation-plan.md)、[演进提案](../agent-harness-design.md)、[历史架构](../history/architecture-v0.3.md)只提供背景。
+- 提交前读[验证命令](playbooks/verify.md)与[维护指南](playbooks/maintain.md)。迭代导航时可做[新会话对照](playbooks/evaluate.md)。

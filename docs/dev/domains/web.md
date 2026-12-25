@@ -8,3 +8,9 @@
 - GLB 预览按内容缓存。缺 Blender、渲染失败或源文件变化时检查 `tests/test_web_preview.py::test_missing_blender_and_failed_render_do_not_cache_partial_views`。3MF 内嵌图读取走 `web/preview.py::embedded_3mf_preview`。
 
 浏览器交互与服务器测试分别记录。参见[局部规则](../../../src/fdm/web/AGENTS.md)和[用户手册](../../web-ui.md)。
+
+## 在三维视窗中修改
+
+[spatial.js](../../../src/fdm/web/static/spatial.js) 按工作空间、项目、Run 和源摘要维持视窗。普通轮询不加载大模型。选区在 `core/selection.py::load_surface` 生成的三角面顺序中定位，绑定预览和源摘要。转接头选区来自冻结参数生成的截面代理，不能作为文件复测值。写消息时 `core/dialogue.py::send` 在锁内校验基线和选区。项目下 selections/ 保存面集，消息保存摘要。历史回看要验证原模型和面集。
+
+`core/spatial.py::preview` 根据最新选区消息或绑定其上的无目标建议生成候选。确认后 `core/spatial.py::apply` 在锁内重新生成并核对内容，使用新 Run 保存结果。请求 ID 相同但参数不同必须拒绝，已建版本而复核中断时检查该子 Run，禁止重复应用相对修改。改色单独要求用户明确审核源和方案，执行仅到 recolor。CAD 仅执行到 measure。平滑结果停在 generate 人工审核。edit_verified 只表示本次编辑的局部复核结果，不能替代整体验收、切片和发布门禁。

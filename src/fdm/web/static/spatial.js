@@ -1,0 +1,422 @@
+"use strict";
+
+// One persistent viewport per source. Stage detail viewers have independent lifetimes.
+const studio = (() => {
+  let current=null;
+  const button=(label,fn,style="button")=>{
+    const b=node("button",style,label);
+    b.type="button";b.onclick=fn;return b;
+  };
+  const post=(path,data)=>api(path,{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({project:state.project,...data})});
+  const bytes=encoded=>Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+  const sorted=faces=>Array.from(faces).sort((a,b)=>a-b);
+  const binding=()=>JSON.stringify(state.dialogue?.binding);
+  function close(){
+    const old=current;
+    current=null;
+    old?.original?.dispose();
+    old?.controller?.dispose();
+    if(old?.url)URL.revokeObjectURL(old.url);
+    for(const id of ["studioTools","studioViewport","studioInfo","studioAttachment","studioProposal"])clear($("#"+id));
+    $("#studio").hidden=true;
+    $("#studioDesign").hidden=true;
+    $(".work-grid").append($(".dialogue"));
+    $("#messageText").placeholder="描述修改范围和需要保留的部分";
+    $("#messageForm button").textContent="记录需求";
+  }
+  function refresh(){
+    const run=state.session.active_run;
+    const paths=state.session.progress?.stages?.flatMap(s=>s.artifacts||[])||[];
+    const source=["cad/preview.glb","recolor/model.3mf","source/source.3mf","generate/source.glb"]
+      .map(p=>paths.find(f=>f.path===p)).find(Boolean);
+    if(!source||!run||!state.dialogue?.context_id){close();return;}
+    const key=JSON.stringify([state.directoryKey,state.project,run,source.sha256]);
+    if(current?.key!==key){
+      close();
+      const s=current={key,run,project:state.project,faces:new Set(),undo:[],mode:"point",binding:binding()};
+      $("#studio").hidden=false;
+      $("#studioChat").append($(".dialogue"));
+      $("#studioInfo").textContent="正在准备可选模型…";
+      load(s).catch(e=>{if(s===current)$("#studioInfo").textContent=e.message;});
+    }else if(current.ready){
+      const s=current;
+      if(s.binding!==binding()){
+        if(s.faces.size||s.proposal)toast("版本已更新，已清除旧选区。请重新核对。",true);
+        s.faces.clear();s.undo=[];s.binding=binding();reset(s);update(s);
+      }else if(s.proposal&&s.token!==state.dialogue.context_id){reset(s);update(s);}
+    }
+    designOverview();
+  }
+  function designOverview(){
+    const box=clear($("#studioDesign")),data=state.session;
+    box.hidden=false;
+    box.append(node("strong","","设计进度"));
+    for(const g of state.groups){
+      const line=node("div",g.active?"active":"",(g.done?"✓  ":g.active?"●  ":"○  ")+g.name);
+      box.append(line);
+    }
+    if(data.cad||state.dialogue.brief){
+      add(box,node("strong","","当前尺寸与需求"),node("p","",data.cad?cadSummary(data.cad):short(state.dialogue.brief,95)));
+    }
+    if(data.spatial_edit){
+      const edit=data.spatial_edit;
+      add(box,node("strong","",edit.verified?"上次修改":"修改尚未复核"),node("p","",edit.summary));
+    }
+    box.append(node("strong","","最近版本"));
+    for(const run of data.runs.slice(0,4)){
+      const active=data.active_run===run.id;
+      const b=button((active?"●  ":"○  ")+run.id.slice(-8)+" · "+(versionStates[run.status]||run.status),
+        ()=>selectExistingRun(run.id),"studio-run");
+      b.disabled=active;b.title=run.id;box.append(b);
+    }
+  }
+  async function load(s){
+    const result=await api("/api/spatial-model?"+params({project:s.project,run:s.run}));
+    if(s!==current)return;
+    const raw=bytes(result.glb);
+    delete result.glb;
+    s.meta=result;
+    await ensureViewerLib();
+    if(s!==current)return;
+    s.url=URL.createObjectURL(new Blob([raw],{type:"model/gltf-binary"}));
+    s.controller=window.FdmViewer.mount($("#studioViewport"),{models:[{url:s.url,label:"交互模型"}],
+      interact:env=>install(s,env)});
+  }
+  function install(s,env){
+    if(current!==s)return;
+    const {group,canvas,stage,camera,controls,THREE}=env;
+    const meshes=[];
+    group.traverse(o=>{if(o.isMesh)meshes.push(o);});
+    const mesh=meshes[0],geometry=mesh?.geometry;
+    if(meshes.length!==1||geometry.index||geometry.attributes.color.count!==s.meta.count*3)
+      throw new Error("交互预览的面序无法核对");
+    const original=geometry.clone();
+    s.original=original;
+    s.mesh=mesh;
+    s.env=env;
+    s.ready=true;
+    const overlay=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial({
+      color:0xff933d,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,
+      transparent:true,opacity:.8,depthWrite:false}));
+    overlay.frustumCulled=false;
+    mesh.add(overlay);
+    s.overlay=overlay;
+    const bar=$("#studioTools");
+    const cad=s.meta.kind==="cad";
+    const modes=cad?{orbit:"浏览",point:"选特征",measure:"测距"}:
+      {orbit:"浏览",point:"点选",brush:"画笔",lasso:"套索",measure:"测距"};
+    for(const [key,name] of Object.entries(modes)){
+      const b=button(name,()=>{s.mode=key;s.first=null;update(s);});
+      b.dataset.mode=key;bar.append(b);
+    }
+    if(!cad){
+      const minus=button("减选",()=>{s.minus=!s.minus;minus.classList.toggle("chosen",s.minus);});
+      bar.append(minus);
+      if(s.meta.kind!=="cad"){
+        const expand=button(s.meta.kind==="paint"?"同色扩选":"连通零件",()=>{s.expand=!s.expand;expand.classList.toggle("chosen",s.expand);});
+        bar.append(expand);
+      }
+    }
+    bar.append(button("撤销",()=>{if(s.undo.length){s.faces=s.undo.pop();reset(s);update(s);}}),
+      button("清空",()=>select(s,[],true)));
+    if(cad){
+      for(const f of s.meta.features.filter(x=>x.parameter)){
+        bar.append(button(f.label,()=>{select(s,range(f),true);focus(s);}));
+      }
+      s.controller.setView([.22,.86,.65]);
+    }
+    const edit=state.session.spatial_edit;
+    if(edit?.verified){
+      s.compareParent=button("对比上版",async()=>{
+        const gen=s.generation;
+        try{
+          const parent=await api("/api/spatial-model?"+params({project:s.project,run:edit.parent}));
+          if(current!==s||s.generation!==gen||s.proposal)return;
+          if(parent.source!==edit.source||parent.count!==s.meta.count)throw new Error("上版产物已经变化");
+          const area=clear($("#studioProposal"));
+          s.candidate=bytes(parent.glb);s.proposal={};s.token=state.dialogue.context_id;
+          update(s);compare(s,"diff");
+          add(area,node("strong","","上版 → 当前 · 橙色为变化面"),node("p","",edit.summary),
+            button("上版",()=>compare(s,"candidate")),button("当前",()=>compare(s,"original")),
+            button("差异",()=>compare(s,"diff")),button("退出对比",()=>{reset(s);update(s);}));
+        }catch(e){toast(e.message,true);}
+      });
+      bar.append(s.compareParent);
+    }
+    $("#messageText").placeholder={cad:"选中内壁后，输入「直径增加0.3毫米」",
+      mesh:"圈选区域后，输入「这里平滑一点」",paint:"圈选后，输入「这里改成蓝色」"}[s.meta.kind];
+    const ink=node("canvas","studio-ink");stage.append(ink);
+    const pen=ink.getContext("2d",{willReadFrequently:true});
+    let points=[],pointer=null;
+    const xy=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];};
+    canvas.addEventListener("pointerdown",e=>{
+      if(e.button!==0||s.mode==="orbit"||s.proposal||pointer!==null)return;
+      e.stopImmediatePropagation();
+      canvas.setPointerCapture(e.pointerId);
+      controls.enabled=false;pointer=e.pointerId;points=[xy(e)];
+      ink.width=canvas.clientWidth;ink.height=canvas.clientHeight;
+      pen.lineJoin=pen.lineCap="round";pen.strokeStyle="#ffb060";pen.fillStyle="#ffb060";
+      pen.lineWidth=s.mode==="brush"?28:2;
+    },true);
+    function draw(q){
+      points.push(q);pen.clearRect(0,0,ink.width,ink.height);
+      pen.beginPath();pen.moveTo(...points[0]);
+      for(const p of points)pen.lineTo(...p);
+      if(s.mode==="lasso"){pen.closePath();pen.fill();}
+      pen.stroke();
+    }
+    canvas.addEventListener("pointermove",e=>{
+      if(pointer!==e.pointerId)return;
+      if(["brush","lasso"].includes(s.mode))draw(xy(e));
+      else if(Math.hypot(...xy(e).map((v,i)=>v-points[0][i]))>4){
+        // A drag in point mode orbits instead of selecting a stray face.
+        const [x,y]=xy(e),[px,py]=points.at(-1);
+        const spherical=new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+        spherical.theta-=(x-px)*.01;spherical.phi-=(y-py)*.01;spherical.makeSafe();
+        camera.position.setFromSpherical(spherical).add(controls.target);camera.lookAt(controls.target);
+        points.push([x,y]);
+      }
+    },true);
+    const end=()=>{pointer=null;controls.enabled=true;pen.clearRect(0,0,ink.width,ink.height);};
+    canvas.addEventListener("pointercancel",end,true);
+    canvas.addEventListener("pointerup",async e=>{
+      if(e.pointerId!==pointer)return;
+      e.stopImmediatePropagation();
+      const q=xy(e);
+      try{
+        if(["brush","lasso"].includes(s.mode)){
+          draw(q);
+          const ids=visibleFaces(env,mesh,pen);
+          if(ids.size)select(s,ids);
+          return;
+        }
+        if(points.length!==1)return;
+        const ray=new THREE.Raycaster();
+        ray.setFromCamera({x:2*q[0]/ink.width-1,y:1-2*q[1]/ink.height},camera);
+        const hit=ray.intersectObject(mesh,false)[0];
+        if(!hit)return;
+        if(s.mode==="measure"){
+          const pos=mesh.worldToLocal(hit.point.clone());
+          $("#studioInfo").textContent=s.first?"两点直线距离 "+s.first.distanceTo(pos).toFixed(3)+
+            (s.meta.kind==="cad"?" mm":" 模型单位")+" · 三角网格估算":"已记录起点，请点选终点";
+          s.first=s.first?null:pos;return;
+        }
+        const id=hit.faceIndex;
+        if(cad){select(s,range(feature(s,id)),true);return;}
+        if(s.expand){
+          const generation=s.generation;
+          end();
+          const {faces}=await api("/api/spatial-component?"+params({project:s.project,run:s.run,model:s.meta.id,face:id}));
+          if(current===s&&generation===s.generation)select(s,faces);
+        }else select(s,[id]);
+      }catch(err){toast(err.message,true);}
+      finally{if(e.pointerId===pointer)end();}
+    },true);
+    update(s);
+  }
+  function visibleFaces(env,mesh,pen){
+    const {renderer,camera,THREE}=env;
+    const {width:w,height:h}=pen.canvas;
+    const mask=pen.getImageData(0,0,w,h).data;
+    const ids=new Set(),pixels=new Uint8Array(w*h*4);
+    const target=new THREE.WebGLRenderTarget(w,h);
+    const material=new THREE.ShaderMaterial({side:THREE.DoubleSide,
+      vertexShader:`varying vec3 code;
+        void main(){int n=gl_VertexID/3+1;
+          code=vec3(float(n&255),float((n>>8)&255),float((n>>16)&255))/255.;
+          gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+      fragmentShader:"varying vec3 code; void main(){gl_FragColor=vec4(code,1.);}"});
+    const scene=new THREE.Scene(),copy=new THREE.Mesh(mesh.geometry,material);
+    scene.background=new THREE.Color(0);copy.matrixAutoUpdate=false;
+    copy.matrix.copy(mesh.matrixWorld);scene.add(copy);
+    const previous=renderer.getRenderTarget();
+    try{
+      renderer.setRenderTarget(target);renderer.render(scene,camera);
+      renderer.readRenderTargetPixels(target,0,0,w,h,pixels);
+    }finally{renderer.setRenderTarget(previous);target.dispose();material.dispose();}
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      if(mask[4*(y*w+x)+3]<128)continue;
+      const i=((h-1-y)*w+x)*4;
+      const id=pixels[i]+256*pixels[i+1]+65536*pixels[i+2]-1;
+      if(id>=0&&id<mesh.geometry.attributes.position.count/3)ids.add(id);
+    }
+    return ids;
+  }
+  const feature=(s,id)=>s.meta.features.find(f=>id>=f.start&&id<f.start+f.count);
+  const range=f=>Array.from({length:f.count},(_,i)=>i+f.start);
+  function select(s,faces,replace=false){
+    if(state.busy||current!==s)return;
+    reset(s);
+    s.undo.push(s.faces);if(s.undo.length>12)s.undo.shift();
+    const next=new Set(replace?[]:s.faces);
+    for(const i of faces)if(!replace&&s.minus)next.delete(i);else next.add(i);
+    s.faces=next;update(s);
+  }
+  function update(s){
+    s.generation=(s.generation||0)+1;
+    if(s.compareParent)s.compareParent.disabled=!!s.proposal;
+    for(const b of $("#studioTools").querySelectorAll("[data-mode]"))b.classList.toggle("chosen",b.dataset.mode===s.mode);
+    const indices=[];
+    for(const i of s.faces)indices.push(3*i,3*i+1,3*i+2);
+    s.overlay.geometry.setAttribute("position",s.original.attributes.position);
+    s.overlay.geometry.setIndex(indices);
+    s.overlay.visible=!!indices.length&&!s.proposal;
+    const box=clear($("#studioAttachment")),info=clear($("#studioInfo"));
+    $("#messageForm button").textContent=s.faces.size?"发送选区与需求":"记录需求";
+    if(!s.faces.size){info.textContent=s.meta.kind==="cad"?"参数化交互预览 · 点击内壁修改孔径，拖动旋转":"点选或圈选模型 · 拖动旋转，滚轮缩放";return;}
+    const f=s.meta.features&&feature(s,s.faces.values().next().value);
+    const label=f?f.label+(f.parameter?" · Ø "+s.meta.parameters[f.parameter]+" mm":""):
+      "已选 "+s.faces.size+" 面 · 保护 "+(s.meta.count-s.faces.size)+" 面";
+    info.append(node("span","",label),button("定位",()=>focus(s)));
+    box.append(button("◎ "+label+"  ×",()=>select(s,[],true),"studio-chip"));
+    for(const [index,color] of (s.meta.colors||[]).entries()){
+      const b=button(color,()=>{$("#messageText").dataset.context=state.dialogue.context_id;$("#messageText").value="这里改为槽 "+(index+1);$("#messageText").focus();},"studio-swatch");
+      b.style.backgroundColor=color;b.title="槽 "+(index+1)+" · "+color;box.append(b);
+    }
+  }
+  function focus(s){
+    if(!s.faces.size)return;
+    const {THREE,camera,controls}=s.env;
+    const p=s.original.attributes.position,box=new THREE.Box3(),v=new THREE.Vector3();
+    for(const id of s.faces)for(let k=0;k<3;k++)box.expandByPoint(v.fromBufferAttribute(p,id*3+k));
+    const center=s.mesh.localToWorld(box.getCenter(new THREE.Vector3()));
+    const dir=camera.position.clone().sub(controls.target).normalize();
+    if(s.meta.kind==="cad")dir.set(.15,feature(s,s.faces.values().next().value).label.startsWith("A")?-1:1,.48).normalize();
+    else{
+      const i=s.faces.values().next().value*3;
+      const a=new THREE.Vector3().fromBufferAttribute(p,i);
+      const normal=new THREE.Vector3().fromBufferAttribute(p,i+1).sub(a).cross(v.fromBufferAttribute(p,i+2).sub(a));
+      if(normal.lengthSq())dir.copy(normal.normalize());
+    }
+    camera.position.copy(center).addScaledVector(dir,Math.max(controls.minDistance,box.getSize(v).length()*1.65));
+    controls.target.copy(center);controls.update();
+  }
+  function attachment(){
+    const s=current;
+    if(!s?.ready||!s.faces.size)return undefined;
+    if(s.proposal){toast("请先取消修改预览或退出对比，再提交新消息",true);return false;}
+    if(s.binding!==binding()){toast("版本已变化，请重新选择",true);return false;}
+    return {model:s.meta.id,faces:sorted(s.faces)};
+  }
+  function attachLink(card,row){
+    if(row.role==="agent"&&row.kind==="proposal"&&!row.target){
+      const ref=state.dialogue.messages.find(m=>m.id===row.reply_to);
+      if(ref?.selection){
+        attachLink(card,ref);
+        if(row===state.dialogue.messages.at(-1)&&JSON.stringify(row.binding)===binding())
+          card.append(button("预览建议",()=>preview().catch(e=>toast(e.message,true))));
+      }
+    }
+    if(row.role==="agent"&&row.kind!=="proposal"){
+      const ref=state.dialogue.messages.find(m=>m.id===row.reply_to);
+      if(ref?.selection)attachLink(card,ref);
+    }
+    if(!row.selection)return;
+    const b=button("◎ "+row.selection.label+" · 回看",async()=>{
+      try{
+        const s=current,project=state.project;
+        const selection=await api("/api/selection?"+params({project,id:row.selection_id}));
+        if(s!==current||state.project!==project)return;
+        if(s?.ready&&selection.model===s.meta.id&&row.binding.run_id===s.run){
+          select(s,selection.faces,true);focus(s);
+          $("#studio").scrollIntoView({block:"nearest"});
+        }else await historical(row,selection);
+      }catch(e){toast(e.message,true);}
+    },"studio-chip");
+    card.append(b);
+    if(row.id===state.dialogue.pending_id&&JSON.stringify(row.binding)===binding()){
+      card.append(button("预览修改",()=>preview().catch(e=>toast(e.message,true))));
+    }
+  }
+  async function historical(row,selection){
+    const model=await api("/api/spatial-model?"+params({project:state.project,run:row.binding.run_id}));
+    if(model.id!==selection.model)throw new Error("原模型已变化，无法准确回显");
+    await ensureViewerLib();
+    const dialog=node("dialog","studio-history"),host=node("div");
+    const url=URL.createObjectURL(new Blob([bytes(model.glb)],{type:"model/gltf-binary"}));
+    add(dialog,node("strong","","历史版本 · 只读 · "+row.selection.label),button("关闭",()=>dialog.close()),host);
+    document.body.append(dialog);dialog.showModal();
+    const controller=window.FdmViewer.mount(host,{models:[{url}],picker:{faces:selection.faces,count:model.count,pick:()=>{}}});
+    dialog.onclose=()=>{controller.dispose();URL.revokeObjectURL(url);dialog.remove();};
+  }
+  function reset(s){
+    if(s.proposal){
+      s.mesh.geometry.copy(s.original);
+      s.proposal=null;s.candidate=null;
+    }
+    clear($("#studioProposal"));
+  }
+  // surface_glb writes two contiguous, equal-sized Float32 VEC3 arrays.
+  function compare(s,mode){
+    const geo=s.mesh.geometry;
+    geo.copy(s.original);
+    s.overlay.visible=false;
+    if(mode==="original")return;
+    const raw=s.candidate;
+    const offset=28+new DataView(raw.buffer).getUint32(12,true);
+    const len=s.meta.count*9;
+    if(raw.length!==offset+8*len)throw new Error("候选与当前预览面序不符");
+    const positions=new Float32Array(raw.buffer,offset,len);
+    const colors=new Float32Array(raw.buffer,offset+len*4,len);
+    const p=geo.attributes.position.array,c=geo.attributes.color.array;
+    if(mode==="diff"){
+      for(let i=0;i<len;i+=9){
+        let changed=false;
+        for(let j=i;j<i+9;j++)if(p[j]!==positions[j]||c[j]!==colors[j])changed=true;
+        for(let j=i;j<i+9;j+=3)c.set(changed?[1,.23,.03]:[.19,.28,.34],j);
+      }
+    }else c.set(colors);
+    p.set(positions);geo.computeVertexNormals();geo.computeBoundingSphere();geo.computeBoundingBox();
+  }
+  async function preview(){
+    const s=current,token=state.dialogue.context_id;
+    if(!s?.ready)return;
+    reset(s);update(s);
+    const generation=s.generation;
+    const area=clear($("#studioProposal"));
+    const latest=state.dialogue.messages.at(-1);
+    const row=latest?.role==="agent"?state.dialogue.messages.find(m=>m.id===latest.reply_to):latest;
+    if(!row?.selection||row.selection.model!==s.meta.id)return;
+    try{
+      const selection=await api("/api/selection?"+params({project:s.project,id:row.selection_id}));
+      if(s!==current||generation!==s.generation)return;
+      const proposal=await post("/api/spatial-preview",{context_id:token});
+      if(current!==s||s.generation!==generation||state.dialogue?.context_id!==token)return;
+      s.faces=new Set(selection.faces);s.proposal=proposal;s.token=token;
+      s.candidate=bytes(proposal.glb);delete proposal.glb;
+      update(s);compare(s,"candidate");
+      const actions=node("div","studio-views");
+      const by=node("input"),note=node("input"),check=node("input");
+      by.placeholder="审核人";note.placeholder="审核意见";check.type="checkbox";
+      for(const [key,label] of [["original","原版"],["candidate","候选"],["diff","差异"]]){
+        const b=button(label,()=>{compare(s,key);for(const el of actions.children)el.classList.toggle("chosen",el===b);});
+        b.classList.toggle("chosen",key==="candidate");actions.append(b);
+      }
+      add(area,node("strong","",latest.role==="agent"?"Agent 建议预览":"修改预览"),node("p","",proposal.summary),actions);
+      const paint=proposal.kind==="paint";
+      if(paint)add(area,by,note,add(node("label"),check," 我确认此源工程及改色方案，批准新版本的源与配色两步"));
+      const id=newRequestId();
+      const confirm=button(paint?"新建版本并上色":proposal.kind==="cad"?"新建版本并复测":"新建版本待审核",async()=>{
+        if(state.busy||current!==s||s.proposal!==proposal||state.dialogue.context_id!==token)return;
+        if(paint&&(!check.checked||!by.value.trim()||!note.value.trim()))return toast("请完整填写审核信息",true);
+        confirm.disabled=state.busy=true;
+        const label=confirm.textContent;
+        confirm.textContent="正在生成并复核…";
+        try{
+          const receipt=await post("/api/spatial-apply",{request_id:id,context_id:token,proposal:proposal.id,
+            confirmed:true,...(paint?{approve_paint:true,by:by.value.trim(),note:note.value.trim()}:{})});
+          await refreshSession();
+          toast("已保存版本 "+receipt.run_id.slice(-8)+" · "+proposal.summary);
+        }catch(err){toast(err.message,true);await refreshSession().catch(()=>{});}
+        finally{state.busy=confirm.disabled=false;confirm.textContent=label;}
+      },"button primary");
+      add(area,confirm,button("取消",()=>{reset(s);update(s);}));
+    }catch(e){
+      if(current===s&&s.generation===generation&&state.dialogue?.context_id===token){
+        reset(s);area.append(node("p","hint",e.message));
+      }
+    }
+  }
+  return {refresh,close,attachment,attachLink,preview};
+})();

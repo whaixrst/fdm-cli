@@ -18,6 +18,10 @@
 | [保存、恢复版本](flows/version-restore.md) | `core/versions.py::restore_version` | `tests/test_versions.py::test_concurrent_selection_and_aba` |
 | [改色分支、请求重放](domains/recolor.md) | `core/changes.py::fork_recolor` | `tests/test_changes.py::test_recolor_fork_replay_and_return` |
 | [局部选色和保护面](domains/recolor.md) | `regions.py::resolve_regions` | `tests/test_regions.py::test_audit_recomputes_protected_faces` |
+| [三维选区、消息绑定与回显](domains/web.md) | `core/selection.py::resolve` | `tests/test_web_dashboard.py::test_region_selection_and_review_bind_source_and_plan` |
+| [选区修改内径与过期确认](domains/web.md) | `core/spatial.py::apply` | `tests/test_spatial.py::test_spatial_diameter_and_stale_confirmation` |
+| [选区改色和保护区域](domains/web.md) | `core/spatial.py::paint_change` | `tests/test_spatial.py::test_spatial_paint` |
+| [选区网格平滑](domains/web.md) | `core/spatial.py::smooth_change` | `tests/test_spatial.py::test_spatial_smoothing` |
 | [外部 Agent 回复过期](domains/agent.md) | `core/dialogue.py::send` | `tests/test_dialogue.py::test_stale_reply_and_preview_only` |
 | [本地模型建议与确认](flows/proposal-execution.md) | `core/assistant.py::suggest` | `tests/test_dialogue.py::test_local_model_is_opt_in_and_bound_to_original_context` |
 | [新增引擎](playbooks/adapter.md) | `adapters/registry.py::run_adapter` | `tests/test_architecture.py::test_registry_and_facade` |

@@ -404,6 +404,18 @@ class WebDashboard(unittest.TestCase):
         query = urlencode(dict(fields, source=sha(source)))
         self.assertEqual(self.request('/api/region-component?' + urlencode(fields) + '&face=0')[0], 400)
         self.assertEqual(json.loads(self.request('/api/region-component?' + query + '&face=0')[1])['faces'], [0, 1])
+        spatial = json.loads(self.request('/api/spatial-model?'+urlencode(fields))[1])
+        self.assertEqual(spatial['count'], 12)
+        def chat():
+            return json.loads(self.request('/api/session?'+urlencode(fields))[1])['dialogue']
+        status, message = self.post_json('/api/dialogue',dict(project=fields['project'],context_id=chat()['context_id'],
+            request_id=uuid4().hex,text='这里改成蓝色',selection=dict(model=spatial['id'],faces=[0,1])))
+        self.assertEqual(status,200)
+        ref = message['message']['selection_id']
+        self.assertEqual(json.loads(self.request('/api/selection?'+urlencode(dict(fields,id=ref)))[1])['faces'],[0,1])
+        status, candidate = self.post_json('/api/spatial-preview',dict(project=fields['project'],context_id=chat()['context_id']))
+        self.assertEqual(status,200)
+        self.assertIn('10 面',candidate['summary'])
         path = self.root / 'color-plan.json'
         C.dump(path, dict(schema=SCHEMA, source_sha256=sha(source),
                           regions=[dict(name='正面', faces=[0, 1], slot=2)]))

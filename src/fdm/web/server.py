@@ -789,6 +789,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     run, _ = read_run(project, q['run'])
                     result['base_sha256'] = sha(safe(run, 'manifest.json'))
                 return self.send_json(result)
+            if path == '/api/spatial-model':
+                from ..core.spatial import model
+                return self.send_json(model(project_path(root, q['project']), q['run']))
+            if path == '/api/spatial-component':
+                from ..core.selection import component
+                return self.send_json({'faces': component(project_path(root, q['project']), q['run'],
+                                                           q['model'], int(q['face']))})
+            if path == '/api/selection':
+                from ..core.selection import read_selection
+                return self.send_json(read_selection(project_path(root, q['project']), q['id']))
             if path == '/api/session':
                 project = project_path(root, q['project'])
                 state = self.session_view(project)
@@ -957,10 +967,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/logs':
                 project = project_path(root, q['project'])
                 return self.send_json(tail_log(project, q['run']))
-            if path in ('/', '/index.html', '/app.js', '/workflow.js', '/trial.js', '/style.css', '/viewer.js'):
+            if path in ('/', '/index.html', '/app.js', '/workflow.js', '/trial.js', '/spatial.js', '/style.css', '/viewer.js'):
                 name = 'index.html' if path == '/' else path[1:]
                 mime = {'index.html': 'text/html; charset=utf-8',
                         'app.js': 'text/javascript; charset=utf-8',
+                        'spatial.js': 'text/javascript; charset=utf-8',
                         'trial.js': 'text/javascript; charset=utf-8',
                         'workflow.js': 'text/javascript; charset=utf-8',
                         'style.css': 'text/css; charset=utf-8',
@@ -1063,6 +1074,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 base = dict(run=data['run'], stage=data['stage'], plan=data['plan'])
                 result = create_run(root, data['project'], assembly_base=base, request_id=data['request_id'])
                 return self.mutation_receipt(project, run_id=result.name)
+            if path == '/api/spatial-preview':
+                from ..core.spatial import preview
+                return self.send_json(preview(project, data['context_id']))
+            if path == '/api/spatial-apply':
+                from ..core.spatial import apply
+                allowed = {'project','context_id','request_id','proposal','confirmed','by','note','approve_paint'}
+                if set(data) - allowed:
+                    raise ValueError('Invalid confirmation')
+                return self.send_json({'run_id': apply(root, data['project'], data)})
             if path == '/api/candidate-create':
                 from ..core.candidates import create
                 if data['engine'] not in ('extrude', 'hull', 'smooth', 'run'):
@@ -1104,9 +1124,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self.send_json(start_execution(root, data['project'], data['run'], proof=proof))
             if path == '/api/dialogue':
                 from ..core.dialogue import send
-                if set(data) != {'project', 'text', 'request_id', 'context_id'}:
+                if set(data) - {'selection'} != {'project', 'text', 'request_id', 'context_id'}:
                     raise ValueError('Invalid user message fields')
-                row = send(root, data['project'], data['request_id'], data['context_id'], data['text'])
+                row = send(root, data['project'], data['request_id'], data['context_id'], data['text'], data.get('selection'))
                 return self.send_json({'message': row})
             if path == '/api/version-save':
                 from ..core.versions import save_version

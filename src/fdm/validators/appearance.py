@@ -93,6 +93,11 @@ def smooth(vertices, faces, percent):
     protected = faces[(y[faces] < cut).any(axis=1)]
     movable = y >= cut
     movable[protected.ravel()] = False
+    return smooth_vertices(vertices, faces, movable, protected, top_percent=percent)
+
+
+def smooth_vertices(vertices, faces, movable, protected, **details):
+    import numpy as np
     if not len(protected) or not movable.any():
         raise ValueError('选区没有可安全调整的内部顶点')
     edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
@@ -114,5 +119,5 @@ def smooth(vertices, faces, percent):
     changed = int((updated != vertices).any(axis=1).sum())
     if not changed:
         raise ValueError('选区未发生变化')
-    return updated, protected, dict(top_percent=percent, moved_vertices=changed,
+    return updated, protected, dict(**details, moved_vertices=changed,
                                     protected_triangles=len(protected))

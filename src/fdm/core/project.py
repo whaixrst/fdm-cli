@@ -74,7 +74,7 @@ def new_run(a):
 
 def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_base=None,
                cad_request=None, cad_parent=None, cad_confirmation=None, candidate_id=None,
-               assembly_base=None):
+               assembly_base=None, spatial_edit=None, edited_mesh=None):
     """Freeze once under the same writer lock used by reference uploads.
 
     The lock is not reentrant. Pass locked=True only when the caller already
@@ -110,6 +110,8 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
             for path in reversed(runs(p)):
                 old = load(path)
                 if old.get('creation_request_id') == request_id:
+                    if old.get('spatial_edit') != spatial_edit:
+                        raise ValueError('Different spatial edit for this request')
                     if old.get('requested_route') != route:
                         raise ValueError('Request ID already used with a different route')
                     if old.get('assembly_base') != assembly_base:
@@ -163,6 +165,8 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
                         'id': stamp, 'project': ident, 'route': selected, 'status': 'created',
                         'created_at': now(), 'design_sha256': design_hash,
                         'stages': {s: {'status': 'pending', 'artifacts': []} for s in names}}
+            if spatial_edit:
+                manifest['spatial_edit'] = spatial_edit
             if spec:
                 manifest['change_set'] = dict(schema='fdm.change.v1', operation='cad',
                                               parent_run=cad_parent, changed=spec['changed'],
@@ -177,6 +181,9 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
                 snapshot(w, p, staging, pipe=pipe, manifest=manifest)
             else:
                 freeze_recolor(base_run, old, pipe, staging, manifest, recolor_base)
+            if edited_mesh is not None:
+                from .spatial import stage_mesh
+                stage_mesh(p, staging, manifest, edited_mesh)
             staging.rename(r)
         finally:
             if staging.exists():

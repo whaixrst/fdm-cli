@@ -485,6 +485,7 @@
         if (disposed || abort.signal.aborted) return;
         setupSceneGraph();
         if (config.picker) installPicker(config.picker);
+        if (config.interact) config.interact({group:groups[0].group,canvas,stage,camera,renderer,controls,scene,THREE:lib.THREE});
         running = true;
         renderFrame();
       } catch (error) {

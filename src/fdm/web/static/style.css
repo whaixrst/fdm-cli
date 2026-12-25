@@ -305,3 +305,44 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 #locationsForm footer{display:flex;justify-content:flex-end;gap:10px;margin-top:8px}
 #locationsError{color:#a43824;overflow-wrap:anywhere;font-size:14px}
 @media(max-width:600px){.topbar{flex-wrap:wrap;gap:8px}.top-actions{gap:6px}}
+
+/* Keep the design surface and dialogue together across stage changes. */
+#studio:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(295px,30%);gap:16px;margin:20px 0}
+.studio-main,#studioChat{min-width:0}
+.studio-main{background:white;border:1px solid #dbe5ef;border-radius:15px;overflow:hidden;align-self:start}
+#studioTools,#studioInfo,.studio-views,#studioAttachment{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+#studioTools,#studioInfo{padding:10px 12px}
+#studioInfo{font-size:12px;color:#486075;justify-content:space-between}
+#studio .button,#messages .button{font-size:12px;padding:7px 9px}
+#studio .chosen{color:#fff;background:#1d6371;border-color:#1d6371}
+#studioViewport .viewer-stage{height:clamp(365px,51vh,680px)}
+#studioViewport .viewer-shell{border:none;border-radius:0}
+#studioViewport .viewer-shell:fullscreen .viewer-stage{height:auto}
+#studioViewport .viewer-status{font-size:11px}
+#studioChat .dialogue{display:flex;flex-direction:column;padding:16px;max-height:calc(51vh + 240px);overflow:auto;margin:0}
+#studioChat #messages{min-height:110px;flex:1 0 auto;max-height:235px}
+#studioChat #messageForm{margin-top:9px}
+#studioProposal:not(:empty){background:#edf7f6;border-radius:10px;padding:12px;margin:10px 0;color:#215763;font-size:13px}
+#studioProposal input:not([type=checkbox]){width:100%;margin:4px 0;border:1px solid #c1d9d9;padding:7px;border-radius:6px}
+#studioProposal label{display:block;margin:6px 0}
+.studio-views{margin:8px 0}
+.studio-chip{font-size:12px;padding:6px 10px;border-radius:7px;color:#16675e;background:#e3f2ef;border:1px solid #b9deda;margin:3px 2px}
+.studio-swatch{width:22px;height:22px;border:1px solid #7894a6;border-radius:50%;overflow:hidden;color:transparent}
+.studio-ink{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:.47}
+.studio-history{width:min(800px,94vw);border:0;border-radius:15px}
+.studio-history .button{margin:0 0 10px 24px}
+.studio-history::backdrop{background:#112338aa}
+@media(min-width:961px){#dashboard:has(#studio:not([hidden])) .work-grid{grid-template-columns:minmax(210px,24%) minmax(0,1fr)}}
+@media(max-width:960px){#studio:not([hidden]){grid-template-columns:minmax(0,1fr)}}
+#studioViewport :is(.viewer-legend,.viewer-status:not(.viewer-status-error)){display:none}
+#studioChat #messages{scrollbar-width:thin}
+#studioChat .dialogue>details{font-size:12px}
+#studioChat #dialogueStatus{margin:9px 0 12px;font-size:12px}
+#studioChat .studio-chip{white-space:normal}
+#studioDesign{font-size:12px;line-height:1.9;padding:4px 12px;color:#aec0d4;overflow-wrap:anywhere;border-top:1px solid #304157}
+#studioDesign strong{display:block;margin:16px 0 6px;color:#f0f6fc;letter-spacing:1px}
+#studioDesign .active,#studioDesign .studio-run:disabled{color:#7ce1d1;opacity:1}
+.studio-run{display:block;text-align:left;font-size:12px;line-height:2.1;background:none;border:none;color:inherit;padding:0}
+.studio-run:hover{color:white}
+#studioDesign p{margin:0}
+@media(max-width:780px){#studioDesign{display:none}}

@@ -132,6 +132,7 @@ function bindWorkflow(){
   $("#home").onclick=()=>{
     if(state.busy)return;
     clearJobWatch();
+    studio.close();
     state.project=null;
     state.refreshSequence++;
     pruneViewers(new Set());

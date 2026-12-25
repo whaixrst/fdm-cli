@@ -155,6 +155,7 @@ function renderProjects(){
 async function selectProject(projectId){
   if(state.busy)return;
   clearJobWatch();
+  studio.close();
   $("#designHistory").open=false;
   clear($("#designList"));
   $("#designResult").textContent="";
@@ -222,6 +223,7 @@ function renderDashboard(){
   $("#cadNotice").classList.toggle("is-hidden",!cad);
   $("#projectSubtitle").textContent=(project?projectLabel(project):state.project)+" · "+data.run_count+" 个版本";
   renderDialogue();
+  studio.refresh();
   if(engineering)return;
   $("#projectBreadcrumb").textContent=state.project;
   const warnings=data.warnings||[];
@@ -291,6 +293,7 @@ function renderDialogue(){
         card.append(open);
       }
     }
+    studio.attachLink(card,row);
     list.append(card);
   }
   list.scrollTop=list.scrollHeight;
@@ -298,7 +301,7 @@ function renderDialogue(){
 $("#askLocal").onclick=async()=>{
   const data=state.dialogue,project=state.project;
   if(state.busy||!data?.pending_id||!data.local_model)return;
-  if(!window.confirm("将初始需求、最近 8 条对话和步骤状态发给本机 Ollama（"+data.local_model+"）？不会上传模型或参考图。"))return;
+  if(!window.confirm("将初始需求、当前尺寸、选区摘要、最近 8 条对话和步骤状态发给本机 Ollama（"+data.local_model+"）？不会上传模型或参考图。"))return;
   const key=JSON.stringify(["fdm.suggest",state.directoryKey,project,data.context_id]);
   state.busy=true;
   $("#askLocal").disabled=true;
@@ -340,18 +343,23 @@ $("#messageForm").onsubmit=async event=>{
   if(!text||!project||!context||state.busy)return;
   if(input.dataset.context&&input.dataset.context!==context&&
      !window.confirm("项目或对话已更新。确认将这条需求记录到最新上下文？"))return;
+  const selection=studio.attachment();
+  if(selection===false)return;
   const key=JSON.stringify(["fdm.message",state.directoryKey,project]);
   state.busy=true;
   input.readOnly=true;
   try{
     const previous=JSON.parse(sessionStorage.getItem(key)||"null");
-    const payload=previous?.text===text?previous:{project,text,request_id:newRequestId(),context_id:context};
+    const same=previous?.text===text&&previous.context_id===context&&
+      JSON.stringify(previous.selection)===JSON.stringify(selection);
+    const payload=same?previous:{project,text,request_id:newRequestId(),context_id:context,selection};
     sessionStorage.setItem(key,JSON.stringify(payload));
     await api("/api/dialogue",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
     sessionStorage.removeItem(key);
     input.value="";
     input.dataset.context="";
     await refreshSession().catch(()=>toast("已记录，请刷新对话。"));
+    if(selection&&state.dialogue?.pending_id===payload.request_id)await studio.preview();
   }catch(e){
     if(e.status===400){sessionStorage.removeItem(key);await refreshSession().catch(()=>{});}
     toast("未确认记录结果："+e.message,true);
@@ -914,7 +922,9 @@ function renderPreviews(container,row,cfg,progress){
       container.append(section);
       continue;
     }
-    if(ext==="3mf"){
+    if(ext==="3mf"&&artifact.path==="source/source.3mf"&&!$("#studio").hidden){
+      section.append(node("p","hint","请在上方工作台核对源工程。未涂装或不支持的工程请在拓竹软件中核对。"));
+    }else if(ext==="3mf"){
       section.append(node("div","subheading",prefix+"3MF 工程缩略图 · "+artifact.path));
       const card=node("div","view-grid preview-single");
       const box=node("div","view-card");

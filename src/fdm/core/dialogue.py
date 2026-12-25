@@ -92,23 +92,28 @@ def conversation(project, *, limit=50):
             'pending_id': pending['id'] if pending else None}
 
 
-def _append(project, request_id, token, text, role, kind, reply_to=None, target=None, *, local_model=None):
+def _append(project, request_id, token, text, role, kind, reply_to=None, target=None, *, local_model=None, selection=None):
     if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
         raise ValueError('Request ID must be 32 lowercase hexadecimal characters')
     text = clean_text(text)
     rows = _messages(project)
     request = {'id': request_id, 'role': role, 'kind': kind, 'text': text,
                'reply_to': reply_to, 'target': target, 'context_id': token}
+    if selection is not None:
+        request["selection_id"] = _hash(selection)
     if local_model:
         request['local_model'] = local_model
     for row in rows:
         if row['id'] == request_id:
-            if any(row.get(key) != value for key, value in request.items()):
+            if row.get("selection_id") != request.get("selection_id") or any(row.get(key) != value for key, value in request.items()):
                 raise ValueError('Request ID already used with different content')
             return row
     binding, current = _baseline(project, rows)
     if token != current:
         raise ValueError('项目或对话已更新，请刷新后重新确认内容')
+    if selection is not None:
+        from .selection import save_selection
+        request['selection'] = save_selection(project, binding['run_id'], selection, request['selection_id'])
     if role == 'agent':
         if (kind not in KINDS or not rows or rows[-1]['role'] != 'user'
                 or rows[-1]['id'] != reply_to):
@@ -133,10 +138,10 @@ def seed(project, brief):
     _append(project, uuid4().hex, token, brief, 'user', 'requirement')
 
 
-def send(workspace, ident, request_id, token, text):
+def send(workspace, ident, request_id, token, text, selection=None):
     with lock(workspace):
         project = C.project(workspace, ident)
-        return _append(project, request_id, token, text, 'user', 'requirement')
+        return _append(project, request_id, token, text, 'user', 'requirement', selection=selection)
 
 
 def context(workspace, project):
@@ -164,7 +169,16 @@ def context(workspace, project):
     if result['binding']['run_id']:
         from .runtime import load_run
         from .v3 import stage_order, is_v3
-        _, _, pipe = load_run(project, result['binding']['run_id'])
+        run, _, pipe = load_run(project, result['binding']['run_id'])
+        if result['cad']:
+            from .cad import validate
+            spec = C.load(safe(run, 'design.snapshot.json'))['cad']
+            result['current_parameters_mm'] = validate(spec['parameters'])
+        last = result['messages'][-1] if result['messages'] else {}
+        if last.get('selection') and last['binding'] == result['binding']:
+            from .selection import read_selection, load_surface, resolve
+            meta, _, _, data = load_surface(project, run.name)
+            result['current_selection'] = resolve(meta, read_selection(project, last['selection_id']), data)
         result['capabilities']['stage_proposal'] = True
         for key in stage_order(pipe):
             config = pipe['stages'][key]

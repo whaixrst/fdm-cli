@@ -4,10 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#111d2f">
+  <link rel="icon" href="data:,">
   <title>FDM Workbench · 本地模型生产工作台</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/workflow.js" defer></script>
   <script src="/trial.js" defer></script>
+  <script src="/spatial.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -23,6 +25,7 @@
       <nav id="projects" class="project-list" aria-label="项目列表">
         <div class="sidebar-placeholder">正在读取项目…</div>
       </nav>
+      <section id="studioDesign" hidden aria-label="设计概览"></section>
       <div class="sidebar-foot">
         <span class="online-mark"></span> 仅在本机运行
         <small>127.0.0.1 · 不使用云服务</small>
@@ -103,6 +106,14 @@
 
           <div id="sessionWarnings" class="hint warning is-hidden" role="status"></div>
 
+          <section id="studio" hidden aria-label="模型设计">
+            <div class="studio-main">
+              <div id="studioTools"></div>
+              <div id="studioViewport"></div>
+              <div id="studioInfo" role="status"></div>
+            </div>
+            <div id="studioChat"></div>
+          </section>
           <div class="summary-strip">
             <div class="summary-metric"><span>执行进度</span><strong id="progressText">0 / 0</strong></div>
             <div class="summary-metric"><span>当前阶段</span><strong id="currentStageName">—</strong></div>
@@ -200,6 +211,8 @@
               <h2>项目对话</h2>
               <p id="dialogueStatus"></p>
               <div id="messages" aria-live="polite"></div>
+              <div id="studioProposal"></div>
+              <div id="studioAttachment"></div>
               <form id="messageForm">
                 <textarea id="messageText" required maxlength="8000" rows="3" aria-label="补充需求" placeholder="描述修改范围和需要保留的部分"></textarea>
                 <button class="button primary" type="submit">记录需求</button>

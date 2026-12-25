@@ -181,6 +181,8 @@ def view(project, *, root=None, summary=False):
                 result['spatial_edit']['verified'] = manifest.get('edit_verified') is True
             if manifest.get('assembly_base'):
                 result['assembly'] = C.load(run / 'design.snapshot.json')['assembly']
+            if manifest.get('agent_design'):
+                result['agent_design'] = manifest['agent_design']['id']
             if manifest.get('candidate_id'):
                 result['candidate_id'] = manifest['candidate_id']
             if (manifest.get('change_set') or {}).get('operation') == 'cad':
@@ -222,6 +224,9 @@ def view(project, *, root=None, summary=False):
                               'run_dir': '(not created)', 'log_dir': '(not created)'}
         result['next'] = {'action': 'create_run', 'requires_human': False,
                           'reason': 'fdm session ' + state['project'] + ' --new-run'}
+        if design.get('text_kind') == 'organizer':
+            result['next'] = {'action': 'plan_design', 'requires_human': True,
+                              'reason': 'fdm harness ' + state['project'] + ' --plan params.json'}
         if design.get('text_kind') == 'engineering':
             result['next'] = {'action': 'configure_cad', 'requires_human': True,
                               'reason': 'fdm cad ' + state['project'] + ' --create'}

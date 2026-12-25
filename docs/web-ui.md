@@ -185,3 +185,29 @@ Browser → http://127.0.0.1:8765 → FDM Web Adapter
 4. 下载实测表和偏差报告，连同原估算文件保存。修改表单后需重新计算。关闭弹窗或重新选择文件会清空当前输入，工作台不会将表单写入 Run。
 
 原始估算文件参与摘要校验，另存时改变空格或换行也会改变摘要。浏览器下载的 measured.json 可以直接交给 CLI 的 `--measurements` 复算。试打记录不产生审批或打印授权。
+
+## 桌面收纳盒的授权建模
+
+安装 `fdm-workbench[cad,reference]` 后，在文字描述建模中选择「参数化设计 · 桌面收纳盒」。例如输入「做一个两个隔层的桌面收纳盒，外部宽度180毫米」。目前支持 1 到 8 个并排等宽的敞口分格。两个隔层按两格、一块中间隔板理解。
+
+1. 填写实际可用的打印宽、深、高，预先扣除边距。默认外深 100、外高 60、壁厚与底厚 2 毫米。在「指定模型尺寸和分格」中可以覆盖文字提取值。
+2. 选择本地规则规划，或使用已配置的本地 Ollama 生成受限实体程序。外部 Agent 可在同一项目中通过 CLI 提交程序，再点「读取 Agent 计划」。逐项核对打印空间、模型尺寸、格数、计划来源与执行范围。对话改变后需要重新规划。
+3. 点击「确认并执行到模型审核」。首次复测发现几何问题时可以按原参数重建。默认共两轮。点击「查看本版证据」可复核文件并下载 STEP、STL、GLB 和记录。STEP 与 STL 按毫米、Z 轴向上导出，GLB 使用 Y 轴向上。
+4. 在模型视窗验收，后续继续原有人工审核和制造流程。尺寸校验只覆盖指定方向的打印空间，不包含热床禁区、支撑、材料变形、实际切片或实物试打。
+
+### 外部 Agent 交接
+
+在工作空间执行以下命令。最后一条只生成计划，不会创建模型版本。示例打印空间需要改成实际值。
+
+```sh
+fdm capability list
+fdm capability describe solid.build
+fdm capability check solid.measure
+fdm capability workflows
+fdm new desk --text-kind organizer --brief '两个隔层，宽180毫米'
+fdm agent misc/desk context
+echo '{"bed":[220,220,250],"program":[["box",0,0,0,180,100,60],["cut",2,2,2,87,96,60],["cut",91,2,2,87,96,60]]}' > params.json
+fdm harness misc/desk --plan params.json > plan.json
+```
+
+程序每条指令依次写操作、起点 x/y/z、尺寸宽/深/高。首条必须为 box，后续可用 cut 或 add，最多 16 条。省略 program 使用规则规划。参数文件还可指定 width、depth、height、wall、cells 和 attempts。操作人也可以核对后使用 `fdm harness misc/desk --confirm plan.json` 明确授权，使用 `fdm harness misc/desk --inspect RUN` 复核已发布的设计版本。

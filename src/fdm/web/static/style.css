@@ -346,3 +346,14 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 .studio-run:hover{color:white}
 #studioDesign p{margin:0}
 @media(max-width:780px){#studioDesign{display:none}}
+
+#harness[hidden],#harness button[hidden]{display:none}
+#harness{margin:16px 0;padding:18px}
+#harness p,#harness details{font-size:14px;color:var(--muted);margin:10px 0}
+#harness summary{cursor:pointer}
+.box-fields{display:flex;gap:14px;flex-wrap:wrap;margin:10px 0}
+.box-fields label{display:grid;gap:5px;font-size:13px}
+.box-fields input,#harness select{width:145px;padding:8px;border:1px solid #acb9c4;border-radius:7px;background:white;color:#23384a}
+#boxStatus{line-height:1.7;margin-top:10px;font-size:14px}
+#boxStatus a{margin-right:14px}
+#boxStatus pre{white-space:pre-wrap;overflow-wrap:anywhere}

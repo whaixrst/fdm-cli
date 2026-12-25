@@ -102,6 +102,22 @@ class WebDashboard(unittest.TestCase):
                                      content_type='application/json', **kwargs)
         return code, json.loads(body)
 
+    def test_design_plan_requires_separate_confirmation(self):
+        code, created = self.post_json('/api/projects', dict(route='text', title='Desk', name='desk',
+            text_kind='organizer', brief='宽180毫米两个隔层'))
+        self.assertEqual(code, 200)
+        ident = created['project']
+        payload = dict(project=ident, params=dict(bed=[220]*3, program=[['box',0,0,0,180,100,60]]))
+        self.assertEqual(self.post_json('/api/design-plan', payload, token=False)[0], 403)
+        code, plan = self.post_json('/api/design-plan', payload)
+        self.assertEqual(code, 200)
+        self.assertEqual(plan['goal']['width'], 180)
+        self.assertEqual(json.loads(self.request('/api/design-external?project=misc/desk')[1]), plan)
+        self.assertEqual(self.request('/api/capabilities?action=check&name=solid.build')[0], 200)
+        for body in (dict(plan=plan), dict(plan=dict(plan, seconds=1000), confirmed=True)):
+            self.assertEqual(self.post_json('/api/design-execute', dict(project=ident, **body))[0], 400)
+        self.assertFalse(list((C.project(self.root, ident) / 'runs').iterdir()))
+
     def test_web_setup_outside_workspace_and_switch(self):
         from fdm.core import locations
         from tests.test_run_visibility import source_glb

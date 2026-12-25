@@ -173,7 +173,7 @@ def create_web_project(root, data):
     preset = data.get('preset', 'manual')
     if preset not in ('manual', 'workspace', 'comfy'):
         raise ValueError('请选择有效的建模方式')
-    if route == 'text' and (data.get('text_kind') not in ('art', 'engineering') or preset != 'manual'):
+    if route == 'text' and (data.get('text_kind') not in ('art', 'engineering', 'organizer') or preset != 'manual'):
         raise ValueError('请选择艺术模型或工程模型')
     args = SimpleNamespace(series=series, name=name, title=title.strip(),
                            route='reconstruction' if route == 'text' else route,
@@ -789,6 +789,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     run, _ = read_run(project, q['run'])
                     result['base_sha256'] = sha(safe(run, 'manifest.json'))
                 return self.send_json(result)
+            if path == '/api/capabilities':
+                from ..core.capabilities import discover
+                return self.send_json(discover(q.get('action', 'list'), q.get('name')))
+            if path == '/api/design-external':
+                from ..core.harness import external
+                return self.send_json(external(project_path(root,q['project'])))
+            if path == '/api/design-evidence':
+                from ..core.harness import evidence, FILES
+                folder, record = evidence(project_path(root, q['project']), q['run'])
+                if 'file' not in q:
+                    return self.send_json(record)
+                if q['file'] not in FILES:
+                    raise ValueError('无效设计文件')
+                return self.send_file(folder / q['file'], 'application/octet-stream', filename=q['file'])
             if path == '/api/spatial-model':
                 from ..core.spatial import model
                 return self.send_json(model(project_path(root, q['project']), q['run']))
@@ -967,10 +981,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/logs':
                 project = project_path(root, q['project'])
                 return self.send_json(tail_log(project, q['run']))
-            if path in ('/', '/index.html', '/app.js', '/workflow.js', '/trial.js', '/spatial.js', '/style.css', '/viewer.js'):
+            if path in ('/', '/index.html', '/app.js', '/workflow.js', '/trial.js', '/spatial.js', '/harness.js', '/style.css', '/viewer.js'):
                 name = 'index.html' if path == '/' else path[1:]
                 mime = {'index.html': 'text/html; charset=utf-8',
                         'app.js': 'text/javascript; charset=utf-8',
+                        'harness.js': 'text/javascript; charset=utf-8',
                         'spatial.js': 'text/javascript; charset=utf-8',
                         'trial.js': 'text/javascript; charset=utf-8',
                         'workflow.js': 'text/javascript; charset=utf-8',
@@ -1051,6 +1066,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/projects':
                 return self.send_json(create_web_project(root, data))
             project = project_path(root, data['project'])
+            if path == '/api/design-plan':
+                from ..core.harness import plan
+                return self.send_json(plan(root, data['project'], data['params']))
+            if path == '/api/design-execute':
+                from ..core.harness import execute
+                return self.send_json(execute(root, data['project'], data['plan'], data.get('confirmed')))
             if path == '/api/assembly-trial':
                 from ..slicing.trial import trial_bytes
                 estimates = data.get('estimates')

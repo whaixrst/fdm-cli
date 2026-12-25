@@ -153,7 +153,8 @@ function bindWorkflow(){
     $("#textKind").hidden=route!=="text";
     form.elements.brief.required=route==="text";
     form.elements.text_kind.onchange=()=>{
-      $("#routeHelp").textContent=form.elements.text_kind.value==="art"?
+      $("#routeHelp").textContent=form.elements.text_kind.value==="organizer"?
+        "例如：设计一个两个隔层的桌面收纳盒，外部宽度180毫米。创建后核对打印空间和尺寸。":form.elements.text_kind.value==="art"?
         "保存描述后，可由外部工具建模并导入 GLB。":"支持圆形变径转接头。例如 A端内径80mm，B端内径60mm，A端插深20mm，B端插深15mm，过渡高度30mm，壁厚2mm。";
     };
     $("#routeHelp").textContent=route==="recolor"?

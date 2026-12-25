@@ -159,6 +159,11 @@ def context(workspace, project):
     from .cad import available
     result['capabilities'] = {'automatic_model_reply': False, 'parametric_cad': available(),
                               'stage_proposal': False, 'local_messages': True}
+    if design.get('text_kind') == 'organizer':
+        from .capabilities import check, workflows
+        result['design_workflow'] = workflows()['parametric']
+        result['design_tools'] = [check(name) for name in ('solid.build', 'solid.measure')]
+        result['design_id'] = state.get('agent_design')
     from .assistant import settings
     try:
         options = settings(workspace)

@@ -51,7 +51,7 @@ def main(argv=None):
     p.add_argument('--series',default='misc')
     p.add_argument('--title')
     p.add_argument('--brief', help='Initial project requirement')
-    p.add_argument('--text-kind', choices=('art', 'engineering'), help='Text project, requires --brief')
+    p.add_argument('--text-kind', choices=('art', 'engineering', 'organizer'), help='Text project, requires --brief')
     p.add_argument('--route',choices=ROUTES,default='reconstruction')
     p.set_defaults(fn=new)
     p=sp.add_parser('new-run',help='Create a versioned run and design snapshot')
@@ -83,6 +83,8 @@ def main(argv=None):
     add_commands(sp)
     from .web.server import add_commands as add_web_commands
     add_web_commands(sp)
+    from .core import harness
+    harness.add_commands(sp)
     from .core.session import add_commands as session_commands
     session_commands(sp)
     for parser in sp.choices.values():

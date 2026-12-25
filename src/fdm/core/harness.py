@@ -1,0 +1,433 @@
+"""Bounded design sessions. Only a confirmed plan can publish a review Run."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+from . import assistant, capabilities, common as C, dialogue
+from .artifact import entries, safe, sha
+from .project import create_run
+from .runtime import lock, now, load_run
+from .session import runs
+from .solid_worker import validate
+from .templates import template_json
+
+CHECKS = {"valid", "dimensions", "bed", "cells", "stl", "glb"}
+FILES = ("body.step", "body.stl", "body.glb", "record.json")
+
+
+def digest(value):
+    # Browser JSON serializes 180.0 as 180. Normalize integral numbers on both sides.
+    def normalize(obj):
+        if isinstance(obj, dict):
+            return {k: normalize(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [normalize(v) for v in obj]
+        return int(obj) if type(obj) is float and obj.is_integer() else obj
+
+    return hashlib.sha256(
+        json.dumps(normalize(value), sort_keys=True, allow_nan=False).encode()
+    ).hexdigest()
+
+
+def goal_from(text, params):
+    def number(key, pattern, default):
+        if key in params:
+            return params[key]
+        found = re.findall(pattern, text)
+        return float(found[-1]) if found else default
+
+    width = number(
+        "width", r"宽(?:度)?(?:为|改为|改成)?\s*([\d.]+)\s*(?:毫米|mm)", None
+    )
+    depth = number("depth", r"深(?:度)?(?:为)?\s*([\d.]+)\s*(?:毫米|mm)", 100)
+    height = number("height", r"高(?:度)?(?:为)?\s*([\d.]+)\s*(?:毫米|mm)", 60)
+    wall = number("wall", r"壁厚(?:为)?\s*([\d.]+)\s*(?:毫米|mm)", 2)
+    counts = re.findall(r"([一二两三四五六七八]|\d+)\s*个?(?:隔层|分格|格)", text)
+    cells = params.get("cells")
+    if cells is None and counts:
+        token = counts[-1].replace("两", "二")
+        cells = int(token) if token.isdecimal() else "一二三四五六七八".index(token) + 1
+    bed = params.get("bed")
+
+    def valid(x, a, b):
+        return type(x) in (float, int) and a <= x <= b
+
+    if (
+        not isinstance(bed, list)
+        or len(bed) != 3
+        or not all(valid(x, 1, 2000) for x in bed)
+    ):
+        raise ValueError("请填写打印机可用宽、深、高（毫米）")
+    if not all(valid(x, 20, 450) for x in (width, depth, height)) or not valid(
+        wall, 1.6, 6
+    ):
+        raise ValueError("请明确宽深高 20–450 mm，壁厚 1.6–6 mm")
+    if (
+        type(cells) is not int
+        or not 1 <= cells <= 8
+        or (width - wall) / cells - wall < 10
+    ):
+        raise ValueError("请明确 1–8 个分格，每格净宽至少 10 mm")
+    if any(x > y for x, y in zip([width, depth, height], bed)):
+        raise ValueError("超出可用打印范围，请调整目标或打印机")
+    return dict(
+        width=width, depth=depth, height=height, wall=wall, cells=cells, bed=bed
+    )
+
+
+def compile_box(goal):
+    w, d, h, t, n = (goal[k] for k in ("width", "depth", "height", "wall", "cells"))
+    step = (w - t) / n
+    return [["box", 0, 0, 0, w, d, h]] + [
+        ["cut", t + i * step, t, t, step - t, d - 2 * t, h] for i in range(n)
+    ]
+
+
+def assemble_box(goal):
+    w, d, h, t, n = (goal[k] for k in ("width", "depth", "height", "wall", "cells"))
+    return [
+        ["box", 0, 0, 0, w, d, t],
+        ["add", 0, 0, t, w, t, h - t],
+        ["add", 0, d - t, t, w, t, h - t],
+    ] + [["add", i * (w - t) / n, t, t, t, d - 2 * t, h - t] for i in range(n + 1)]
+
+
+def suggest(options, goal):
+    if not options:
+        raise ValueError("请先配置本地模型")
+    model = assistant.local_model(options)
+    response = assistant._json(
+        options,
+        "/api/chat",
+        dict(
+            model=model,
+            stream=False,
+            format="json",
+            messages=[
+                dict(
+                    role="system",
+                    content='生成等宽并排敞口收纳盒。只返回 {"program":[["box",x,y,z,w,d,h],["cut",x,y,z,w,d,h],...]}，原点在外侧左下角，Z 向上。wall 也是底厚。数值均为毫米，最多16条。',
+                ),
+                dict(role="user", content=json.dumps(goal)),
+            ],
+            options=dict(temperature=0, num_predict=1024),
+        ),
+    )
+    message = response.get("message")
+    if (
+        response.get("done") is not True
+        or not isinstance(message, dict)
+        or message.get("tool_calls")
+        or not isinstance(message.get("content"), str)
+        or response.get("done_reason") == "length"
+    ):
+        raise ValueError("模型未返回完整程序")
+    value = json.loads(message["content"])
+    if not isinstance(value, dict) or set(value) != {"program"}:
+        raise ValueError("只接受实体程序")
+    return value["program"], model
+
+
+def plan(root, ident, params):
+    if not isinstance(params, dict) or set(params) - {
+        "bed",
+        "width",
+        "depth",
+        "height",
+        "wall",
+        "cells",
+        "program",
+        "local",
+        "attempts",
+    }:
+        raise ValueError("无效设计参数")
+    project = C.project(root, ident)
+    state = dialogue.conversation(project, limit=0)
+    if state["text_kind"] != "organizer":
+        raise ValueError("需要收纳盒文字项目")
+    text = "\n".join(m["text"] for m in state["messages"] if m["role"] == "user")
+    goal = goal_from(text, params)
+    attempts = params.get("attempts", 2)
+    if type(attempts) is not int or not 1 <= attempts <= 3:
+        raise ValueError("最多允许三次建模")
+    source = "rules"
+    if params.get("local") is True:
+        program, model = suggest(assistant.settings(root), goal)
+        source = "ollama/" + model
+    elif "program" in params:
+        program, source = params["program"], "external"
+    else:
+        program = compile_box(goal)
+    validate(program)
+    proposal = dict(
+        schema="fdm.organizer.v1",
+        context_id=state["context_id"],
+        project=ident,
+        goal=goal,
+        program=program,
+        planner=source,
+        attempts=attempts,
+        seconds=90,
+        workflow="parametric",
+        actions=["solid.build", "solid.measure"],
+        checks=sorted(CHECKS),
+    )
+    token = digest(proposal)
+    with lock(root):
+        if dialogue.conversation(project)["context_id"] != proposal["context_id"]:
+            raise ValueError("需求已变化，请重新规划")
+        C.dump(safe(project, "harness/plans/" + token + ".json"), proposal)
+        if source == "external":
+            C.dump(safe(project, "harness/external.json"), dict(proposal, id=token))
+    return dict(proposal, id=token)
+
+
+def external(project):
+    path = safe(project, "harness/external.json")
+    if not path.is_file():
+        raise ValueError("暂无外部 Agent 的计划")
+    proposal = C.load(path)
+    verify(project, proposal)
+    return proposal
+
+
+def verify(project, proposal):
+    if not isinstance(proposal, dict):
+        raise ValueError("请先生成计划")
+    token = digest({k: v for k, v in proposal.items() if k != "id"})
+    path = safe(project, "harness/plans/" + token + ".json")
+    if (
+        proposal.get("id") != token
+        or not path.is_file()
+        or digest(C.load(path)) != token
+        or proposal.get("schema") != "fdm.organizer.v1"
+    ):
+        raise ValueError("计划无效或已变化")
+    if dialogue.conversation(project)["context_id"] != proposal["context_id"]:
+        raise ValueError("需求或项目版本已变化，请重新规划")
+    if C.load(safe(project, "pipeline.json")) != template_json(
+        "workspace", "workflows/pipelines/operators.v3.json"
+    ):
+        raise ValueError("需要标准模型优化流程")
+    if (
+        proposal.get("actions") != ["solid.build", "solid.measure"]
+        or proposal.get("checks") != sorted(CHECKS)
+        or proposal.get("seconds") != 90
+        or type(proposal.get("attempts")) is not int
+        or not 1 <= proposal["attempts"] <= 3
+        or goal_from("", proposal["goal"]) != proposal["goal"]
+    ):
+        raise ValueError("设计契约不匹配")
+    validate(proposal["program"])
+    contracts = capabilities.workflows()["parametric"]
+    if any(
+        name not in phase["allowed"]
+        for name, phase in zip(proposal["actions"], contracts[2:4])
+    ):
+        raise ValueError("超出阶段授权")
+
+
+def attempt(folder, goal, program, timeout):
+    validate(program)
+    env = {
+        k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "LANG") if k in os.environ
+    }
+    env.update(HOME=str(folder), TMPDIR=str(folder), OPENBLAS_NUM_THREADS="1")
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-I", "-m", "fdm.core.solid_worker"],
+            cwd=folder,
+            env=env,
+            input=json.dumps(dict(program=program, goal=goal)).encode(),
+            timeout=timeout,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("已达到建模时间上限") from exc
+    if proc.returncode:
+        raise ValueError("实体工作进程失败，请检查依赖和建模指令")
+    report = C.load(folder / "report.json")
+    checks = report.get("checks")
+    if (
+        not isinstance(checks, dict)
+        or set(checks) != CHECKS
+        or any(type(v) is not bool for v in checks.values())
+    ):
+        raise ValueError("复测证据不完整")
+    return dict(
+        report,
+        program=program,
+        failed=[k for k, v in checks.items() if not v],
+        hashes={f: sha(folder / f) for f in FILES[:-1]},
+    )
+
+
+def evidence(project, run_id):
+    run, m, _ = load_run(project, run_id)
+    hashes = m.get("agent_design", {}).get("files", {})
+    folder = safe(run, "agent")
+    if set(hashes) != set(FILES) or any(
+        not safe(folder, f).is_file() or sha(safe(folder, f)) != hashes[f]
+        for f in FILES
+    ):
+        raise ValueError("模型证据缺失或已变化")
+    if (
+        not safe(run, "generate/source.glb").is_file()
+        or sha(safe(run, "generate/source.glb")) != hashes["body.glb"]
+    ):
+        raise ValueError("当前模型与设计证据不一致")
+    return folder, C.load(folder / "record.json")
+
+
+def replay(project, token):
+    for path in reversed(runs(project)):
+        if C.load(path).get("agent_design", {}).get("id") == token:
+            return dict(evidence(project, path.parent.name)[1], run_id=path.parent.name)
+
+
+def execute(root, ident, proposal, confirmed):
+    if (
+        confirmed is not True
+        or not isinstance(proposal, dict)
+        or not isinstance(proposal.get("id"), str)
+    ):
+        raise ValueError("需要确认完整设计计划")
+    project = C.project(root, ident)
+    token = proposal["id"]
+    if (
+        digest({k: v for k, v in proposal.items() if k != "id"}) != token
+        or proposal.get("project") != ident
+    ):
+        raise ValueError("设计计划不匹配")
+    if not safe(project, "harness/plans/" + token + ".json").is_file():
+        raise ValueError("找不到已保存的计划")
+    # Serialize CAD work across processes without blocking dialogue and other projects.
+    with lock(safe(project, "harness")):
+        return _execute(root, ident, project, proposal)
+
+
+def _execute(root, ident, project, proposal):
+    token = proposal["id"]
+    with lock(root):
+        old = replay(project, token)
+        if old:
+            return old
+        verify(project, proposal)
+    for name in proposal["actions"]:
+        if capabilities.check(name)["available"] is not True:
+            raise ValueError("请安装 fdm-workbench[cad,reference]")
+    goal = proposal["goal"]
+    program = proposal["program"]
+    deadline = time.monotonic() + proposal["seconds"]
+    trace = []
+    with TemporaryDirectory() as tmp:
+        for i in range(proposal["attempts"]):
+            folder = Path(tmp) / str(i)
+            folder.mkdir()
+            report = attempt(
+                folder, goal, program, max(0.01, deadline - time.monotonic())
+            )
+            trace.append(report)
+            if not report["failed"]:
+                break
+            if i + 1 == proposal["attempts"]:
+                break
+            if "bed" in report["failed"] and "dimensions" not in report["failed"]:
+                break
+            tried = [step["program"] for step in trace]
+            if compile_box(goal) not in tried:
+                program = compile_box(goal)
+                report["repair"] = "按冻结外廓、壁厚和分格重新计算切除区域"
+            elif assemble_box(goal) not in tried:
+                program = assemble_box(goal)
+                report["repair"] = "改用底板与独立侧板、隔板的并集构建"
+            else:
+                break
+        record = dict(
+            plan=proposal,
+            trace=trace,
+            status="blocked" if report["failed"] else "awaiting_review",
+        )
+        with lock(root):
+            old = replay(project, token)
+            if old:
+                return old
+            verify(project, proposal)
+            if time.monotonic() > deadline:
+                raise ValueError("设计执行超时")
+            if report["failed"]:
+                C.dump(safe(project, "harness/failed/" + token + ".json"), record)
+                return record
+            run = create_run(root, ident, locked=True, agent_design=(folder, record))
+            return dict(record, run_id=run.name)
+
+
+def configure(pipe, record):
+    goal = record["plan"]["goal"]
+    size = max(goal[k] for k in ("width", "depth", "height"))
+    stages = pipe["stages"]
+    stages["analyze"]["manufacturability"]["target_max_dimension_mm"] = size
+    stages["plan"]["policy"]["manufacturability"]["target_max_dimension_mm"] = size
+    return size
+
+
+def stage(staging, manifest, folder, record):
+    dest = staging / "agent"
+    dest.mkdir()
+    for name, expected in record["trace"][-1]["hashes"].items():
+        shutil.copyfile(folder / name, dest / name)
+        if sha(dest / name) != expected:
+            raise ValueError("候选已变化")
+    C.dump(dest / "record.json", record)
+    manifest["agent_design"] = dict(
+        id=record["plan"]["id"], files={f: sha(dest / f) for f in FILES}
+    )
+    mesh = staging / "generate/source.glb"
+    shutil.copyfile(dest / "body.glb", mesh)
+    manifest["stages"]["generate"].update(
+        status="awaiting_review",
+        artifacts=entries(staging, "generate"),
+        manual_override=False,
+        imported_at=now(),
+        last_import_files={"source.glb": sha(mesh)},
+    )
+    manifest["status"] = "blocked"
+    C.dump(staging / "manifest.json", manifest)
+
+
+def add_commands(sp):
+    path = sp.add_parser("capability", help="Inspect tool contracts and dependencies")
+    path.add_argument("action", choices=["list", "describe", "check", "workflows"])
+    path.add_argument("name", nargs="?")
+    path.set_defaults(
+        fn=lambda a: print(
+            json.dumps(capabilities.discover(a.action, a.name), ensure_ascii=False)
+        )
+    )
+    path = sp.add_parser("harness", help="Plan or confirm an organizer design")
+    path.add_argument("project")
+    group = path.add_mutually_exclusive_group(required=True)
+    group.add_argument("--plan", metavar="PARAMETERS_JSON")
+    group.add_argument("--confirm", metavar="PLAN_JSON")
+    group.add_argument("--inspect", metavar="RUN")
+    path.set_defaults(fn=command)
+
+
+def command(args):
+    root = C.workspace()
+    if args.plan:
+        result = plan(root, args.project, C.load(Path(args.plan)))
+    elif args.confirm:
+        result = execute(root, args.project, C.load(Path(args.confirm)), True)
+    else:
+        result = evidence(C.project(root, args.project), args.inspect)[1]
+    print(json.dumps(result, ensure_ascii=False, indent=2))

@@ -10,6 +10,7 @@
   <script src="/workflow.js" defer></script>
   <script src="/trial.js" defer></script>
   <script src="/spatial.js" defer></script>
+  <script src="/harness.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -58,7 +59,7 @@
             </button>
             <button data-route="text">
               <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 7h38v27H20L9 42v-8H5zM13 16h22M13 24h14"/></svg>
-              <strong>文字描述建模</strong>描述外观、用途或尺寸。艺术模型可导入 GLB，工程模型支持圆形变径转接头。
+              <strong>文字描述建模</strong>描述外观、用途或尺寸。可设计分格收纳盒、圆形变径转接头，或导入艺术模型 GLB。
               <b>描述模型 →</b>
             </button>
           </div>
@@ -78,6 +79,7 @@
             </select></label>
             <label id="textKind" hidden>模型类型<select name="text_kind">
               <option value="art">艺术模型 · 摆件、角色、动物</option>
+              <option value="organizer">参数化设计 · 桌面收纳盒</option>
               <option value="engineering">工程模型 · 圆形变径转接头</option>
             </select></label>
             <label>建模需求<textarea name="brief" rows="3" maxlength="8000" placeholder="写下尺寸、用途和需要保留的细节"></textarea></label>
@@ -106,6 +108,26 @@
 
           <div id="sessionWarnings" class="hint warning is-hidden" role="status"></div>
 
+          <section id="harness" class="details-card" hidden>
+            <div class="section-heading"><h2>收纳盒设计</h2><small>等宽并排分格 · 敞口 · 毫米</small></div>
+            <form id="boxPlan">
+              <p>填写扣除边距后的可用打印空间。模型宽度和分格数从项目对话提取，可在下方调整。</p>
+              <div class="box-fields">
+                <label>可用宽度<input type="number" name="x" required min="1" max="2000" step="any"></label>
+                <label>可用深度<input type="number" name="y" required min="1" max="2000" step="any"></label>
+                <label>可用高度<input type="number" name="z" required min="1" max="2000" step="any"></label>
+              </div>
+              <details><summary>指定模型尺寸和分格</summary><div class="box-fields" id="boxOverrides"></div></details>
+              <div class="action-row">
+                <select name="planner" aria-label="规划方式"><option value="rules">本地规则规划</option><option value="local">本地模型规划</option></select>
+                <button class="button" type="submit">生成计划</button>
+                <button class="button subtle" type="button" id="boxExternal">读取 Agent 计划</button>
+                <button class="button primary" type="button" id="boxConfirm" hidden>确认并执行到模型审核</button>
+                <button class="button subtle" type="button" id="boxEvidence" hidden>查看本版证据</button>
+              </div>
+            </form>
+            <div id="boxStatus" role="status"></div>
+          </section>
           <section id="studio" hidden aria-label="模型设计">
             <div class="studio-main">
               <div id="studioTools"></div>

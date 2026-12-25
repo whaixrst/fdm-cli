@@ -28,11 +28,11 @@ def create_project(w, a, *, pipeline=None):
     brief = getattr(a, 'brief', None)
     route = a.route
     if kind is not None:
-        if kind not in ('art', 'engineering') or route != 'reconstruction' or pipeline is not None:
+        if kind not in ('art', 'engineering', 'organizer') or route != 'reconstruction' or pipeline is not None:
             raise ValueError('Invalid text project type or conflicting route')
         route = 'parametric' if kind == 'engineering' else 'reconstruction'
         brief = clean_text(brief)
-        if kind == 'art':
+        if kind in ('art', 'organizer'):
             pipeline = template_json('workspace', 'workflows/pipelines/operators.v3.json')
     elif brief is not None:
         brief = clean_text(brief)
@@ -74,7 +74,7 @@ def new_run(a):
 
 def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_base=None,
                cad_request=None, cad_parent=None, cad_confirmation=None, candidate_id=None,
-               assembly_base=None, spatial_edit=None, edited_mesh=None):
+               assembly_base=None, spatial_edit=None, edited_mesh=None, agent_design=None):
     """Freeze once under the same writer lock used by reference uploads.
 
     The lock is not reentrant. Pass locked=True only when the caller already
@@ -97,6 +97,8 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
         if candidate_id is not None and (design['route'] != 'reconstruction' or design.get('text_kind')
                                          or recolor_base or route is not None or cad_request is not None):
             raise ValueError('Select candidates only in reference projects')
+        if design.get('text_kind') == 'organizer' and not (agent_design or edited_mesh or assembly_base):
+            raise ValueError('请通过 fdm harness 核对并确认设计')
         spec = None
         if design.get('text_kind') == 'engineering':
             if route not in (None, 'parametric') or recolor_base or cad_request is None:
@@ -158,6 +160,14 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
                 base_run, old, pipe = load_recolor_base(p, recolor_base)
                 selected = 'recolor'
                 design_hash = old['design_sha256']
+            organizer_size = None
+            if agent_design:
+                from . import harness
+                organizer_size = harness.configure(pipe, agent_design[1])
+            elif edited_mesh and design.get('text_kind') == 'organizer':
+                from .runtime import load_run
+                _, parent_manifest, pipe = load_run(p, spatial_edit['parent'])
+                organizer_size = parent_manifest.get('organizer_size_mm')
             names = stage_order(pipe)
             for stage in names:
                 safe(staging, stage).mkdir(exist_ok=True)
@@ -165,6 +175,8 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
                         'id': stamp, 'project': ident, 'route': selected, 'status': 'created',
                         'created_at': now(), 'design_sha256': design_hash,
                         'stages': {s: {'status': 'pending', 'artifacts': []} for s in names}}
+            if organizer_size:
+                manifest['organizer_size_mm'] = organizer_size
             if spatial_edit:
                 manifest['spatial_edit'] = spatial_edit
             if spec:
@@ -184,6 +196,8 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
             if edited_mesh is not None:
                 from .spatial import stage_mesh
                 stage_mesh(p, staging, manifest, edited_mesh)
+            if agent_design:
+                harness.stage(staging, manifest, *agent_design)
             staging.rename(r)
         finally:
             if staging.exists():

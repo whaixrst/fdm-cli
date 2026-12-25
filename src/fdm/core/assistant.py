@@ -93,13 +93,18 @@ def check_proposal(project, run, manifest, pipe, proof):
         raise ValueError('建议已过期或当前不允许执行上色，请刷新项目并重新核对')
 
 
-def infer(options, state, can_paint):
+def local_model(options):
     model = options['model']
     models = _json(options, '/api/tags').get('models')
     if not isinstance(models, list) or not any(
             isinstance(item, dict) and item.get('name') == model and not item.get('remote_model')
             and not item.get('remote_host') for item in models):
         raise ValueError('未找到本地模型，请按 ollama list 中的完整名称配置 model')
+    return model
+
+
+def infer(options, state, can_paint):
+    model = local_model(options)
     choices = ['answer', 'clarify'] + (['recolor'] if can_paint else [])
     if state.get('current_selection'):
         choices.append('edit_preview')

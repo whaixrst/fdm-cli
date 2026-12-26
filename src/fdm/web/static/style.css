@@ -347,7 +347,7 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 #studioDesign p{margin:0}
 @media(max-width:780px){#studioDesign{display:none}}
 
-#harness[hidden],#harness button[hidden]{display:none}
+#harness[hidden],#harness [hidden]{display:none}
 #harness{margin:16px 0;padding:18px}
 #harness p,#harness details{font-size:14px;color:var(--muted);margin:10px 0}
 #harness summary{cursor:pointer}

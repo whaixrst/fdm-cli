@@ -16,11 +16,18 @@ function renderHarness(enabled){
   boxProject=state.project;
   inspect.hidden=!state.session.agent_design;
   form.elements.planner.options[1].disabled=!state.dialogue.local_model;
+  const mechanical=state.dialogue.text_kind==="mechanical";
   const gear=state.dialogue.text_kind==="planetary";
   $("#harness h2").textContent=gear?"非圆行星齿轮":"收纳盒设计";
   $("#harness small").textContent=gear?"三颗行星轮 · 按零件配色 · 毫米":"等宽并排分格 · 敞口 · 毫米";
   $("#boxPlan p").textContent=gear?"填写扣除边距后的可用打印空间。默认厚度 8 mm，最小间隙 0.3 mm。一体打印方案含四根轴、外圈止挡和桥接臂，需核对桥接能力。":"填写扣除边距后的可用打印空间。模型宽度和分格数从项目对话提取，可在下方调整。";
   $("#boxPlan summary").textContent=gear?"调整外径、厚度和间隙":"指定模型尺寸和分格";
+  for(const el of form.querySelectorAll(".box-fields,details,select[name=planner],button[type=submit]"))el.hidden=mechanical;
+  if(mechanical){
+    $("#harness h2").textContent="机械装配设计";
+    $("#harness small").textContent="独立实体 · 毫米";
+    $("#boxPlan p").textContent="读取外部 Agent 计划，核对打印空间、零件范围、圆柱探针和运动条件。尺寸与间隙按毫米计，角度按度计。";
+  }
   $("#gearControls").hidden=!gear;
   const last=state.dialogue.messages.at(-1),picked=last?.selection?.parts;
   $("#gearPaint").hidden=!(gear&&picked&&last.id===state.dialogue.pending_id&&last.binding.run_id===state.session.active_run);
@@ -75,6 +82,11 @@ function renderHarness(enabled){
           for(const field of $("#boxOverrides").querySelectorAll("input"))field.value=g[field.name];
         }
         status.textContent=gear?((result.paint?"零件改色":result.planner==="external"?"外部 Agent":result.planner==="rules"?"规则规划":result.planner)+" · 外径 "+g.diameter+" mm · 厚 "+g.height+" mm · 最小间隙 "+g.gap+" mm · "+result.program.teeth+" 齿 · "+(g.carrier?"带保持架":"自由零件")+" · 偏移 "+result.program.offset+" mm"):(result.planner==="rules"?"规则规划":result.planner==="external"?"外部 Agent":result.planner)+" · 外形 "+[g.width,g.depth,g.height].join(" × ")+" mm · "+g.cells+" 格 · 壁厚与底厚 "+g.wall+" mm";
+        if(mechanical){
+          status.textContent="外部 Agent · "+g.bounds.length+" 个零件 · 打印空间 "+g.bed.join(" × ")+" mm";
+          if(g.rotation)status.append(node("p","","零件 "+g.rotation[0]+" 绕竖轴转动 "+g.rotation[3]+"° · 最小间隙 "+g.rotation[4]+" mm"));
+          status.append(node("pre","",JSON.stringify({目标:g,版本依赖:result.dependencies,验收项:result.checks,条件修正:result.repairs},null,2)));
+        }
         if(gear){
           colorKey(status,g.colors);
           if(result.paint)status.append(node("p","","仅调整 "+result.paint.parts.map(gearName).join("、")+"，将核对原版和新版 STL 是否完全一致。"));
@@ -83,7 +95,7 @@ function renderHarness(enabled){
           if(g.carrier)status.append(node("p","","保持架含上跨连接臂，需在切片中检查悬空桥接，避免支撑粘连。"));
         }
         status.append(node("p","","授权范围为建模、复测与规则修正，最多 "+result.attempts+" 轮、"+result.seconds+" 秒。通过后创建新版本，等待人工审核。"));
-        status.append(add(node("details"),node("summary","","查看实体指令"),node("pre","",gear?JSON.stringify(result.program):result.program.map(row=>row.join(" ")).join("\n"))));
+        status.append(add(node("details"),node("summary","","查看实体指令"),node("pre","",(gear||mechanical)?JSON.stringify(result.program):result.program.map(row=>row.join(" ")).join("\n"))));
         confirm.hidden=false;
         return;
       }
@@ -93,10 +105,16 @@ function renderHarness(enabled){
       }
       const id=result.run_id||run;
       status.textContent=result.status==="blocked"?"复测未通过，未创建版本。":"建模时复测通过 · 仅核对几何与打印空间，尚未验证切片或实物。";
+      if(mechanical)status.textContent=result.status==="blocked"?"机械复测未通过，未创建版本。请让 Agent 根据失败报告修订。":"实体及约定检查通过。运动采样仅覆盖指定角度，尚未验证切片或实物。";
       if(gear)status.textContent=result.status==="blocked"?"运动复测未通过，未创建版本。":"平面运动采样通过 · 仍需验证实物保持、传动和打印误差。";
       for(const [i,row] of result.trace.entries()){
         if(gear){
           status.append(node("p","","第 "+(i+1)+" 轮 · "+row.samples+" 个角度 · 干涉 "+row.collisions+" 次 · 间隙不足 "+row.under_gap+" 次 · 超出接近范围 "+row.out_of_reach+" 次"+(row.repair?" · "+row.repair:"")+(row.failed.length&&!row.repair?" · 请核对装配文件与计划参数":"")));
+          continue;
+        }
+        if(mechanical){
+          const motion=row.samples?" · "+row.samples+" 个角度 · 最小间隙 "+row.minimum_mm.toFixed(3)+" mm":"";
+          status.append(node("p","","第 "+(i+1)+" 轮 · "+row.size_mm.join(" × ")+" mm"+motion+(row.failed.length?" · 未通过 "+row.failed.join("、"):" · 通过")));
           continue;
         }
         const names={cells:"分格或壁厚",bed:"打印范围",dimensions:"尺寸",valid:"实体",stl:"STL",glb:"GLB"};
@@ -124,6 +142,7 @@ function renderHarness(enabled){
   }
   form.onsubmit=e=>{
     e.preventDefault();
+    if(mechanical)return;
     const data=new FormData(form),options={bed:["x","y","z"].map(k=>Number(data.get(k))),local:data.get("planner")==="local"};
     if(gear&&data.get("mount")!=="auto")options.carrier=data.get("mount")==="held";
     for(const field of $("#boxOverrides").querySelectorAll("input"))if(field.value)options[field.name]=Number(field.value);

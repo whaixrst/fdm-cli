@@ -28,11 +28,11 @@ def create_project(w, a, *, pipeline=None):
     brief = getattr(a, 'brief', None)
     route = a.route
     if kind is not None:
-        if kind not in ('art', 'engineering', 'organizer', 'planetary') or route != 'reconstruction' or pipeline is not None:
+        if kind not in ('art', 'engineering', 'organizer', 'planetary', 'mechanical') or route != 'reconstruction' or pipeline is not None:
             raise ValueError('Invalid text project type or conflicting route')
         route = 'parametric' if kind == 'engineering' else 'reconstruction'
         brief = clean_text(brief)
-        if kind in ('art', 'organizer', 'planetary'):
+        if kind in ('art', 'organizer', 'planetary', 'mechanical'):
             pipeline = template_json('workspace', 'workflows/pipelines/operators.v3.json')
     elif brief is not None:
         brief = clean_text(brief)
@@ -97,7 +97,7 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
         if candidate_id is not None and (design['route'] != 'reconstruction' or design.get('text_kind')
                                          or recolor_base or route is not None or cad_request is not None):
             raise ValueError('Select candidates only in reference projects')
-        if design.get('text_kind') in ('organizer','planetary') and not (agent_design or edited_mesh or assembly_base):
+        if design.get('text_kind') in ('organizer','planetary','mechanical') and not (agent_design or edited_mesh or assembly_base):
             raise ValueError('请通过 fdm harness 核对并确认设计')
         spec = None
         if design.get('text_kind') == 'engineering':
@@ -164,7 +164,7 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
             if agent_design:
                 from . import harness
                 organizer_size = harness.configure(pipe, agent_design[1])
-            elif edited_mesh and design.get('text_kind') in ('organizer','planetary'):
+            elif edited_mesh and design.get('text_kind') in ('organizer','planetary','mechanical'):
                 from .runtime import load_run
                 _, parent_manifest, pipe = load_run(p, spatial_edit['parent'])
                 organizer_size = parent_manifest.get('organizer_size_mm')

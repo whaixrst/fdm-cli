@@ -77,6 +77,19 @@ TOOLS = {
     "dfam": ("可制造性分析和修正", ["exe:blender"], "mesh/report", "pipeline"),
     "parts": ("拆件", ["exe:blender"], "parts", "pipeline"),
     "slice-audit": ("复核切片", [], "report", "verify_slice_evidence"),
+    "csg.build": (
+        "组合长方体与圆柱体",
+        ["cadquery", "trimesh"],
+        "STEP/STL/GLB",
+        "csg.measure",
+    ),
+    "csg.measure": (
+        "复测实体、间隙、尺寸与探针",
+        ["cadquery", "trimesh"],
+        "checks",
+        "all_true",
+    ),
+    "csg.rotate": ("绕竖轴采样最小间距", ["cadquery"], "samples", "motion"),
     "solid.build": (
         "受限实体程序建模",
         ["cadquery", "trimesh"],
@@ -111,7 +124,7 @@ def describe(name):
             effects=effects,
             recovery="recheck baseline",
         )
-    design = name.startswith(("solid.", "gear."))
+    design = name.startswith(("solid.", "gear.", "csg."))
     return dict(
         id=name,
         version=1,
@@ -123,6 +136,9 @@ def describe(name):
                 "gear.color": "solids + palette",
                 "gear.envelope": "planetary.v1",
                 "gear.motion": "goal + 3MF/STL/GLB",
+                "csg.build": "fdm.csg.v1",
+                "csg.measure": "goal + STEP/STL/GLB",
+                "csg.rotate": "rotation + STEP",
                 "solid.build": "box-program.v1",
                 "solid.measure": "goal + STEP/STL/GLB",
             }.get(name, "AdapterContext")
@@ -154,6 +170,17 @@ def describe(name):
             if name == "gear.carrier"
             else dict(type="object", required=["solids", "colors"])
             if name == "gear.color"
+            else dict(
+                type="object",
+                required=["goal", "program"],
+                units="mm",
+                operations=["box", "cut", "cylinder", "bore"],
+            )
+            if name == "csg.build"
+            else dict(
+                type="object", required=["goal", "body.step", "body.stl", "body.glb"]
+            )
+            if name in ("csg.measure", "csg.rotate")
             else dict(type="AdapterContext", options="frozen pipeline stage")
         ),
         outputs=output,
@@ -198,7 +225,7 @@ def invoke(name, permission, action):
 def workflows():
     routes = {
         "generative": ["comfy", "silhouette"],
-        "parametric": ["solid.build", "cad", "gear.envelope"],
+        "parametric": ["csg.build", "solid.build", "cad", "gear.envelope"],
         "colorization": ["recolor", "gear.color"],
         "modification": ["blender", "assembly", "gear.carrier"],
         "hybrid": ["cad", "blender", "recolor"],
@@ -225,7 +252,9 @@ def workflows():
                 "verification",
                 "candidate",
                 "checks",
-                ["solid.measure", "gear.motion"] if key == "parametric" else ["dfam"],
+                ["solid.measure", "gear.motion", "csg.measure", "csg.rotate"]
+                if key == "parametric"
+                else ["dfam"],
                 "all checks and human review",
                 "return to modeling",
             ),
@@ -279,7 +308,12 @@ def guidance(design, session, manifest, pipe):
         workflow = "colorization"
     elif route == "hybrid":
         workflow = "hybrid"
-    elif route == "parametric" or kind in ("organizer", "planetary", "engineering"):
+    elif route == "parametric" or kind in (
+        "organizer",
+        "planetary",
+        "mechanical",
+        "engineering",
+    ):
         workflow = "parametric"
     else:
         workflow = "generative"

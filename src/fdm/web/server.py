@@ -173,7 +173,7 @@ def create_web_project(root, data):
     preset = data.get('preset', 'manual')
     if preset not in ('manual', 'workspace', 'comfy'):
         raise ValueError('请选择有效的建模方式')
-    if route == 'text' and (data.get('text_kind') not in ('art', 'engineering', 'organizer', 'planetary') or preset != 'manual'):
+    if route == 'text' and (data.get('text_kind') not in ('art', 'engineering', 'organizer', 'planetary', 'mechanical') or preset != 'manual'):
         raise ValueError('请选择艺术模型或工程模型')
     args = SimpleNamespace(series=series, name=name, title=title.strip(),
                            route='reconstruction' if route == 'text' else route,
@@ -426,7 +426,8 @@ def _run_execute_job(root, job, request):
         args = SimpleNamespace(cmd='web-execute', project=request.project, run=request.run, verbose=False)
         with C.use_workspace(root), invocation(args):
             with contextlib.redirect_stdout(_JobOutput(job)):
-                run_service.run_to_gate(root, request, update_gate)
+                from ..core.harness import dispatch
+                dispatch(root, request.project, request, True, update_gate)
     except Exception as exc:  # Background jobs record failures for the dashboard.
         status, error = 'failed', str(exc)
     with _JOBS_LOCK:

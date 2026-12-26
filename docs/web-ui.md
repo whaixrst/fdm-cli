@@ -263,3 +263,9 @@ fdm delivery misc/planet --run RUN --feedback observation.json
 ```
 
 反馈文件需填写 request_id（32 位小写十六进制）、context_id、baseline、printer、material、nozzle、layer、fit 和 note。fit 可选 tight、loose、fits 或 other。可选数字字段有 grams、time_min 和 gap_mm。用 `fdm agent misc/planet context` 读取本版反馈。可将 `{"trial_id":"最新反馈的消息编号"}` 作为参数文件交给 `fdm harness misc/planet --plan` 生成间隙调整提案。
+
+## 通用机械装配
+
+在文字建模中选择「参数化设计 · 通用机械装配」。说明零件、安装孔、运动范围和间隙要求。外部 Agent 按[机械计划协议](dev/flows/mechanical.md)提交计划后，点击「读取 Agent 计划」，核对零件范围、打印空间、孔轴探针和转动条件，再确认建模。没有外部提案时，工作台不会自行生成机械设计。
+
+失败时保留原版本，由 Agent 读取诊断并提出修订。通过后在模型审核处查看复测结果，可下载 STEP、STL、GLB 和记录。转动检查只覆盖指定角度采样，正式交付仍需制造检查与实物验证。

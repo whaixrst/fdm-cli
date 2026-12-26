@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from . import planetary, assistant, capabilities, common as C, dialogue
+from . import mechanical, planetary, assistant, capabilities, common as C, dialogue
 from .artifact import entries, safe, sha
 from .project import create_run
 from .runtime import lock, now, load_run
@@ -195,6 +195,9 @@ def save_diagnosis(project, record):
         "first_failure",
         "samples",
         "bearings",
+        "bounds",
+        "probes",
+        "minimum_mm",
     )
     report = dict(
         context_id=plan["context_id"],
@@ -323,6 +326,72 @@ def paint_plan(project, state, color):
     )
 
 
+def design_inputs(project, run_id):
+    """Only verified inputs may seed a new plan, never prior approval or gate results."""
+    from .changes import scope
+
+    _, manifest, pipe = load_run(project, run_id)
+    if manifest.get("agent_design", {}).get("schema") != mechanical.SCHEMA:
+        return None
+    _, record = evidence(project, run_id)
+    return dict(
+        run_id=run_id,
+        goal=record["plan"]["goal"],
+        program=record["trace"][-1]["program"],
+        recheck=scope(pipe, "generate")[1],
+    )
+
+
+def mechanical_spec(project, state, params):
+    if set(params) - {"goal", "program", "revision_of", "repairs"}:
+        raise ValueError("机械计划含未知字段")
+    goal, program = params.get("goal"), params.get("program")
+    mechanical.validate(goal, program)
+    spec = mechanical.contract(goal)
+    repairs = params.get("repairs", [])
+    if not isinstance(repairs, list) or len(repairs) > 2:
+        raise ValueError("最多两次预授权修正")
+    tried = [program]
+    for item in repairs:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"on", "program"}
+            or item["on"] not in spec["checks"]
+            or item["program"] in tried
+        ):
+            raise ValueError("需要不同的修订程序和明确的触发条件")
+        mechanical.validate(goal, item["program"])
+        tried.append(item["program"])
+    run_id = state["binding"]["run_id"]
+    if run_id and (base := design_inputs(project, run_id)):
+        spec["dependencies"] = dict(
+            run_id=run_id,
+            reusable_instructions=[
+                i
+                for i, (old, new) in enumerate(zip(base["program"], program))
+                if old == new
+            ],
+            changed_constraints=sorted(
+                k
+                for k in goal.keys() | base["goal"].keys()
+                if goal.get(k) != base["goal"].get(k)
+            ),
+            recheck=base["recheck"],
+        )
+    latest = safe(project, "harness/latest-failure.json")
+    previous = C.load(latest) if latest.is_file() else {}
+    if previous.get("context_id") == state["context_id"] or "revision_of" in params:
+        if params.get("revision_of") != previous.get("id"):
+            raise ValueError("需要引用当前失败报告")
+        report = diagnosis(project, params.get("revision_of"))
+        if report["goal"] != goal or any(
+            r["program"] in tried for r in report["trace"]
+        ):
+            raise ValueError("修订不能更换验收目标或重复失败程序")
+        spec["revision_of"] = previous["id"]
+    return dict(spec, program=program, repairs=repairs)
+
+
 def plan(root, ident, params):
     if not isinstance(params, dict):
         raise ValueError("无效设计参数")
@@ -359,10 +428,13 @@ def plan(root, ident, params):
                     raise ValueError("请只选择一种规划方式")
                 spec["program"], spec["planner"] = local_offset(root, spec["goal"], [])
                 planetary.validate(spec["program"])
+    elif state["text_kind"] == "mechanical":
+        spec = mechanical_spec(project, state, params)
+        attempts = len(spec["repairs"]) + 1
     elif state["text_kind"] == "organizer":
         spec = organizer_proposal(root, text, params)
     else:
-        raise ValueError("需要收纳盒或行星齿轮项目")
+        raise ValueError("需要收纳盒、行星齿轮或通用机械项目")
     proposal = dict(
         **spec,
         context_id=state["context_id"],
@@ -390,7 +462,7 @@ def external(project):
     return proposal
 
 
-def verify(project, proposal, root=None):
+def verify(project, proposal, root=None, *, resuming=False):
     if not isinstance(proposal, dict):
         raise ValueError("请先生成计划")
     token = digest({k: v for k, v in proposal.items() if k != "id"})
@@ -399,7 +471,8 @@ def verify(project, proposal, root=None):
         proposal.get("id") != token
         or not path.is_file()
         or digest(C.load(path)) != token
-        or proposal.get("schema") not in ("fdm.organizer.v1", planetary.SCHEMA)
+        or proposal.get("schema")
+        not in ("fdm.organizer.v1", planetary.SCHEMA, mechanical.SCHEMA)
     ):
         raise ValueError("计划无效或已变化")
     if dialogue.conversation(project)["context_id"] != proposal["context_id"]:
@@ -408,6 +481,31 @@ def verify(project, proposal, root=None):
         "workspace", "workflows/pipelines/operators.v3.json"
     ):
         raise ValueError("需要标准模型优化流程")
+    if proposal["schema"] == mechanical.SCHEMA:
+        path = safe(project, "harness/control/" + token + ".json")
+        if path.is_file() and not resuming and C.load(path).get("action") != "resume":
+            raise ValueError("计划已暂停或撤销")
+        state = dialogue.conversation(project)
+        if state["text_kind"] != "mechanical":
+            raise ValueError("机械设计类型不匹配")
+        spec = mechanical_spec(
+            project,
+            state,
+            {
+                k: proposal[k]
+                for k in ("goal", "program", "revision_of", "repairs")
+                if k in proposal
+            },
+        )
+        if (
+            any(proposal.get(k) != v for k, v in spec.items())
+            or proposal.get("dependencies") != spec.get("dependencies")
+            or proposal.get("seconds") != 90
+            or proposal.get("workflow") != "parametric"
+            or proposal.get("attempts") != 1 + len(spec["repairs"])
+        ):
+            raise ValueError("机械验收或授权范围已变化")
+        return
     gear = proposal["schema"] == planetary.SCHEMA
     if (
         proposal.get("seconds") != 90
@@ -472,7 +570,10 @@ def verify(project, proposal, root=None):
 
 def attempt(folder, goal, program, timeout):
     gear = "diameter" in goal
-    (planetary.validate if gear else validate)(program)
+    if "bounds" in goal:
+        mechanical.validate(goal, program)
+    else:
+        (planetary.validate if gear else validate)(program)
     env = {
         k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "LANG") if k in os.environ
     }
@@ -497,6 +598,8 @@ def attempt(folder, goal, program, timeout):
         from ..validators.motion import validate_report
 
         validate_report(goal, report)
+    elif "bounds" in goal:
+        mechanical.validate_report(goal, report)
     elif (
         not isinstance(checks, dict)
         or set(checks) != CHECKS
@@ -535,7 +638,19 @@ def evidence(project, run_id):
         or sha(safe(run, "generate/source.glb")) != hashes["body.glb"]
     ):
         raise ValueError("当前模型与设计证据不一致")
-    return folder, C.load(folder / "record.json")
+    record = C.load(folder / "record.json")
+    if m.get("agent_design", {}).get("schema") == mechanical.SCHEMA:
+        plan = record["plan"]
+        last = record["trace"][-1]
+        mechanical.validate_report(plan["goal"], last)
+        if (
+            not all(last["checks"].values())
+            or plan["id"] != m["agent_design"]["id"]
+            or digest({k: v for k, v in plan.items() if k != "id"}) != plan["id"]
+            or last["hashes"] != {k: hashes[k] for k in FILES[:-1]}
+        ):
+            raise ValueError("机械复测与产物不一致")
+    return folder, record
 
 
 def replay(project, token):
@@ -544,7 +659,87 @@ def replay(project, token):
             return dict(evidence(project, path.parent.name)[1], run_id=path.parent.name)
 
 
+def pipeline_plan(root, ident, run_id):
+    from dataclasses import replace
+    from .run_service import plan_execution
+
+    if not isinstance(run_id, str) or not run_id:
+        raise ValueError("必须指定版本")
+    project = C.project(root, ident)
+    state = dialogue.conversation(project)
+    if state["binding"]["run_id"] != run_id:
+        raise ValueError("请重新选择活动版本")
+    request = plan_execution(root, ident, run_id)
+    plan = dict(
+        schema="fdm.pipeline-task.v1",
+        project=ident,
+        run=run_id,
+        context_id=state["context_id"],
+        baseline=request.base_sha256,
+        until=request.until,
+    )
+    return dict(plan, id=digest(plan)), replace(request, context_id=state["context_id"])
+
+
+def confirm_pipeline(root, ident, plan):
+    if not isinstance(plan, dict):
+        raise ValueError("需要完整流程计划")
+    expected, request = pipeline_plan(root, ident, plan.get("run"))
+    if plan != expected:
+        raise ValueError("流程计划或上下文已变化")
+    dispatch(root, ident, request, True)
+    return dict(id=plan["id"], run_id=request.run, status="stopped_at_gate")
+
+
+def dispatch(root, ident, request, confirmed, on_gate=None):
+    """Only trusted scheduling code can construct a Pipeline execution request."""
+    from . import run_service
+
+    if confirmed is not True:
+        raise ValueError("需要单独确认执行计划")
+    if isinstance(request, run_service.ExecutionRequest):
+        if request.project != ident:
+            raise ValueError("执行项目不一致")
+        return run_service.run_to_gate(root, request, on_gate)
+    return _design(root, ident, request, confirmed)
+
+
 def execute(root, ident, proposal, confirmed):
+    if not isinstance(proposal, dict):
+        raise ValueError("需要完整设计计划")
+    return dispatch(root, ident, proposal, confirmed)
+
+
+def control(root, ident, token, action):
+    """Pause at a worker boundary. Resuming never starts work or approves results."""
+    if (
+        not isinstance(token, str)
+        or not re.fullmatch("[0-9a-f]{64}", token)
+        or action not in ("pause", "resume", "cancel")
+    ):
+        raise ValueError("无效计划控制请求")
+    project = C.project(root, ident)
+    with lock(root):
+        plan_path = safe(project, "harness/plans/" + token + ".json")
+        if not plan_path.is_file() or replay(project, token):
+            raise ValueError("计划不存在或已创建版本")
+        proposal = C.load(plan_path)
+        if digest(proposal) != token or proposal["schema"] != mechanical.SCHEMA:
+            raise ValueError("仅控制已保存的机械计划")
+        path = safe(project, "harness/control/" + token + ".json")
+        current = C.load(path)["action"] if path.is_file() else None
+        if current == "cancel" or (action == "resume" and current != "pause"):
+            raise ValueError("计划已撤销或不在暂停状态")
+        if action == "resume":
+            # Resuming must not silently revive a worker still finishing a paused attempt.
+            with lock(safe(project, "harness")):
+                verify(project, dict(proposal, id=token), root, resuming=True)
+        result = dict(id=token, action=action)
+        C.dump(path, result)
+        return result
+
+
+def _design(root, ident, proposal, confirmed):
     if (
         confirmed is not True
         or not isinstance(proposal, dict)
@@ -574,6 +769,10 @@ def _execute(root, ident, project, proposal):
         verify(project, proposal, root)
     for name in proposal["actions"]:
         if capabilities.check(name)["available"] is not True:
+            if proposal["schema"] == mechanical.SCHEMA:
+                raise ValueError(
+                    f"缺少 {name} 依赖，请安装 fdm-workbench[cad,reference]"
+                )
             raise ValueError(
                 "请安装 fdm-workbench[assembly]"
                 if name.startswith("gear.")
@@ -603,7 +802,15 @@ def _execute(root, ident, project, proposal):
             if "bed" in report["failed"] and "dimensions" not in report["failed"]:
                 break
             tried = [step["program"] for step in trace]
-            if proposal["schema"] == planetary.SCHEMA:
+            if proposal["schema"] == mechanical.SCHEMA:
+                repair = proposal["repairs"][i]
+                if repair["on"] not in report["failed"]:
+                    break
+                report["repair"] = repair["on"]
+                program = repair["program"]
+                with lock(root):
+                    verify(project, proposal, root)
+            elif proposal["schema"] == planetary.SCHEMA:
                 choices = [planetary.program_for(goal)]
                 program = next((p for p in choices if p not in tried), None)
                 if program is None or set(report["failed"]) - {
@@ -634,7 +841,7 @@ def _execute(root, ident, project, proposal):
             if time.monotonic() > deadline:
                 raise ValueError("设计执行超时")
             if report["failed"]:
-                if proposal["schema"] == planetary.SCHEMA:
+                if proposal["schema"] in (planetary.SCHEMA, mechanical.SCHEMA):
                     record["diagnosis_id"] = save_diagnosis(project, record)
                 C.dump(safe(project, "harness/failed/" + token + ".json"), record)
                 return record
@@ -645,7 +852,9 @@ def _execute(root, ident, project, proposal):
 def configure(pipe, record):
     goal = record["plan"]["goal"]
     size = (
-        goal["diameter"]
+        max(record["trace"][-1]["size_mm"])
+        if "bounds" in goal
+        else goal["diameter"]
         if "diameter" in goal
         else max(goal[k] for k in ("width", "depth", "height"))
     )
@@ -708,8 +917,12 @@ def add_commands(sp):
     path.add_argument("project")
     group = path.add_mutually_exclusive_group(required=True)
     group.add_argument("--plan", metavar="PARAMETERS_JSON")
+    group.add_argument("--pipeline-plan", metavar="RUN")
+    group.add_argument("--confirm-pipeline", metavar="PIPELINE_PLAN_JSON")
     group.add_argument("--confirm", metavar="PLAN_JSON")
     group.add_argument("--inspect", metavar="RUN")
+    for action in ("pause", "resume", "cancel"):
+        group.add_argument("--" + action, metavar="PLAN_ID")
     path.add_argument(
         "--paint-blank",
         metavar="BLANK_3MF",
@@ -740,6 +953,18 @@ def command(args):
         data, result = paint(project, args.inspect, Path(args.paint_blank).read_bytes())
         with target.open("xb") as stream:
             stream.write(data)
+    elif args.pipeline_plan:
+        result, _ = pipeline_plan(root, args.project, args.pipeline_plan)
+    elif args.confirm_pipeline:
+        import contextlib
+
+        with contextlib.redirect_stdout(sys.stderr):
+            result = confirm_pipeline(
+                root, args.project, C.load(Path(args.confirm_pipeline))
+            )
+    elif args.pause or args.resume or args.cancel:
+        action = next(k for k in ("pause", "resume", "cancel") if getattr(args, k))
+        result = control(root, args.project, getattr(args, action), action)
     elif args.plan:
         result = plan(root, args.project, C.load(Path(args.plan)))
     elif args.confirm:

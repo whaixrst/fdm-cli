@@ -229,7 +229,7 @@ def view(project, *, root=None, summary=False):
                               'run_dir': '(not created)', 'log_dir': '(not created)'}
         result['next'] = {'action': 'create_run', 'requires_human': False,
                           'reason': 'fdm session ' + state['project'] + ' --new-run'}
-        if design.get('text_kind') in ('organizer','planetary'):
+        if design.get('text_kind') in ('organizer','planetary','mechanical'):
             result['next'] = {'action': 'plan_design', 'requires_human': True,
                               'reason': 'fdm harness ' + state['project'] + ' --plan params.json'}
         if design.get('text_kind') == 'engineering':

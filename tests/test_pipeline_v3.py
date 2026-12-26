@@ -131,6 +131,41 @@ class PipelineV3(unittest.TestCase):
         self.assertTrue((self.project / 'releases/v1.0/analyze/report.json').is_file())
         self.assertTrue((self.project / 'releases/v1.0/review/review.md').is_file())
 
+    def test_harness_pipeline_context(self):
+        from fdm.core import harness, dialogue
+        from uuid import uuid4
+        r = self.new_run()
+        self.approve_source(r)
+        ident = 'testing/sample'
+        plan, request = harness.pipeline_plan(self.root, ident, r.name)
+        dialogue.send(self.root, ident, uuid4().hex, plan['context_id'], '暂停并调整')
+        with self.assertRaisesRegex(ValueError, 'context changed'):
+            harness.dispatch(self.root, ident, request, True)
+        with self.assertRaises(ValueError):
+            harness.confirm_pipeline(self.root, ident, plan)
+        self.assertFalse((r/'analyze/report.json').exists())
+        plan = json.loads(self.cmd('harness', ident, '--pipeline-plan', r.name))
+        path = self.root / 'pipeline-plan.json'
+        cli.dump(path, plan)
+        self.cmd('harness', ident, '--confirm-pipeline', str(path))
+        self.assertTrue((r/'analyze/report.json').exists())
+
+    def test_dispatch_pipeline_to_gate(self):
+        from fdm.core.harness import dispatch
+        from fdm.core.run_service import plan_execution
+        r = self.new_run()
+        self.approve_source(r)
+        req = plan_execution(self.root, 'testing/sample', r.name)
+        with self.assertRaises(ValueError):
+            dispatch(self.root, req.project, req, False)
+        with self.assertRaises(ValueError):
+            dispatch(self.root, 'testing/other', req, True)
+        self.assertFalse((r/'analyze/report.json').exists())
+        dispatch(self.root, req.project, req, True)
+        self.assertTrue((r/'analyze/report.json').exists())
+        with self.assertRaisesRegex(ValueError, 'Run changed'):
+            dispatch(self.root, req.project, req, True)
+
     def test_queued_request_rejects_changed_manifest(self):
         from fdm.core.run_service import plan_execution, run_to_gate
         r = self.new_run()

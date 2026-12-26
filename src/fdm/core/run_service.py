@@ -20,6 +20,7 @@ class ExecutionRequest:
     until: str | None
     retry: bool
     proposal: dict | None
+    context_id: str | None = None
 
 
 def plan_execution(workspace, project_id, run_id, *, retry=False, confirmed_stopped=False,
@@ -56,6 +57,10 @@ def run_to_gate(workspace, request, on_gate=None):
         run, manifest, pipe = get(request, workspace=workspace, verify_inputs=False)[2:]
         if sha(safe(run, 'manifest.json')) != request.base_sha256:
             raise ValueError('Run changed after scheduling; refresh before continuing')
+        if request.context_id is not None:
+            from .dialogue import conversation
+            if conversation(C.project(workspace, request.project))['context_id'] != request.context_id:
+                raise ValueError('Task context changed after scheduling')
         args = SimpleNamespace(project=request.project, run=request.run,
                                retry=request.retry, until=request.until)
         if request.proposal is not None:

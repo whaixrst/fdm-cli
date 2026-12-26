@@ -118,6 +118,20 @@ class WebDashboard(unittest.TestCase):
         self.post_json('/api/new-run', {'project':project})
         self.assertEqual(self.post_json('/api/delivery',data)[0],400)
 
+    def test_mechanical_plan_confirmation(self):
+        from test_mechanical import sample
+        code, created = self.post_json('/api/projects', dict(route='text', title='Test', name='joint',
+            text_kind='mechanical', brief='旋转零件'))
+        self.assertEqual(code, 200)
+        ident = created['project']
+        code, plan = self.post_json('/api/design-plan', dict(project=ident, params=sample()))
+        self.assertEqual(code, 200)
+        self.assertEqual(plan['actions'], ['csg.build', 'csg.measure', 'csg.rotate'])
+        self.assertEqual(json.loads(self.request('/api/design-external?project=misc/joint')[1]), plan)
+        for payload in [dict(plan=plan), dict(plan=dict(plan, checks=[]), confirmed=True)]:
+            self.assertEqual(self.post_json('/api/design-execute', dict(project=ident, **payload))[0], 400)
+        self.assertFalse(list((C.project(self.root, ident) / 'runs').iterdir()))
+
     def test_design_plan_requires_separate_confirmation(self):
         code, created = self.post_json('/api/projects', dict(route='text', title='Desk', name='desk',
             text_kind='organizer', brief='宽180毫米两个隔层'))

@@ -4,7 +4,7 @@
 
 ## 发现与授权
 
-`core/capabilities.py::discover` 对应 capability 命令和 GET /api/capabilities。依赖探测仅检查模块或路径，null 表示仍需确认配置。五条路线的七阶段描述供规划使用。参数化收纳盒和非圆行星齿轮接入设计执行器，其余生产路径继续由冻结 Pipeline 管理。`core/capabilities.py::invoke` 区分 pipeline 与 design 权限。旧适配器的恢复、超时和提交状态仍由 `adapters/registry.py::run_adapter` 和原流程负责。
+`core/capabilities.py::discover` 对应 capability 命令和 GET /api/capabilities。依赖探测仅检查模块或路径，null 表示仍需确认配置。五条路线的七阶段描述供规划使用。参数化收纳盒、非圆行星齿轮和[通用机械装配](mechanical.md)接入设计执行器，其余生产路径继续由冻结 Pipeline 管理。`core/capabilities.py::invoke` 区分 pipeline 与 design 权限。旧适配器的恢复、超时和提交状态仍由 `adapters/registry.py::run_adapter` 和原流程负责。
 
 `core/harness.py::plan` 获取当前对话、活动版本和设计摘要。规则、外部程序或本地模型只提出初稿。harness/plans 存放按摘要寻址的计划，harness/external.json 指向最新外部提案。Web 读取和执行都需要最新上下文。POST /api/design-execute 必须携带完整计划与单独确认。对话、模型和工具目录都不授予执行权限。
 

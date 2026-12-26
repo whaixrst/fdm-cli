@@ -6,6 +6,11 @@
 
 | 任务 | 首查代码 | 回归入口 |
 | --- | --- | --- |
+| [通用设计与旧流程调度](flows/mechanical.md) | `core/harness.py::dispatch` | `tests/test_pipeline_v3.py::test_dispatch_pipeline_to_gate` |
+| [流程任务上下文变化](flows/mechanical.md) | `core/harness.py::pipeline_plan` | `tests/test_pipeline_v3.py::test_harness_pipeline_context` |
+| [机械零件建模和修订](flows/mechanical.md) | `core/harness.py::mechanical_spec` | `tests/test_mechanical.py::test_budget_and_revision` |
+| [旋转间隙与导出复测](flows/mechanical.md) | `validators/mechanical.py::rotate` | `tests/test_mechanical.py::test_repair` |
+| [暂停和撤销机械计划](flows/mechanical.md) | `core/harness.py::control` | `tests/test_mechanical.py::test_control` |
 | [M4 统一交付与归档等级](flows/manufacturing-delivery.md) | `core/delivery.py::inspect` | `tests/test_delivery.py::test_archive_and_tamper` |
 | [打印方向与诊断切片](flows/manufacturing-delivery.md) | `core/delivery.py::diagnose` | `tests/test_delivery.py::test_diagnostic_never_overwrites_a_newer_baseline` |
 | [已拆件排盘建议](flows/manufacturing-delivery.md) | `slicing/preflight.py::assembly_layout` | `tests/test_web_dashboard.py::test_delivery_assembly_layout_uses_verified_parts` |

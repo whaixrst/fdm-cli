@@ -165,8 +165,14 @@ def context(workspace, project):
     result['delivery_tools'] = [check(name) for name in DELIVERY]
     result['guidance'] = state['guidance']
     result['design_workflow'] = workflows()[state['guidance']['workflow']]
-    if design.get('text_kind') in ('organizer','planetary'):
+    if design.get('text_kind') in ('organizer','planetary','mechanical'):
         result['design_tools'] = [check(name) for name in (('gear.envelope','gear.carrier','gear.color','gear.motion') if design['text_kind']=='planetary' else ('solid.build', 'solid.measure'))]
+        if design['text_kind'] == 'mechanical':
+            from .mechanical import TOOLS
+            from .harness import design_inputs
+            if result['binding']['run_id']:
+                result['design_inputs'] = design_inputs(project, result['binding']['run_id'])
+            result['design_tools'] = [check(name) for name in TOOLS]
         result['design_id'] = state.get('agent_design')
         failure=safe(project,'harness/latest-failure.json')
         if failure.is_file():

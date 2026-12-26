@@ -21,7 +21,7 @@ def plan(a):
     p=C.project(w,a.project)
     d=C.load(p/'design.json')
     from .dialogue import cad_blocked
-    if d.get('text_kind') in ('engineering', 'organizer', 'planetary'):
+    if d.get('text_kind') in ('engineering', 'organizer', 'planetary', 'mechanical'):
         from .session import ensure
         if (active := ensure(p, persist=False).get('active_run')):
             from .runtime import load_run

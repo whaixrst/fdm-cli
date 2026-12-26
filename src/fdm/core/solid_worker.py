@@ -57,6 +57,20 @@ def main():
         resource.setrlimit(resource.RLIMIT_FSIZE, (32 << 20, 32 << 20))
     data = json.load(sys.stdin)
     folder = Path.cwd()
+    if "bounds" in data["goal"]:
+        from . import mechanical
+        from ..validators.mechanical import measure as inspect, rotate
+
+        goal, program = data["goal"], data["program"]
+        mechanical.validate(goal, program)
+        invoke("csg.build", "design", lambda: mechanical.build(folder, program))
+        report = invoke("csg.measure", "design", lambda: inspect(folder, goal))
+        if "rotation" in goal:
+            motion = invoke("csg.rotate", "design", lambda: rotate(folder, goal))
+            report.update(motion)
+            report["checks"]["motion"] = motion["first_failure"] is None
+        (folder / "report.json").write_text(json.dumps(report, allow_nan=False))
+        return
     if "diameter" in data["goal"]:
         from .planetary import build as gears
         from ..validators.motion import measure as motion

@@ -73,6 +73,10 @@ def compare(folder, vertices, faces, refs, *, registered):
         result[name] = {'iou': round(float(overlap.sum()/(projected | ref).sum()), 5),
                         'missing_pixels': int((ref & ~projected).sum()),
                         'extra_pixels': int((projected & ~ref).sum())}
+        for kind, pixels in (("missing", ref & ~projected), ("extra", projected & ~ref)):
+            y, x = np.where(pixels)
+            if len(x):
+                result[name][kind+"_box"] = [int(x.min()), int(y.min()), int(x.max()+1), int(y.max()+1)]
         diff = np.full((SIZE, SIZE, 3), 242, dtype=np.uint8)
         diff[ref] = [215, 76, 58]
         diff[projected] = [18, 145, 158]

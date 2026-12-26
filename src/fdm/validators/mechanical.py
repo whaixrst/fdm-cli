@@ -97,3 +97,42 @@ def rotate(folder, goal):
     return dict(
         samples=steps + 1, minimum_mm=minimum, first_failure=next(iter(failures), None)
     )
+
+
+def translate(folder, goal):
+    """Sample a rigid stroke. Only a named snap partner may overlap in transit."""
+    parts = solids(folder)
+    index, *delta, gap = goal["slide"]
+    snap = goal.get("snap")
+    steps = math.ceil(math.hypot(*delta) * 2)
+    peak = 0.0
+    first = None
+    minimum = math.inf
+    for i in range(steps + 1):
+        pose = parts[index].translate(tuple(x * i / steps for x in delta))
+        for j, part in enumerate(parts):
+            if j == index:
+                continue
+            if snap and j == snap[0] and 0 < i < steps:
+                volume = pose.intersect(part).Volume()
+                if not math.isfinite(volume):
+                    raise ValueError("无法测量干涉体积")
+                peak = max(volume, peak)
+                if volume > snap[2] and first is None:
+                    first = dict(step=i, other=j, overlap_mm3=volume)
+                continue
+            distance = pose.distance(part)
+            if not math.isfinite(distance):
+                raise ValueError("无法测量滑动间隙")
+            minimum = min(minimum, distance)
+            if distance + 1e-6 < gap and first is None:
+                first = dict(step=i, other=j, gap_mm=distance)
+    if snap and peak < snap[1] and first is None:
+        first = dict(other=snap[0], peak_mm3=peak)
+    return dict(
+        samples=steps + 1,
+        minimum_mm=minimum,
+        peak_mm3=peak,
+        first_failure=first,
+        passed=first is None,
+    )

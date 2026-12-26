@@ -64,6 +64,36 @@ TOOLS = {
     ),
     "recolor": ("按区域配色", ["numpy", "PIL"], "3MF", "verify_color_result"),
     "assembly": ("装配拆分", ["trimesh", "manifold3d"], "parts", "pipeline"),
+    "mesh.drill": (
+        "平板加厚和双通孔",
+        ["manifold3d", "trimesh"],
+        "GLB",
+        "protected_volume",
+    ),
+    "visual.mount": (
+        "精确双孔底座",
+        ["manifold3d", "trimesh"],
+        "GLB",
+        "joint_and_holes",
+    ),
+    "visual.color": (
+        "按参考方向投影配色并回读",
+        ["trimesh", "PIL", "skimage"],
+        "GLB",
+        "face_colors",
+    ),
+    "visual.build": (
+        "按冻结参考图生成轮廓候选",
+        ["trimesh", "PIL", "skimage"],
+        "GLB",
+        "visual.compare",
+    ),
+    "visual.compare": (
+        "多方向轮廓复测与差异定位",
+        ["trimesh", "PIL", "skimage"],
+        "views",
+        "per_view_iou",
+    ),
     "silhouette": ("轮廓建模", ["trimesh", "PIL", "skimage"], "GLB", "pipeline"),
     "blender": ("网格处理", ["exe:blender"], "mesh", "pipeline"),
     "bambu": ("切片", ["exe:bambu-studio"], "3MF", "verify_slice_evidence"),
@@ -89,6 +119,7 @@ TOOLS = {
         "checks",
         "all_true",
     ),
+    "csg.translate": ("滑动间隙和卡扣瞬时干涉", ["cadquery"], "samples", "translation"),
     "csg.rotate": ("绕竖轴采样最小间距", ["cadquery"], "samples", "motion"),
     "solid.build": (
         "受限实体程序建模",
@@ -124,7 +155,7 @@ def describe(name):
             effects=effects,
             recovery="recheck baseline",
         )
-    design = name.startswith(("solid.", "gear.", "csg."))
+    design = name.startswith(("solid.", "gear.", "csg.", "visual.", "mesh."))
     return dict(
         id=name,
         version=1,
@@ -139,6 +170,12 @@ def describe(name):
                 "csg.build": "fdm.csg.v1",
                 "csg.measure": "goal + STEP/STL/GLB",
                 "csg.rotate": "rotation + STEP",
+                "csg.translate": "slide + STEP",
+                "visual.build": "fdm.visual.v1",
+                "visual.compare": "frozen masks + GLB",
+                "visual.color": "frozen views + GLB + palette",
+                "visual.mount": "appearance + base",
+                "mesh.drill": "selected surface + hole dimensions",
                 "solid.build": "box-program.v1",
                 "solid.measure": "goal + STEP/STL/GLB",
             }.get(name, "AdapterContext")
@@ -180,7 +217,20 @@ def describe(name):
             else dict(
                 type="object", required=["goal", "body.step", "body.stl", "body.glb"]
             )
-            if name in ("csg.measure", "csg.rotate")
+            if name in ("csg.measure", "csg.rotate", "csg.translate")
+            else dict(
+                type="object",
+                required=["selection", "source.glb", "diameter", "pitch", "thickness"],
+            )
+            if name == "mesh.drill"
+            else dict(type="object", required=["source.glb", "base"], units="mm")
+            if name == "visual.mount"
+            else dict(type="object", required=["views", "source.glb", "palette"])
+            if name == "visual.color"
+            else dict(type="object", required=["views", "source.glb", "min_iou"])
+            if name == "visual.compare"
+            else dict(type="object", required=["views", "depth", "min_iou"])
+            if name.startswith("visual.")
             else dict(type="AdapterContext", options="frozen pipeline stage")
         ),
         outputs=output,
@@ -218,17 +268,19 @@ def invoke(name, permission, action):
     if permission != info["permission"]:
         raise ValueError("当前授权不能调用此能力")
     if permission == "design" and check(name)["available"] is not True:
+        if name in ("visual.mount", "mesh.drill"):
+            raise ValueError("请安装 fdm-workbench[assembly]")
         raise ValueError("请安装 fdm-workbench[cad,reference]")
     return action()
 
 
 def workflows():
     routes = {
-        "generative": ["comfy", "silhouette"],
+        "generative": ["comfy", "silhouette", "visual.build"],
         "parametric": ["csg.build", "solid.build", "cad", "gear.envelope"],
-        "colorization": ["recolor", "gear.color"],
-        "modification": ["blender", "assembly", "gear.carrier"],
-        "hybrid": ["cad", "blender", "recolor"],
+        "colorization": ["recolor", "gear.color", "visual.color"],
+        "modification": ["blender", "assembly", "gear.carrier", "mesh.drill"],
+        "hybrid": ["cad", "blender", "recolor", "visual.build", "visual.mount"],
     }
 
     def phase(name, inputs, output, allowed, gate, failure="stop"):
@@ -252,8 +304,16 @@ def workflows():
                 "verification",
                 "candidate",
                 "checks",
-                ["solid.measure", "gear.motion", "csg.measure", "csg.rotate"]
+                [
+                    "solid.measure",
+                    "gear.motion",
+                    "csg.measure",
+                    "csg.rotate",
+                    "csg.translate",
+                ]
                 if key == "parametric"
+                else ["visual.compare", "dfam"]
+                if key in ("generative", "hybrid")
                 else ["dfam"],
                 "all checks and human review",
                 "return to modeling",

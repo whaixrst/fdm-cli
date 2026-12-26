@@ -69,6 +69,12 @@ def main():
             motion = invoke("csg.rotate", "design", lambda: rotate(folder, goal))
             report.update(motion)
             report["checks"]["motion"] = motion["first_failure"] is None
+        if "slide" in goal:
+            from ..validators.mechanical import translate
+
+            result = invoke("csg.translate", "design", lambda: translate(folder, goal))
+            report["translation"] = result
+            report["checks"]["translation"] = result["passed"]
         (folder / "report.json").write_text(json.dumps(report, allow_nan=False))
         return
     if "diameter" in data["goal"]:

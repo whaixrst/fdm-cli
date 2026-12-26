@@ -48,3 +48,25 @@ S0 基线 c3b36ec 上的 S1 工作区，macOS、CadQuery 2.6.1、独立临时工
 - H2～H6 覆盖不合法程序、工具缺失、无授权、目标降级、缺少测量值、非有限值和条件修订。见 `tests/test_mechanical.py::test_budget_and_revision`、`tests/test_mechanical.py::test_tool_selection_and_missing_dependency` 与 R001。
 - H7 在真实 CAD 用例中把角度改为 120°，列出可复用指令和失效阶段，替换 STEP 后拒绝执行。见 `tests/test_mechanical.py::test_repair`。
 - H8 覆盖暂停、解除暂停、运行期间撤销、轮次限制、失败保留旧状态和成功重放。撤销时序用工作进程替身触发，见 `tests/test_mechanical.py::test_control`。恢复后需重新确认并从头计算，不提供进程中途快照。
+
+### R003 C1 双视图与颜色修正，部分验收
+
+基线 e2f83bf 上的 S2 工作区，临时项目，外部 Codex 规划、内置轮廓建模、Chrome。使用 96 × 96 的合成熊猫轮廓，未取得花花真实配准图。测试授权限设计计算、采用候选和建立待审子版本。未执行人工审批、切片或打印。
+
+- [重建计划示例](../candidates.md)的前侧双视图，初始厚度比例 0.14，最低 IoU 0.90。正面 0.97242，左侧 0.30793，不合格后自动多向求交，两面分别达到 0.97242 和 0.97440。候选 d8c1236faf2b。真实算法回归见 `tests/test_visual_plan.py::test_visual_retry`，另测过期、失败保留、无确认和重放。
+- 黑白色板。根据多向投影修订正面初稿 4562 个面，28690 个面无正向有效采样，使用首色。Chrome 读取计划、采用候选、点选一面改黑、预览、新建待审版本。重新读取 dc2b0960 和 e9d1cc27，52512 面中仅 1 面变色，顶点及面序零差异。见 `tests/test_visual_plan.py::test_visual_paint_and_selected_revision`。
+- 这些数据验证几何、投影和版本隔离。缺少真实花花参考图、用户外观验收、背面可见性与多色工程核验。实物和外观结论保持未验。恢复条件为取得已对齐的正面和侧面透明 PNG，按实际色板重跑并提交用户核对。仅有两方向时需标明未观察区域。
+
+### R004 C2、C3 与通用机械复测
+
+同 R003 工作区，真实 CLI 与 CadQuery。对外宽 180 mm、两格的收纳盒故意删除一条切除指令，首轮 cells 失败，按原目标重算后 6 项通过，版本 6f789f29。直径 110 mm 蓝黄非圆行星轮用 15 齿、初始偏移 0.03 mm，首轮 clearance 失败，重算扫掠包络后 10 项通过，版本 995ff1d5。两者均停在 awaiting_review。复现见 `tests/test_harness.py::test_repair_then_human_review` 和 `tests/test_planetary.py::test_motion_repair`。
+
+另测 `tests/test_mechanical.py::test_slide_and_snap_interference`。10 mm 行程无障碍时通过，增加挡块后普通滑动失败，指定卡扣配对件后峰值相交体积 0.5 mm³ 在 0.45～0.55 mm³ 范围内通过，收紧上限到 0.1 mm³ 后拒绝。只验证刚体采样，无材料或物理性能结论。
+
+### R005 C4 平板局部修改与保护
+
+同 R003 工作区，真实 Trimesh、Manifold 和 Chrome。手动导入无材质 100 × 6 × 40 长方体，指定每单位 1 mm，选完整顶面。回归 `tests/test_spatial.py::test_plate_holes` 验证直径 4 mm、孔距 99 mm 超界时不创建版本，孔距 60 mm、加厚 1 mm 后通过。Chrome 读取已绑定顶面消息，预览原版和候选，创建待审子版本 12f2b284 并回看父版本。复测厚度 7 mm，双通孔且为单个封闭体，差集验证孔外材料。错版请求另见 `tests/test_spatial.py::test_spatial_diameter_and_stale_confirmation`。尚未覆盖带纹理和任意曲面的几何改造。
+
+### R006 C5 混合外形与安装底座
+
+同 R003 工作区和合成外形。外部 Agent 指定画幅 100 mm、底座 92 × 57 × 5 mm、孔径 4 mm。孔距 40 mm 时因两孔与外观投影冲突而阻断，重提 78 mm 孔距并重新确认后得到候选 057d41305c19。连接交集约 208.917 mm³，双孔通畅、实体连通、外观未被切除。Chrome 查看了底座及候选。复现见 `tests/test_visual_plan.py::test_hybrid_base`。此范围只覆盖几何连接，实际安装和强度未验。

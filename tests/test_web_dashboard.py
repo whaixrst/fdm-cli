@@ -221,6 +221,22 @@ class WebDashboard(unittest.TestCase):
                 self.assertEqual(pipe['stages']['generate']['kind'], 'comfy')
         self.assertEqual((self.project/'pipeline.json').read_bytes(), original)
 
+    def test_visual_plan_http(self):
+        from test_candidates import EXTRAS, reference_fixture
+        if not EXTRAS:
+            self.skipTest('Requires reference extras')
+        reference_fixture(self.project / 'references/original')
+        fields = dict(project='panda/huahua', params=dict(views=['front','left'],depth=.15,min_iou=.9))
+        code, plan = self.post_json('/api/design-plan',fields)
+        self.assertEqual(code,200)
+        payload = dict(project=fields["project"],plan=plan,confirmed=True)
+        self.assertEqual(self.post_json('/api/design-execute',payload,token=False)[0],403)
+        self.assertEqual(self.post_json('/api/design-execute',dict(payload,confirmed=False))[0],400)
+        code,result=self.post_json('/api/design-execute',payload)
+        self.assertEqual(code,200)
+        self.assertEqual(result["status"],"candidate")
+        self.assertEqual(len(result["trace"]),2)
+
     def test_reference_candidate_creation_preview_and_selection(self):
         from test_candidates import EXTRAS, reference_fixture
         if not EXTRAS:

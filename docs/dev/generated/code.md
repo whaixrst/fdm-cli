@@ -166,7 +166,7 @@
 - [src/fdm/core/diagnostics.py](../../../src/fdm/core/diagnostics.py) · `_message, error_fields, Session, Session.__init__, Session._activate, Session.close, Session.filename, Session._path, Session._warn, Session._write, Session.bind, Session.emit, invocation, event, bind_run, stage_scope`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.log_policy`
 - [src/fdm/core/dialogue.py](../../../src/fdm/core/dialogue.py) · `clean_text, intent, cad_blocked, _path, _messages, _hash, _baseline, conversation, _append, seed, send, context, command, register`
-  - 导入 `fdm.core.artifact, fdm.core.assistant, fdm.core.cad, fdm.core.candidates, fdm.core.capabilities, fdm.core.changes, fdm.core.common, fdm.core.harness, fdm.core.mechanical, fdm.core.project, fdm.core.runtime, fdm.core.selection, fdm.core.session, fdm.core.v3`
+  - 导入 `fdm.core.artifact, fdm.core.assistant, fdm.core.cad, fdm.core.candidates, fdm.core.capabilities, fdm.core.changes, fdm.core.common, fdm.core.harness, fdm.core.mechanical, fdm.core.project, fdm.core.runtime, fdm.core.selection, fdm.core.session, fdm.core.v3, fdm.core.visual_plan`
 - [src/fdm/core/execution.py](../../../src/fdm/core/execution.py) · `execute, import_artifacts, approve`
   - 导入 `fdm.adapters.registry, fdm.core.artifact, fdm.core.assistant, fdm.core.changes, fdm.core.common, fdm.core.delivery_policy, fdm.core.diagnostics, fdm.core.pipeline_refresh, fdm.core.run_policy, fdm.core.run_view, fdm.core.runtime, fdm.core.stage_transactions, fdm.core.v3, fdm.regions, fdm.slicing.package_receipt, fdm.validators.frozen_evidence, fdm.validators.structure`
 - [src/fdm/core/gear_handoff.py](../../../src/fdm/core/gear_handoff.py) · `matching_slots, check_placement, paint`
@@ -174,7 +174,7 @@
 - [src/fdm/core/geometry_repair.py](../../../src/fdm/core/geometry_repair.py) · `_glb_files, default_repaired_source, candidate_source, source_digest, _history_digests, _repair_chain_sources, repaired_source_info, _validate_glb, _manufacture_open, _require_manual_plan, _source_digest, submit_repaired_source, confirm_repair`
   - 导入 `fdm.core.artifact, fdm.core.changes, fdm.core.common, fdm.core.execution, fdm.core.pipeline_refresh, fdm.core.run_update, fdm.core.run_view, fdm.core.runtime, fdm.core.session`
 - [src/fdm/core/harness.py](../../../src/fdm/core/harness.py) · `digest, goal_from, compile_box, assemble_box, suggest, organizer_proposal, diagnosis, save_diagnosis, local_offset, redesign, paint_plan, design_inputs, mechanical_spec, plan, external, verify, attempt, evidence, replay, pipeline_plan, confirm_pipeline, dispatch, execute, control, _design, _execute, configure, stage, add_commands, command`
-  - 导入 `fdm.core.artifact, fdm.core.assistant, fdm.core.capabilities, fdm.core.changes, fdm.core.common, fdm.core.delivery, fdm.core.dialogue, fdm.core.gear_handoff, fdm.core.mechanical, fdm.core.planetary, fdm.core.project, fdm.core.run_service, fdm.core.runtime, fdm.core.selection, fdm.core.session, fdm.core.solid_worker, fdm.core.templates, fdm.validators.motion`
+  - 导入 `fdm.core.artifact, fdm.core.assistant, fdm.core.capabilities, fdm.core.changes, fdm.core.common, fdm.core.delivery, fdm.core.dialogue, fdm.core.gear_handoff, fdm.core.mechanical, fdm.core.planetary, fdm.core.project, fdm.core.run_service, fdm.core.runtime, fdm.core.selection, fdm.core.session, fdm.core.solid_worker, fdm.core.templates, fdm.core.visual_plan, fdm.validators.motion`
 - [src/fdm/core/locations.py](../../../src/fdm/core/locations.py) · `preferences, settings, projects_dir, owner, validate_workspace, startup, absolute, configure`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.runtime, fdm.core.workspace`
 - [src/fdm/core/log_policy.py](../../../src/fdm/core/log_policy.py) · `LogPolicy, LogPolicy.from_config, active_marker, mark_active, prune_directory, append_segment, rotate_process, log_directories, prune_command`
@@ -182,6 +182,8 @@
 - [src/fdm/core/mechanical.py](../../../src/fdm/core/mechanical.py) · `vector, validate, contract, build, validate_report`
 - [src/fdm/core/metrics.py](../../../src/fdm/core/metrics.py) · `_events, _label, summarize, metrics_command`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.log_policy`
+- [src/fdm/core/mount.py](../../../src/fdm/core/mount.py) · `validate, drill, reread, combine, modify, modified_size`
+  - 导入 `fdm.adapters.silhouette, fdm.core.selection, fdm.validators.appearance`
 - [src/fdm/core/pipeline.py](../../../src/fdm/core/pipeline.py) · `stage, pipeline_filename, default_pipeline, standard_recolor, install_templates, pipeline, resolved_pipeline, equal_size_option, validate_pipeline, snapshot`
   - 导入 `fdm.adapters.base, fdm.adapters.comfyui.registry, fdm.core.artifact, fdm.core.common, fdm.core.references, fdm.core.runtime, fdm.core.templates, fdm.core.v3`
 - [src/fdm/core/pipeline_refresh.py](../../../src/fdm/core/pipeline_refresh.py) · `_pipeline_for_refresh, write_refreshed_snapshot, _changed_stages, _refresh_locked, refresh_run_pipeline_locked, refresh_run_pipeline, refresh_run_pipeline_if_needed`
@@ -209,7 +211,7 @@
 - [src/fdm/core/runtime.py](../../../src/fdm/core/runtime.py) · `WorkspaceLocked, now, read_run, load_run, get, lock, config, ctx, expand, location, save`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.diagnostics, fdm.core.locations, fdm.core.log_policy, fdm.core.run_update, fdm.core.session`
 - [src/fdm/core/selection.py](../../../src/fdm/core/selection.py) · `reducer_surface, geometry_surface, load_surface, resolve, save_selection, read_selection, component`
-  - 导入 `fdm.core.artifact, fdm.core.cad, fdm.core.common, fdm.core.dialogue, fdm.core.planetary, fdm.core.runtime, fdm.core.surface, fdm.recolor, fdm.regions, fdm.validators.appearance`
+  - 导入 `fdm.adapters.silhouette, fdm.core.artifact, fdm.core.cad, fdm.core.common, fdm.core.dialogue, fdm.core.planetary, fdm.core.runtime, fdm.core.surface, fdm.core.visual_color, fdm.recolor, fdm.regions, fdm.validators.appearance`
 - [src/fdm/core/session.py](../../../src/fdm/core/session.py) · `now, paths, runs, ensure, append_event, events, project_update, select_run, record_new_run, record_run_state, view, print_session, command, add_commands`
   - 导入 `fdm.core.artifact, fdm.core.capabilities, fdm.core.common, fdm.core.diagnostics, fdm.core.dialogue, fdm.core.execution, fdm.core.geometry_repair, fdm.core.pipeline, fdm.core.project, fdm.core.run_policy, fdm.core.run_view, fdm.core.runtime, fdm.core.v3`
 - [src/fdm/core/smoke.py](../../../src/fdm/core/smoke.py) · `smoke`
@@ -217,7 +219,7 @@
 - [src/fdm/core/solid_worker.py](../../../src/fdm/core/solid_worker.py) · `validate, build, main`
   - 导入 `fdm.core.capabilities, fdm.core.mechanical, fdm.core.planetary, fdm.validators.mechanical, fdm.validators.motion, fdm.validators.organizer`
 - [src/fdm/core/spatial.py](../../../src/fdm/core/spatial.py) · `model, diameter_change, paint_change, smooth_change, _candidate, preview, stage_mesh, apply`
-  - 导入 `fdm.adapters.recolor, fdm.adapters.silhouette, fdm.core.artifact, fdm.core.cad, fdm.core.common, fdm.core.dialogue, fdm.core.execution, fdm.core.project, fdm.core.runtime, fdm.core.selection, fdm.core.session, fdm.core.surface, fdm.regions, fdm.validators.appearance`
+  - 导入 `fdm.adapters.recolor, fdm.adapters.silhouette, fdm.core.artifact, fdm.core.cad, fdm.core.capabilities, fdm.core.common, fdm.core.dialogue, fdm.core.execution, fdm.core.mount, fdm.core.project, fdm.core.runtime, fdm.core.selection, fdm.core.session, fdm.core.surface, fdm.core.visual_color, fdm.regions, fdm.validators.appearance`
 - [src/fdm/core/stage_transactions.py](../../../src/fdm/core/stage_transactions.py) · `_clear_outputs, _recover, _stage_entries, recover_transactions, pending_transactions, commit_stage`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.diagnostics, fdm.core.runtime`
 - [src/fdm/core/surface.py](../../../src/fdm/core/surface.py) · `surface_glb, paint_points`
@@ -227,6 +229,10 @@
   - 导入 `fdm.adapters.base, fdm.adapters.registry, fdm.core.artifact, fdm.core.common, fdm.core.delivery_policy, fdm.core.templates, fdm.slicing.package_receipt, fdm.slicing.provenance, fdm.validators.quality, fdm.validators.structure`
 - [src/fdm/core/versions.py](../../../src/fdm/core/versions.py) · `_directory, _inventory, _read, read_version, summary, save_version, list_versions, restore_version, fork_version, command, register`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.delivery_policy, fdm.core.project, fdm.core.runtime, fdm.core.session, fdm.core.stage_transactions, fdm.core.v3, fdm.validators.frozen_evidence, fdm.validators.structure`
+- [src/fdm/core/visual_color.py](../../../src/fdm/core/visual_color.py) · `validate, decode, project, revise`
+  - 导入 `fdm.adapters.silhouette, fdm.core.artifact, fdm.core.candidates, fdm.core.common, fdm.core.runtime, fdm.core.surface`
+- [src/fdm/core/visual_plan.py](../../../src/fdm/core/visual_plan.py) · `proposal, verify, failure, execute`
+  - 导入 `fdm.adapters.base, fdm.adapters.registry, fdm.adapters.silhouette, fdm.core.artifact, fdm.core.candidates, fdm.core.capabilities, fdm.core.common, fdm.core.dialogue, fdm.core.harness, fdm.core.mount, fdm.core.runtime, fdm.core.visual_color, fdm.validators.appearance`
 - [src/fdm/core/workflow_commands.py](../../../src/fdm/core/workflow_commands.py) · `output, inspect, register, list_workflows, show, check, bind, add_commands`
   - 导入 `fdm.adapters.comfyui.compatibility, fdm.adapters.comfyui.registry, fdm.core.artifact, fdm.core.common, fdm.core.diagnostics, fdm.core.pipeline, fdm.core.runtime, fdm.core.v3`
 - [src/fdm/core/workspace.py](../../../src/fdm/core/workspace.py) · `init, doctor`
@@ -286,7 +292,7 @@
   - 导入 `fdm.adapters.assembly, fdm.adapters.recolor, fdm.core.artifact, fdm.core.common, fdm.core.delivery_policy, fdm.core.diagnostics, fdm.core.runtime, fdm.core.stage_transactions, fdm.core.v3, fdm.slicing.evidence, fdm.slicing.package_receipt, fdm.slicing.provenance, fdm.validators.frozen_evidence, fdm.validators.structure`
 - [src/fdm/validators/geometry.py](../../../src/fdm/validators/geometry.py) · `point, triangle, model_triangles, stl_triangles, has_extrusion`
   - 导入 `fdm.slicing.motion`
-- [src/fdm/validators/mechanical.py](../../../src/fdm/validators/mechanical.py) · `solids, bounds, probe, measure, rotate`
+- [src/fdm/validators/mechanical.py](../../../src/fdm/validators/mechanical.py) · `solids, bounds, probe, measure, rotate, translate`
 - [src/fdm/validators/motion.py](../../../src/fdm/validators/motion.py) · `read_parts, measure, validate_report`
   - 导入 `fdm.core.carrier, fdm.core.planetary`
 - [src/fdm/validators/organizer.py](../../../src/fdm/validators/organizer.py) · `measure`
@@ -431,6 +437,7 @@
   - `Mechanical.test_control`
   - `Mechanical.test_budget_and_revision`
   - `Mechanical.test_tool_selection_and_missing_dependency`
+  - `Mechanical.test_slide_and_snap_interference`
 - [tests/test_metrics.py](../../../tests/test_metrics.py)
   - `Metrics.test_conflict_failure_and_retry`
   - `Metrics.test_rotated_partial_and_old_records`
@@ -550,6 +557,7 @@
   - `Spatial.test_spatial_diameter_and_stale_confirmation`
   - `Spatial.test_spatial_paint`
   - `Spatial.test_spatial_smoothing`
+  - `Spatial.test_plate_holes`
 - [tests/test_stage_transactions.py](../../../tests/test_stage_transactions.py)
   - `StageTransactions.test_failed_second_copy_has_no_visible_files_and_can_retry`
   - `StageTransactions.test_retry_after_directory_rename_before_manifest_is_idempotent`
@@ -572,6 +580,12 @@
   - `Versions.test_reject_unconfirmed_stale_and_interrupted_copy`
   - `Versions.test_tampered_snapshot_never_selected_or_overwritten`
   - `Versions.test_v2_checkpoint`
+- [tests/test_visual_plan.py](../../../tests/test_visual_plan.py)
+  - `VisualPlan.test_visual_stale`
+  - `VisualPlan.test_visual_retry`
+  - `VisualPlan.test_visual_blocked`
+  - `VisualPlan.test_visual_paint_and_selected_revision`
+  - `VisualPlan.test_hybrid_base`
 - [tests/test_web_dashboard.py](../../../tests/test_web_dashboard.py)
   - `PNGValidation.test_valid_png_dimensions`
   - `PNGValidation.test_bad_signature_size_crc_and_trailing_data`
@@ -581,6 +595,7 @@
   - `WebDashboard.test_web_setup_outside_workspace_and_switch`
   - `WebDashboard.test_web_setup_rejects_unsafe_or_busy_directory`
   - `WebDashboard.test_web_project_creation_and_snapshot_selection`
+  - `WebDashboard.test_visual_plan_http`
   - `WebDashboard.test_reference_candidate_creation_preview_and_selection`
   - `WebDashboard.test_assembly_inspect_and_fork`
   - `WebDashboard.test_delivery_assembly_layout_uses_verified_parts`

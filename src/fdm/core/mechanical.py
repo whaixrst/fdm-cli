@@ -1,7 +1,7 @@
 """Bounded CSG for independent solids. Coordinates and lengths are millimetres."""
 
 SCHEMA = "fdm.csg.v1"
-TOOLS = ["csg.build", "csg.measure", "csg.rotate"]
+TOOLS = ["csg.build", "csg.measure", "csg.rotate", "csg.translate"]
 
 
 def vector(row, length, low=-500, high=500):
@@ -15,7 +15,7 @@ def vector(row, length, low=-500, high=500):
 def validate(goal, program):
     if (
         not isinstance(goal, dict)
-        or set(goal) - {"bounds", "bed", "probes", "rotation"}
+        or set(goal) - {"bounds", "bed", "probes", "rotation", "slide", "snap"}
         or not vector(goal.get("bed"), 3, 1, 2000)
         or not isinstance(program, list)
         or not 1 <= len(program) <= 8
@@ -54,6 +54,29 @@ def validate(goal, program):
             or min(row[-2:]) < 0.25
         ):
             raise ValueError("圆柱探针无效")
+    if "slide" in goal or "snap" in goal:
+        import math
+
+        s = goal.get("slide")
+        if (
+            not vector(s, 5)
+            or type(s[0]) is not int
+            or not 0 <= s[0] < len(program)
+            or len(program) < 2
+            or not 1 <= math.hypot(*s[1:4]) <= 80
+            or not 0.01 <= s[4] <= 10
+        ):
+            raise ValueError("滑动要求零件编号、三轴位移和间隙，行程 1–80 毫米")
+        if "snap" in goal:
+            b = goal["snap"]
+            if (
+                not vector(b, 3)
+                or type(b[0]) is not int
+                or not 0 <= b[0] < len(program)
+                or b[0] == s[0]
+                or not 0 < b[1] <= b[2]
+            ):
+                raise ValueError("需要卡扣配对零件和允许干涉体积范围")
     if "rotation" in goal:
         r = goal["rotation"]
         if (
@@ -69,14 +92,19 @@ def validate(goal, program):
 
 def contract(goal):
     checks = ["bed", "dimensions", "glb", "probes", "separation", "stl", "valid"]
+    actions = TOOLS[:2]
     if "rotation" in goal:
         checks.append("motion")
+        actions.append("csg.rotate")
+    if "slide" in goal:
+        checks.append("translation")
+        actions.append("csg.translate")
     return dict(
         schema=SCHEMA,
         planner="external",
         goal=goal,
         checks=checks,
-        actions=TOOLS[:] if "rotation" in goal else TOOLS[:2],
+        actions=actions,
     )
 
 
@@ -146,6 +174,23 @@ def validate_report(goal, report):
     )
     if checks["dimensions"] != matches or report["size_mm"] != size:
         raise ValueError("尺寸结论与复测不一致")
+    if "slide" in goal:
+        info = report.get("translation")
+        slide = goal["slide"]
+        if (
+            not isinstance(info, dict)
+            or info.get("samples") != math.ceil(math.hypot(*slide[1:4]) * 2) + 1
+            or not vector([info.get("minimum_mm"), info.get("peak_mm3")], 2, 0, 500**3)
+            or "first_failure" not in info
+            or info.get("passed") is not checks["translation"]
+        ):
+            raise ValueError("缺少滑动采样证据")
+        snap = goal.get("snap")
+        valid = info["minimum_mm"] + 1e-6 >= slide[4] and (
+            snap[1] <= info["peak_mm3"] <= snap[2] if snap else info["peak_mm3"] == 0
+        )
+        if valid != checks["translation"] or valid != (info["first_failure"] is None):
+            raise ValueError("滑动采样结论不一致")
     if "rotation" in goal:
         _, _, _, angle, gap = goal["rotation"]
         if (

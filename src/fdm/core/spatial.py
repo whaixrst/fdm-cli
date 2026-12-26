@@ -115,6 +115,21 @@ def paint_change(source, meta, data, faces, text):
         raise ValueError("选区已是这个颜色，请换一个颜色或重新选区")
     if len(faces) == meta["count"]:
         raise ValueError("局部改色需要保留未选区域，请缩小选区")
+    if meta["kind"] == "mesh":
+        import numpy as np
+        from .visual_color import decode
+
+        points = data["vertices"][data["faces"]].reshape(-1, 3)
+        expected = np.array(data["slots"]) - 1
+        expected[faces] = slot - 1
+        mesh = surface_glb(points, colors, expected)
+        if not np.array_equal(decode(mesh, points, colors), expected):
+            raise ValueError("未选区域的面色发生变化")
+        return (
+            mesh,
+            f"修改 {len(faces)} 个面的颜色为 {colors[slot - 1]}，保护其余面及全部几何",
+            mesh,
+        )
     plan = dict(
         schema=SCHEMA,
         source_sha256=meta["source"],
@@ -133,7 +148,7 @@ def smooth_change(source, data, faces, text):
     from ..adapters.silhouette import save_mesh
     import numpy as np
 
-    if not re.fullmatch(
+    if not text.startswith("每单位") and not re.fullmatch(
         r"(?:请)?(?:把|将)?(?:这里|选区|这部分)?(?:再|局部)?平滑(?:一下|一点)?", text
     ):
         raise ValueError("当前网格支持「这里平滑一点」。请圈选包含内部顶点的区域。")
@@ -147,6 +162,11 @@ def smooth_change(source, data, faces, text):
         or set(doc["meshes"][0]["primitives"][0]["attributes"]) - {"POSITION", "NORMAL"}
     ):
         raise ValueError("为保护材质与装配，目前仅支持无材质的单网格 GLB 平滑")
+    if text.startswith("每单位"):
+        from .mount import modify
+        from .capabilities import invoke
+
+        return invoke("mesh.drill", "design", lambda: modify(data, faces, text))
     v, f = data["vertices"], data["faces"]
     keep = np.ones(len(f), dtype=bool)
     keep[faces] = False
@@ -209,7 +229,7 @@ def _candidate(project, token):
             raise ValueError("请先在阶段详情确认原始 3MF，再生成改色分支")
     if meta["kind"] == "cad":
         change, summary, glb = diameter_change(project, meta, target, text)
-    elif meta["kind"] == "paint":
+    elif meta["kind"] == "paint" or "slots" in data:
         change, summary, glb = paint_change(
             source, meta, data, selection["faces"], text
         )
@@ -229,6 +249,24 @@ def _candidate(project, token):
         preview=sha256(glb).hexdigest(),
         summary=summary,
     )
+    if meta["kind"] == "mesh" and text.startswith("每单位"):
+        import numpy as np
+        from .mount import modified_size
+
+        _, _, pipe = load_run(project, meta["run"])
+        size = (
+            pipe["stages"]
+            .get("analyze", {})
+            .get("manufacturability", {})
+            .get("target_max_dimension_mm")
+        )
+        if size is None or not np.isclose(
+            size, modified_size(change), atol=1e-4, rtol=0
+        ):
+            raise ValueError("修改后的最长边与打印尺寸设置不符，请先核对缩放")
+        receipt["topology_changed"] = True
+    if meta["kind"] == "mesh" and "slots" in data:
+        receipt["face_color"] = True
     if dialogue.conversation(project)["context_id"] != token:
         raise ValueError("生成候选时设计发生变化，请重新选择")
     return receipt, change, glb
@@ -239,6 +277,7 @@ def preview(project, token):
     return dict(
         id=dialogue._hash(receipt),
         kind=receipt["kind"],
+        topology_changed=receipt.get("topology_changed", False),
         summary=receipt["summary"],
         glb=b64encode(glb).decode("ascii"),
     )
@@ -321,6 +360,18 @@ def apply(workspace, ident, request):
             if receipt["path"] == "recolor/model.3mf":
                 base["painted"] = True
             options.update(route="recolor", recolor_base=base)
+        elif receipt.get("face_color"):
+            from .visual_color import revise
+
+            options.update(
+                candidate_id=revise(
+                    project,
+                    receipt["parent"],
+                    receipt["source"],
+                    change,
+                    receipt["summary"],
+                )
+            )
         else:
             options.update(edited_mesh=change)
         child = create_run(workspace, ident, **options)

@@ -241,3 +241,33 @@ class Spatial(TestCase):
             ]["status"],
             "awaiting_review",
         )
+
+    @skipUnless(all(find_spec(x) for x in ("manifold3d","trimesh","skimage","PIL")), "needs assembly")
+    def test_plate_holes(self):
+        import trimesh
+        import numpy as np
+        from fdm.adapters.silhouette import save_mesh
+        from fdm.validators.appearance import read_mesh
+        self.cmd("new", "plate", "--text-kind", "art", "--brief", "平板")
+        self.ident = "misc/plate"
+        self.runs = self.runs.parents[1] / "plate/runs"
+        self.cmd("new-run", self.ident)
+        parent = next(self.runs.iterdir())
+        mesh = trimesh.creation.box([100,6,40])
+        save_mesh(Path("source.glb"),mesh.vertices,mesh.faces)
+        self.cmd("import",self.ident,"--run",parent.name,"generate","source.glb")
+        ids=np.where(mesh.face_normals[:,1]>.99)[0].tolist()
+        model=spatial.model(self.runs.parent,parent.name)
+        for spacing in (99,60):
+            token=self.attach(model,ids,f"每单位1毫米，顶部加厚1毫米，开两个直径4毫米的通孔，孔距{spacing}毫米")
+            if spacing==99:
+                with self.assertRaises(ValueError):
+                    spatial.preview(self.runs.parent,token)
+                self.assertEqual(len(list(self.runs.iterdir())),1)
+        proposal=spatial.preview(self.runs.parent,token)
+        child=spatial.apply(Path.cwd(),self.ident,dict(context_id=token,confirmed=True,proposal=proposal["id"],request_id=uuid4().hex))
+        vertices,faces=read_mesh(self.runs/child/"generate/source.glb")
+        actual=trimesh.Trimesh(vertices,faces)
+        self.assertTrue(actual.is_volume)
+        self.assertEqual(actual.euler_number,-2)
+        self.assertAlmostEqual(actual.extents[1],7)

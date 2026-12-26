@@ -1,0 +1,31 @@
+# S2 · 参考图重建、面色与安装结构
+
+[操作说明](../../candidates.md) · [交互边界](../domains/web.md) · [机械运动](mechanical.md) · [案例记录](../acceptance.md)
+
+## 从计划到候选
+
+1. 参考图项目使用 `core/harness.py::plan`。分支由项目类型决定，不能通过请求指定任意引擎。外部 Agent 提案和 Web 生成的计划均绑定对话、设计、参考图内容及各视图最低 IoU。用户核对后单独确认。
+2. `core/visual_plan.py::execute` 复用设计项目锁。在工作空间锁中核对计划，锁外生成临时副本，提交前再次校验。90 秒为阶段间检查及提交期限，运行中的本地几何计算不会被强制中断。只调用内置轮廓工具，不提交 ComfyUI。正面拉伸有一面未通过即改用多向求交，最多两轮。
+3. `validators/appearance.py::compare` 读取生成几何的投影，按 96 × 96 格输出每面交并比、缺失和多余区域的像素数及包围框。坐标原点在左上，右下界不含。每面独立比较，不能用平均值补偿某个方向。差异图只证明轮廓，纹理、遮挡和身份相似度留给外观验收。
+4. 未达标或底座复测失败时写入项目 harness/visual-failure.json。读取 `fdm agent PROJECT context` 中的 visual_failure，先核对最新参考和约束，修订后重新确认。成功后按内容摘要发布到候选库。同一上下文重放核对候选及来源，采用候选是独立操作，只创建待审 Run。修改工作参考图不追溯改写旧候选。
+
+## 分区配色与选区指导
+
+`core/visual_color.py::project` 用三角面朝向、面心投影和预设色板计算面色。先写入正面初稿，再读取 GLB，对照多个方向的选色结果修正不一致的面。无正向投影或无不透明采样的面采用首色并计数。不会推断背面或自动判定遮挡。颜色是 GLB 预览色，不能证明耗材槽映射。
+
+`core/selection.py::resolve` 将配准候选选区投回各参考视图，给出 reference_boxes、grid、visibility 及选中色槽。只声明空间投影。选区提交和确认沿用上下文及模型摘要。`core/visual_color.py::decode` 只接受本工作台的逐面编码，核对全部坐标和面色。局部改色重算预览，保留未选面和原参考图，创建新候选和待审版本。带面色候选不能直接走无材质平滑。
+
+## 混合造型和修改
+
+- `core/mount.py::combine` 用 frame 将参考画幅映射到毫米，沿 Y 轴在外观下部结合底板，沿 X 居中排列两孔。检查外观与底板的交集、孔道和外观保护；重新读取 GLB，复核体积、边界、连通和孔道。冻结合并后的实际最长边。候选上的轮廓得分只对应安装前的外观。
+- `core/mount.py::modify` 要求无材质、轴对齐实心长方体，明确每单位 1 毫米，选择完整顶部。几何差集验证孔道以外的原实体材料未丢失。最终最长边须与冻结打印尺寸一致。面数变化时只能切换原版、候选和上版，避免将不同拓扑按面号比较。保护检查只覆盖约定实体，不能推广到任意纹理或装配。
+
+## 回归
+
+```sh
+python -m unittest discover -s tests -p test_visual_plan.py -v
+python -m unittest discover -s tests -k visual_plan_http -k plate_holes -k slide_and_snap -v
+node --test tests/workflow.test.cjs
+```
+
+用例使用合成透明 PNG 与真实几何库。另在浏览器检查候选选择、点选改色、差异展示、上版对比和版本切换。

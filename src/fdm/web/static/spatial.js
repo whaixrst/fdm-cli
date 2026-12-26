@@ -114,7 +114,7 @@ const studio = (() => {
       const minus=button("减选",()=>{s.minus=!s.minus;minus.classList.toggle("chosen",s.minus);});
       bar.append(minus);
       if(s.meta.kind!=="cad"){
-        const expand=button(s.meta.kind==="paint"?"同色扩选":"连通零件",()=>{s.expand=!s.expand;expand.classList.toggle("chosen",s.expand);});
+        const expand=button(s.meta.colors?"同色扩选":"连通零件",()=>{s.expand=!s.expand;expand.classList.toggle("chosen",s.expand);});
         bar.append(expand);
       }
     }
@@ -137,9 +137,14 @@ const studio = (() => {
         try{
           const parent=await api("/api/spatial-model?"+params({project:s.project,run:edit.parent}));
           if(current!==s||s.generation!==gen||s.proposal)return;
-          if(parent.source!==edit.source||parent.count!==s.meta.count)throw new Error("上版产物已经变化");
+          if(parent.source!==edit.source)throw new Error("上版产物已经变化");
           const area=clear($("#studioProposal"));
           s.candidate=bytes(parent.glb);s.proposal={};s.token=state.dialogue.context_id;
+          if(parent.count!==s.meta.count){
+            update(s);compare(s,"candidate");
+            add(area,node("p","",edit.summary),button("上版",()=>compare(s,"candidate")),button("当前",()=>compare(s,"original")),button("退出对比",()=>{reset(s);update(s);}));
+            return;
+          }
           update(s);compare(s,"diff");
           add(area,node("strong","","上版 → 当前 · 橙色为变化面"),node("p","",edit.summary),
             button("上版",()=>compare(s,"candidate")),button("当前",()=>compare(s,"original")),
@@ -148,7 +153,7 @@ const studio = (() => {
       });
       bar.append(s.compareParent);
     }
-    $("#messageText").placeholder=s.meta.parts?"选择零件后，输入改色要求":{cad:"选中内壁后，输入「直径增加0.3毫米」",
+    $("#messageText").placeholder=s.meta.colors?"圈选后选择色块或输入改色要求":s.meta.parts?"选择零件后，输入改色要求":{cad:"选中内壁后，输入「直径增加0.3毫米」",
       mesh:"圈选区域后，输入「这里平滑一点」",paint:"圈选后，输入「这里改成蓝色」"}[s.meta.kind];
     const ink=node("canvas","studio-ink");stage.append(ink);
     const pen=ink.getContext("2d",{willReadFrequently:true});
@@ -360,10 +365,18 @@ const studio = (() => {
     if(mode==="original")return;
     const raw=s.candidate;
     const offset=28+new DataView(raw.buffer).getUint32(12,true);
-    const len=s.meta.count*9;
-    if(raw.length!==offset+8*len)throw new Error("候选与当前预览面序不符");
+    const len=(raw.length-offset)/8;
+    if(!Number.isInteger(len)||len<=0||len%9)throw new Error("候选预览长度不符");
     const positions=new Float32Array(raw.buffer,offset,len);
     const colors=new Float32Array(raw.buffer,offset+len*4,len);
+    if(len!==s.meta.count*9){
+      const {THREE}=s.env;
+      geo.setAttribute("position",new THREE.BufferAttribute(positions.slice(),3));
+      geo.setAttribute("color",new THREE.BufferAttribute(colors.slice(),3));
+      geo.deleteAttribute("normal");
+      geo.computeVertexNormals();geo.computeBoundingSphere();geo.computeBoundingBox();
+      return;
+    }
     const p=geo.attributes.position.array,c=geo.attributes.color.array;
     if(mode==="diff"){
       for(let i=0;i<len;i+=9){
@@ -394,7 +407,9 @@ const studio = (() => {
       const actions=node("div","studio-views");
       const by=node("input"),note=node("input"),check=node("input");
       by.placeholder="审核人";note.placeholder="审核意见";check.type="checkbox";
-      for(const [key,label] of [["original","原版"],["candidate","候选"],["diff","差异"]]){
+      const choices=[["original","原版"],["candidate","候选"]];
+      if(!proposal.topology_changed)choices.push(["diff","差异"]);
+      for(const [key,label] of choices){
         const b=button(label,()=>{compare(s,key);for(const el of actions.children)el.classList.toggle("chosen",el===b);});
         b.classList.toggle("chosen",key==="candidate");actions.append(b);
       }

@@ -1563,7 +1563,7 @@ async function renderDimensions(container,artifact){
   }catch(e){box.append(node("p","hint warning",e.message));}
 }
 
-const engineNames={extrude:"正面拉伸",hull:"轮廓求交",run:"版本模型",external:"外部模型",smooth:"顶部平滑"};
+const engineNames={visual:"复测候选",extrude:"正面拉伸",hull:"轮廓求交",run:"版本模型",external:"外部模型",smooth:"顶部平滑"};
 let library=null;
 function setupCandidates(){
   const panel=$("#candidatePanel");
@@ -1589,8 +1589,10 @@ function setupCandidates(){
     return box;
   });
   function update(){
-    $("#draftDepthLabel").hidden=engine.value!=="extrude";
-    build.textContent=engine.value==="run"?"收录当前版本":"生成候选";
+    $("#draftDepthLabel").hidden=!(["extrude","visual"].includes(engine.value));
+    $("#draftThreshold").hidden=engine.value!=="visual";
+    if(engine.value==="visual"&&!controls[1].checked&&!controls[3].checked)controls[1].checked=true;
+    build.textContent=engine.value==="visual"?"预览重建计划":engine.value==="run"?"收录当前版本":"生成候选";
   }
   engine.value="extrude";engine.onchange=update;update();
   async function action(task){
@@ -1636,7 +1638,11 @@ function setupCandidates(){
       const card=node("article","action-card"),host=node("div","viewer-host");
       const url=file(c.id,"source.glb");
       add(card,node("h3","",label(c)),node("small","",c.quality.triangles+" 面 · "+
-        (c.registered?"按原画幅投影":"居中按最长轴缩放")),host);
+        (c.origin.base?"装配前外形投影":c.registered?"按原画幅投影":"居中按最长轴缩放")),host);
+      if(c.origin.trace)card.append(node("p","hint",steps(c.origin.trace)));
+      if(c.origin.base)card.append(node("p","","双孔底座 · 孔距 "+c.origin.base.pitch_mm+" mm · 孔径 "+c.origin.base.diameter_mm+" mm"));
+      if(c.origin.paint)card.append(node("p","","外观配色 · 未投影 "+c.origin.paint.unmapped+" 面采用首色。请核对实物耗材映射。"));
+      if(c.origin.color_parent)card.append(node("p","",c.origin.summary));
       if(c.origin.parent)card.append(node("p","hint","基于 "+c.origin.parent.slice(0,8)+" 平滑顶部 "+c.origin.top_percent+
         "%，移动 "+c.origin.moved_vertices+" 个顶点，保护 "+c.origin.protected_triangles+" 个三角面。"));
       if(c.origin.depth)card.append(node("p","hint","拉伸厚度为画幅的 "+Math.round(c.origin.depth*100)+"%"));
@@ -1646,7 +1652,7 @@ function setupCandidates(){
         scores.append(add(node("div"),img,node("small","",SIDES[v]+" "+(100*score.iou).toFixed(1)+"%")));
       }
       card.append(scores);
-      if(c.registered){
+      if(c.registered&&!c.origin.palette){
         const top=node("input");top.type="number";top.min=5;top.max=75;top.value=25;
         const edit=node("button","button","平滑并另存");
         edit.onclick=()=>action(()=>generate({engine:"smooth",parent:c.id,top:Number(top.value)}));
@@ -1676,8 +1682,34 @@ function setupCandidates(){
   }
   panel.ontoggle=()=>{if(panel.open)action(()=>load());else dispose();};
   reload.onclick=()=>action(()=>load());
-  build.onclick=()=>action(()=>generate({engine:engine.value,run:state.session.active_run,
-    views:controls.filter(x=>x.checked).map(x=>x.value),depth:Number($("#draftDepth").value)/100}));
+  function steps(trace){
+    return trace.map(row=>engineNames[row.engine]+" · "+Object.entries(row.views).map(([v,s])=>SIDES[v]+" "+(100*s.iou).toFixed(1)+"%").join(" / ")).join(" → ");
+  }
+  async function review(plan){
+    if(library!==self)return;
+    if(plan.schema!=="fdm.visual.v1"||plan.context_id!==state.dialogue.context_id)throw new Error("请先刷新并重新规划。");
+    const g=plan.goal;
+    const extra=g.palette?"外观色板 "+g.palette.join("、"):g.base?"底座（毫米） "+JSON.stringify(g.base):"仅生成几何";
+    if(!window.confirm([g.views.map(v=>SIDES[v]).join("、")+" · 厚度 "+(g.depth*100).toFixed(1)+"%",
+        "每个方向最低轮廓重合率 "+(100*g.min_iou).toFixed(1)+"%，未通过则按多视图重建一次。",
+        extra,"只生成待选候选，保留当前版本。确认执行？"].join("\n"))){status.textContent="已取消";return;}
+    const result=await post("/api/design-execute",{plan,confirmed:true});
+    if(library!==self)return;
+    if(result.status==="blocked"){
+      status.textContent=steps(result.trace)+"。"+(result.trace.at(-1).mount_failure||"仍未通过，请核对视图方向、缩放和对齐。");
+      return;
+    }
+    await load([result.id]);
+  }
+  $("#draftExternal").onclick=()=>action(async()=>review(await api("/api/design-external?"+params({project}))));
+  build.onclick=()=>action(async()=>{
+    const views=controls.filter(x=>x.checked).map(x=>x.value),depth=Number($("#draftDepth").value)/100;
+    if(engine.value==="visual"){
+      const plan=await post("/api/design-plan",{params:{views,depth,min_iou:Number($("#draftIoU").value)/100}});
+      return review(plan);
+    }
+    return generate({engine:engine.value,run:state.session.active_run,views,depth});
+  });
   build.disabled=reload.disabled=false;
 }
 function sameProjection(a,b){

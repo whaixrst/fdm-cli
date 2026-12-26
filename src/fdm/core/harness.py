@@ -11,7 +11,15 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from . import mechanical, planetary, assistant, capabilities, common as C, dialogue
+from . import (
+    visual_plan,
+    mechanical,
+    planetary,
+    assistant,
+    capabilities,
+    common as C,
+    dialogue,
+)
 from .artifact import entries, safe, sha
 from .project import create_run
 from .runtime import lock, now, load_run
@@ -198,6 +206,7 @@ def save_diagnosis(project, record):
         "bounds",
         "probes",
         "minimum_mm",
+        "translation",
     )
     report = dict(
         context_id=plan["context_id"],
@@ -428,6 +437,8 @@ def plan(root, ident, params):
                     raise ValueError("请只选择一种规划方式")
                 spec["program"], spec["planner"] = local_offset(root, spec["goal"], [])
                 planetary.validate(spec["program"])
+    elif not state["text_kind"]:
+        spec = visual_plan.proposal(project, params)
     elif state["text_kind"] == "mechanical":
         spec = mechanical_spec(project, state, params)
         attempts = len(spec["repairs"]) + 1
@@ -441,7 +452,9 @@ def plan(root, ident, params):
         project=ident,
         attempts=attempts,
         seconds=90,
-        workflow="parametric",
+        workflow=("hybrid" if "base" in spec["goal"] else "generative")
+        if spec["schema"] == visual_plan.SCHEMA
+        else "parametric",
     )
     token = digest(proposal)
     with lock(root):
@@ -472,11 +485,18 @@ def verify(project, proposal, root=None, *, resuming=False):
         or not path.is_file()
         or digest(C.load(path)) != token
         or proposal.get("schema")
-        not in ("fdm.organizer.v1", planetary.SCHEMA, mechanical.SCHEMA)
+        not in (
+            "fdm.organizer.v1",
+            planetary.SCHEMA,
+            mechanical.SCHEMA,
+            visual_plan.SCHEMA,
+        )
     ):
         raise ValueError("计划无效或已变化")
     if dialogue.conversation(project)["context_id"] != proposal["context_id"]:
         raise ValueError("需求或项目版本已变化，请重新规划")
+    if proposal["schema"] == visual_plan.SCHEMA:
+        return visual_plan.verify(project, proposal)
     if C.load(safe(project, "pipeline.json")) != template_json(
         "workspace", "workflows/pipelines/operators.v3.json"
     ):
@@ -757,6 +777,8 @@ def _design(root, ident, proposal, confirmed):
         raise ValueError("找不到已保存的计划")
     # Serialize CAD work across processes without blocking dialogue and other projects.
     with lock(safe(project, "harness")):
+        if proposal.get("schema") == visual_plan.SCHEMA:
+            return visual_plan.execute(root, project, proposal)
         return _execute(root, ident, project, proposal)
 
 

@@ -148,6 +148,22 @@ def load_surface(project, run_id):
             else:
                 vertices, faces = read_mesh(source)
                 glb = geometry_surface(vertices, faces)
+            if manifest.get("candidate_id") and name == "generate/source.glb":
+                receipt = C.load(safe(run, "inputs/candidate.json"))
+                if (
+                    receipt["registered"]
+                    and receipt["files"]["source.glb"] == meta["source"]
+                ):
+                    data["views"] = receipt["views"]
+                    if receipt["origin"].get("palette"):
+                        from .visual_color import decode
+
+                        meta["colors"] = receipt["origin"]["palette"]
+                        glb = source.read_bytes()
+                        data["slots"] = (
+                            decode(glb, vertices[faces].reshape(-1, 3), meta["colors"])
+                            + 1
+                        ).tolist()
             meta.update(kind="mesh", count=len(faces))
             data.update(vertices=vertices, faces=faces)
     except (BadZipFile, ExpatError, KeyError, AttributeError, TypeError) as exc:
@@ -206,12 +222,35 @@ def resolve(meta, selection, data=None):
             )
             points = data["points"].reshape(-1, 3, 3)[faces]
         else:
+            if "slots" in data:
+                from collections import Counter
+
+                result["selected_slots"] = dict(
+                    Counter(str(data["slots"][i]) for i in faces)
+                )
+                result["colors"] = meta["colors"]
             if "owners" in data:
                 result["parts"] = sorted(
                     {meta["parts"][data["owners"][i]] for i in faces}
                 )
             points = data["vertices"][data["faces"][faces]]
         points = points.reshape(-1, 3)
+        if data.get("views"):
+            from ..adapters.silhouette import SIZE
+            import numpy as np
+
+            boxes = {}
+            for view in data["views"]:
+                axis = 0 if view in ("front", "back") else 2
+                sign = -1 if view in ("back", "right") else 1
+                xy = ((points[:, [axis, 1]] * [sign, -1] + 0.5) * SIZE).clip(0, SIZE)
+                boxes[view] = [
+                    *np.floor(xy.min(0)).astype(int).tolist(),
+                    *np.ceil(xy.max(0)).astype(int).tolist(),
+                ]
+            result.update(
+                reference_boxes=boxes, grid=SIZE, visibility="projection_only"
+            )
         result["preview_bounds"] = dict(
             min=points.min(axis=0).tolist(),
             max=points.max(axis=0).tolist(),
@@ -255,7 +294,12 @@ def component(project, run_id, model_id, seed):
     import numpy as np
 
     mesh = trimesh.Trimesh(data["vertices"], data["faces"], process=False)
-    groups = trimesh.graph.connected_components(
-        mesh.face_adjacency, nodes=np.arange(meta["count"])
-    )
+    if "slots" in data:
+        mesh.merge_vertices()
+        slots = np.asarray(data["slots"])
+        edges = mesh.face_adjacency
+        edges = edges[slots[edges[:, 0]] == slots[edges[:, 1]]]
+    else:
+        edges = mesh.face_adjacency
+    groups = trimesh.graph.connected_components(edges, nodes=np.arange(meta["count"]))
     return sorted(int(i) for group in groups if seed in group for i in group)

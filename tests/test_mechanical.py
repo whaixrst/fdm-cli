@@ -186,3 +186,29 @@ class Mechanical(TestCase):
         ):
             self.execute(plan)
         self.assertFalse(list((self.project / "runs").iterdir()))
+
+    @skipUnless(find_spec("cadquery") and find_spec("trimesh"), "needs CAD")
+    def test_slide_and_snap_interference(self):
+        goal = dict(
+            bed=[100] * 3,
+            bounds=[[0, 0, 0, 12, 4, 3], [0, 0, 4, 2, 4, 2]],
+            probes=[],
+            slide=[1, 10, 0, 0, 0.4],
+        )
+        program = [[["box", 0, 0, 0, 12, 4, 3]], [["box", 0, 0, 4, 2, 4, 2]]]
+        from fdm.core import mechanical
+        from fdm.validators.mechanical import translate
+
+        mechanical.validate(goal, program)
+        mechanical.build(self.root, program)
+        self.assertTrue(translate(self.root, goal)["passed"])
+        goal["bounds"][0][-1] = 4.25
+        program[0].append(["box", 5, 1, 2, 1, 2, 2.25])
+        mechanical.build(self.root, program)
+        self.assertFalse(translate(self.root, goal)["passed"])
+        goal["snap"] = [0, 0.45, 0.55]
+        result = self.execute(self.plan(goal=goal, program=program))
+        self.assertEqual(result["status"], "awaiting_review")
+        self.assertAlmostEqual(result["trace"][0]["translation"]["peak_mm3"], 0.5)
+        goal["snap"] = [0, 0.01, 0.1]
+        self.assertFalse(translate(self.root, goal)["passed"])

@@ -45,3 +45,7 @@ fdm harness misc/joint --confirm-pipeline pipeline-task.json
 4. 新需求下 `core/harness.py::design_inputs` 重新核对父版本证据。新计划列出相同的零件指令、变化的约束及按 generate 依赖失效的阶段。相同指令可作为建模输入，仍重建并独立复测。若替换源文件或修改需求，旧计划被拒。
 
 回归可用 `python -m unittest discover -s tests -k mechanical -v`、`python -m unittest discover -s tests -k dispatch_pipeline -v` 和 `python -m unittest discover -s tests -k harness_pipeline -v`。真实 CAD 测试需要 cadquery 和 trimesh。
+
+## 直线行程与卡扣
+
+goal.slide 为 [活动件编号, X 位移, Y 位移, Z 位移, 最小间隙]。行程 1～80 mm，在初始装配上以不超过 0.5 mm 的间隔采样。`validators/mechanical.py::translate` 默认对所有其他零件检查间隙。可选 goal.snap 为 [配对件编号, 最小峰值相交体积, 最大峰值相交体积]，体积单位 mm³。只允许指定配对件在中间姿态发生约定干涉。两端及其他零件始终检查间隙。旋转和直线行程各自从初始姿态开始。刚体采样不能验证弹性变形、插拔力、寿命或采样间的碰撞。

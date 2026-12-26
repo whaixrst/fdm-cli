@@ -51,3 +51,25 @@ fdm candidate $p run --run RUN_ID --views front
 ## 可选的自动工作流
 
 在自定义 v3 流程中保留标准 generate 的 outputs 和 depends_on，设 `kind` 为 `silhouette`、`operation` 为 `hull`、`views` 为 `["front","left"]`。单图使用 `operation` 为 `extrude`、`views` 为 `["front"]`，另设 `depth` 为 0.25。新建版本时冻结输入，使用 `fdm run PROJECT --run RUN_ID --target generate` 可以只运行建模。该方式直接生成阶段产物，不会自动加入候选库。
+
+## 自动复测与重建
+
+在 Web 的「生成与比较候选模型」中选择「自动复测与重建」，勾选正面及至少一个侧面。输入初稿厚度和每面最低轮廓重合率，预览后确认。任一方向不达标时，工作台会尝试一次多视图求交。两次都不合格时保留诊断，原版本不变。达到阈值后请查看差异图，再决定是否采用候选。
+
+外部 Agent 可在参考图项目提交计划。以下参数要求两张对齐的正方形透明 PNG，文件名为 front.png 和 left.png。将示例存为 visual.json。
+
+```json
+{"views":["front","left"],"depth":0.14,"min_iou":0.90,"palette":["#FFFFFF","#000000"]}
+```
+
+```sh
+fdm harness misc/example --plan visual.json
+```
+
+回到 Web 点击「读取 Agent 方案」核对后执行。可省略 palette 只做几何，或提供 2～8 个不同颜色。配色只取可用方向的投影，无法映射的面使用首色。采用后可以在三维视窗中圈选并点色块，预览变化后新建版本。预览色仍需独立转换和核对打印工程。
+
+需要双孔安装底座时，使用下列计划替换配色计划。frame 为参考图整幅边长，width、depth、height 为底座尺寸，pitch 为中心孔距，diameter 为孔径，单位均为毫米。此路径需要 assembly 依赖。两孔须避开外观投影。底座与面色暂不支持在同一计划中组合。
+
+```json
+{"views":["front","left"],"depth":0.14,"min_iou":0.90,"base":{"width":92,"depth":57,"height":5,"pitch":78,"diameter":4,"frame":100}}
+```

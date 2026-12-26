@@ -154,6 +154,8 @@ def context(workspace, project):
                   next=state['next'], notes=state['notes'], cad=state.get('cad'), change_set=state.get('change_set'),
                   reply_kinds=list(KINDS), execution_authorized=False)
     if design['route'] == 'reconstruction' and not design.get('text_kind'):
+        from .visual_plan import failure
+        result['visual_failure'] = failure(project, result['context_id'])
         result['candidate_id'] = state.get('candidate_id')
         from .candidates import inventory
         result['candidates'] = [{'id': row['id'], 'origin': row['origin'], 'quality': row['quality']}
@@ -163,6 +165,8 @@ def context(workspace, project):
                               'stage_proposal': False, 'local_messages': True}
     from .capabilities import check, workflows, DELIVERY
     result['delivery_tools'] = [check(name) for name in DELIVERY]
+    if design['route'] == 'reconstruction' and not design.get('text_kind'):
+        result['design_tools'] = [check(name) for name in ('visual.build','visual.compare','visual.color','visual.mount')]
     result['guidance'] = state['guidance']
     result['design_workflow'] = workflows()[state['guidance']['workflow']]
     if design.get('text_kind') in ('organizer','planetary','mechanical'):

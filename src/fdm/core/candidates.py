@@ -66,6 +66,8 @@ def create(workspace, ident, *, engine, views=None, depth=None, parent=None, top
         frozen = None
         if engine == 'smooth':
             base, prior = read(project, parent)
+            if prior["origin"].get("palette"):
+                raise ValueError("已配色候选不可直接平滑，请保留面色")
             if not prior['registered']:
                 raise ValueError('局部平滑仅支持本地轮廓候选')
             refs = safe(base, 'inputs')
@@ -169,6 +171,10 @@ def freeze(project, key, staging):
             raise ValueError('Candidate changed while selecting')
     from .v3 import validate_pipeline
     pipe = validate_pipeline(template_json('workspace', 'workflows/pipelines/operators.v3.json'), 'reconstruction')
+    if record['origin'].get('base'):
+        size = record['origin']['base']['size_mm']
+        pipe['stages']['analyze']['manufacturability']['target_max_dimension_mm'] = size
+        pipe['stages']['plan']['policy']['manufacturability']['target_max_dimension_mm'] = size
     C.dump(staging / 'pipeline.snapshot.json', pipe)
     C.dump(staging / 'inputs/candidate.json', record)
     if sha(staging / 'inputs/candidate.json') != key:

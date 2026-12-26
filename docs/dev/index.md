@@ -6,6 +6,12 @@
 
 | 任务 | 首查代码 | 回归入口 |
 | --- | --- | --- |
+| [多视图失败重建与复测](flows/visual-design.md) | `core/visual_plan.py::execute` | `tests/test_visual_plan.py::test_visual_retry` |
+| [参考变化与计划失效](flows/visual-design.md) | `core/visual_plan.py::verify` | `tests/test_visual_plan.py::test_visual_stale` |
+| [候选面色和选区重涂](flows/visual-design.md) | `core/visual_color.py::project` | `tests/test_visual_plan.py::test_visual_paint_and_selected_revision` |
+| [外观与安装底座合并](flows/visual-design.md) | `core/mount.py::combine` | `tests/test_visual_plan.py::test_hybrid_base` |
+| [选平板顶面加厚开孔](flows/visual-design.md) | `core/mount.py::modify` | `tests/test_spatial.py::test_plate_holes` |
+| [滑动与卡扣干涉](flows/mechanical.md) | `validators/mechanical.py::translate` | `tests/test_mechanical.py::test_slide_and_snap_interference` |
 | [通用设计与旧流程调度](flows/mechanical.md) | `core/harness.py::dispatch` | `tests/test_pipeline_v3.py::test_dispatch_pipeline_to_gate` |
 | [流程任务上下文变化](flows/mechanical.md) | `core/harness.py::pipeline_plan` | `tests/test_pipeline_v3.py::test_harness_pipeline_context` |
 | [机械零件建模和修订](flows/mechanical.md) | `core/harness.py::mechanical_spec` | `tests/test_mechanical.py::test_budget_and_revision` |

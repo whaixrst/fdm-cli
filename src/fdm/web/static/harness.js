@@ -113,6 +113,10 @@ function renderHarness(enabled){
           continue;
         }
         if(mechanical){
+          if(row.translation){
+            const t=row.translation;
+            status.append(node("p","","第 "+(i+1)+" 轮滑动 · "+t.samples+" 个位置 · 最小受限间隙 "+t.minimum_mm.toFixed(3)+" mm · 卡扣峰值干涉 "+t.peak_mm3.toFixed(3)+" mm³，仅作几何检查。"));
+          }
           const motion=row.samples?" · "+row.samples+" 个角度 · 最小间隙 "+row.minimum_mm.toFixed(3)+" mm":"";
           status.append(node("p","","第 "+(i+1)+" 轮 · "+row.size_mm.join(" × ")+" mm"+motion+(row.failed.length?" · 未通过 "+row.failed.join("、"):" · 通过")));
           continue;

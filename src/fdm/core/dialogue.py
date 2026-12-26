@@ -92,7 +92,7 @@ def conversation(project, *, limit=50):
             'pending_id': pending['id'] if pending else None}
 
 
-def _append(project, request_id, token, text, role, kind, reply_to=None, target=None, *, local_model=None, selection=None):
+def _append(project, request_id, token, text, role, kind, reply_to=None, target=None, *, local_model=None, selection=None, print_feedback=None):
     if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
         raise ValueError('Request ID must be 32 lowercase hexadecimal characters')
     text = clean_text(text)
@@ -101,6 +101,8 @@ def _append(project, request_id, token, text, role, kind, reply_to=None, target=
                'reply_to': reply_to, 'target': target, 'context_id': token}
     if selection is not None:
         request["selection_id"] = _hash(selection)
+    if print_feedback is not None:
+        request["print_feedback"] = print_feedback
     if local_model:
         request['local_model'] = local_model
     for row in rows:
@@ -159,7 +161,8 @@ def context(workspace, project):
     from .cad import available
     result['capabilities'] = {'automatic_model_reply': False, 'parametric_cad': available(),
                               'stage_proposal': False, 'local_messages': True}
-    from .capabilities import check, workflows
+    from .capabilities import check, workflows, DELIVERY
+    result['delivery_tools'] = [check(name) for name in DELIVERY]
     result['guidance'] = state['guidance']
     result['design_workflow'] = workflows()[state['guidance']['workflow']]
     if design.get('text_kind') in ('organizer','planetary'):
@@ -187,6 +190,8 @@ def context(workspace, project):
             spec = C.load(safe(run, 'design.snapshot.json'))['cad']
             result['current_parameters_mm'] = validate(spec['parameters'])
         last = result['messages'][-1] if result['messages'] else {}
+        if last.get('print_feedback') and last['binding']==result['binding']:
+            result['print_feedback']=last['print_feedback']
         if last.get('selection') and last['binding'] == result['binding']:
             from .selection import read_selection, load_surface, resolve
             meta, _, _, data = load_surface(project, run.name)

@@ -242,3 +242,24 @@ fdm harness misc/planet --plan gear-params.json > gear-plan.json
 ```
 
 若有失败报告，可将参数文件改为 `{"revision_of":"报告摘要","program":{"teeth":15,"offset":0.39}}`。报告摘要来自上下文的 design_failure.diagnosis_id。最新消息含有效零件选区时，可用 `{"paint_selection":"#E46446"}` 提交改色计划。已有版本可执行 `fdm harness misc/planet --inspect RUN --paint-blank blank.3mf --output new.3mf`，将 RUN 替换为版本号，输出路径必须是项目外的新文件。
+
+## 制造交付中心
+
+在项目顶部选择版本，点击「制造交付中心」。工作台重新读取本版产物并核对摘要，列出验收状态、待办、风险和下载链接。报告可下载为 JSON。切换版本后重新打开，避免沿用旧结果。
+
+- **待审核**时可以下载模型检查。**结构归档通过**只表示归档契约已满足。**制造证据通过**需要原流程的完整制造证据和人工终审。诊断切片、外部文件和试打备注都不能让项目跳过审核。
+- **打印准备**对有毫米 STL 的设计样件和变径件使用 assembly 依赖。六个方向按接触面积、空间和支撑体积估计筛选，装配保留原方向。对向距离只采样最多 256 个面，尖角可能产生较小值，不能据此断言真实最薄壁厚。拆件项目在方向阶段完成后显示包围盒排盘建议，默认间距 5 mm。点击「下载第 1 盘 3MF」可按盘导出已摆放的独立零件。CLI 用 `fdm delivery PROJECT --run RUN --plate BASELINE 1 plate-01.3mf`，盘号从 1 开始，目标必须是项目外的新文件。导出不带设备参数、耗材或刀路。还需复核支撑、裙边、禁区和擦料塔。
+- **单色诊断**需要在工作空间的 config.local.json 配置 bambu_studio_exe，并将可信、继承已展开的 Bambu 预设放入 profiles/delivery 下的 machine.json、process.json 和 filament.json。核对后点击「确认运行单色诊断切片」。工具只处理临时 STL 副本，最多运行 180 秒，检查基础沉积、设备和材料，保留诊断摘要。耗时和重量均为估算。缺少预设时，设计样件仅用已确认空间和 0.4 mm 示例喷嘴初筛。
+- **核对外部多色切片**适用于本版涂色齿轮工程导出的单盘 3MF，限制 32 MiB。逐面核对几何、颜色和耗材标签，检查刀路并展示分槽用量。外部核对仅保留在本次页面和下载的报告中。原流程已有切片的项目直接读取本版切片统计。
+- **记录本版试打反馈**时填写实际机型、耗材、喷嘴、层高和观察，按需补充重量、时间及间隙。工作台将记录发到当前项目对话。实测设置和预设不同时先核对工艺。齿轮偏紧或偏松时可预览调整 0.05 mm 的试验计划，范围限制为 0.2–0.5 mm。只在确认后生成新版本并复测。单次观察不会修改全局配置。
+
+命令行使用同一个交付中心。先用第一条命令读取本版的 baseline 和 context_id。后续三条为独立操作，其中 --diagnose 表示确认运行本地试算。
+
+```sh
+fdm delivery misc/planet --run RUN
+fdm delivery misc/planet --run RUN --diagnose BASELINE
+fdm delivery misc/planet --run RUN --compare-slice BASELINE sliced.3mf
+fdm delivery misc/planet --run RUN --feedback observation.json
+```
+
+反馈文件需填写 request_id（32 位小写十六进制）、context_id、baseline、printer、material、nozzle、layer、fit 和 note。fit 可选 tight、loose、fits 或 other。可选数字字段有 grams、time_min 和 gap_mm。用 `fdm agent misc/planet context` 读取本版反馈。可将 `{"trial_id":"最新反馈的消息编号"}` 作为参数文件交给 `fdm harness misc/planet --plan` 生成间隙调整提案。

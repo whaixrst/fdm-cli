@@ -119,6 +119,14 @@ def infer(options, state, can_paint):
         payload['current_parameters_mm'] = state['current_parameters_mm']
     if state.get('current_selection'):
         payload['current_selection'] = state['current_selection']
+    trial = state.get('print_feedback')
+    if trial:
+        payload['print_feedback'] = {
+            'observation': {k: v for k, v in trial['input'].items() if k != 'baseline'},
+            'design_goal': (trial.get('design') or {}).get('goal'),
+            'estimate': {k: v for k, v in trial.get('estimate', {}).items() if k != 'sliced_sha256'},
+            'profile_differences': trial.get('differences'),
+        }
     content = json.dumps(payload, ensure_ascii=False)
     if len(content) > 16000:
         raise ValueError('近期对话过长，请改用外部 Agent 读取完整上下文')
@@ -129,6 +137,9 @@ def infer(options, state, can_paint):
         'recolor 仅执行已有方案，不改方案、不生成模型、不切片。'
         '工程 CAD 支持圆形变径转接头，输入 A端内径、B端内径、A端插深、B端插深、过渡高度和径向壁厚，逐项标明 mm。工程连接件需要问清两端内径、外径、插入深度、壁厚、公差和单位，'
         '不要猜测尺寸或询问无关电气规格。不能声称已执行、已审核或打印成功。不要提供命令。')
+    if trial:
+        instructions += ('print_feedback 是用户对本版的试打反馈，design_goal 是设计目标，estimate 只表示单色估算。'
+                         '请区分观察和推测，结合设备、材料、层高和实际测量提出下一次试验。不得把单次结果推广到其他设备或版本。')
     if state.get('current_selection'):
         instructions += (
             '选区已确定。仅当用户明确要求修改且没有歧义时可以用 edit_preview，text 只填一个规范化操作。'
@@ -184,7 +195,7 @@ def suggest(workspace, ident, token, request_id):
         if state['context_id'] != token:
             raise ValueError('项目已变化，请刷新')
         run_id = state['binding']['run_id']
-        can_paint = bool(not state.get("current_selection") and run_id and ready(*load_run(project, run_id)))
+        can_paint = bool(not state.get("print_feedback") and not state.get("current_selection") and run_id and ready(*load_run(project, run_id)))
         text, kind, target = infer(options, state, can_paint)
         with lock(workspace):
             if settings(workspace) != options:

@@ -4,6 +4,11 @@
 
 | 任务 | 首查代码 | 回归入口 |
 | --- | --- | --- |
+| [M4 统一交付与归档等级](flows/manufacturing-delivery.md) | `core/delivery.py::inspect` | `tests/test_delivery.py::test_archive_and_tamper` |
+| [打印方向与诊断切片](flows/manufacturing-delivery.md) | `core/delivery.py::diagnose` | `tests/test_delivery.py::test_diagnostic_never_overwrites_a_newer_baseline` |
+| [已拆件排盘建议](flows/manufacturing-delivery.md) | `slicing/preflight.py::assembly_layout` | `tests/test_web_dashboard.py::test_delivery_assembly_layout_uses_verified_parts` |
+| [核对盘号、材料与刀路](flows/manufacturing-delivery.md) | `slicing/preflight.py::slice_summary` | `tests/test_delivery.py::test_sliced_plate_mismatch` |
+| [试打记录与间隙修订](flows/manufacturing-delivery.md) | `core/delivery.py::trial_plan` | `tests/test_delivery.py::test_gear_trial_plan` |
 | [五类工作流与当前待办](flows/design-harness.md) | `core/capabilities.py::guidance` | `tests/test_planetary.py::test_five_routes_guide_without_execution` |
 | [非圆行星齿轮的设计范围](flows/design-harness.md) | `core/planetary.py::proposal` | `tests/test_planetary.py::test_plan_safety` |
 | [运动干涉和间隙复测](flows/design-harness.md) | `validators/motion.py::measure` | `tests/test_planetary.py::test_motion_repair` |

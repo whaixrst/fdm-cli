@@ -216,6 +216,7 @@ function renderDashboard(){
   const box=["organizer","planetary"].includes(state.dialogue?.text_kind);
   renderGuidance(data.guidance);
   renderHarness(box);
+  bindDelivery();
   const engineering=(cad||box)&&!data.active_run;
   $("#newRunButton").classList.toggle("is-hidden",cad||box);
   $("#referencePanel").classList.toggle("is-hidden",cad||box);

@@ -102,6 +102,22 @@ class WebDashboard(unittest.TestCase):
                                      content_type='application/json', **kwargs)
         return code, json.loads(body)
 
+    def test_delivery_requires_current_run_and_confirmation(self):
+        project='panda/huahua'
+        self.post_json('/api/new-run', {'project':project})
+        active=json.loads(self.request('/api/session?project=panda%2Fhuahua')[1])['session']['active_run']
+        data=dict(project=project,run=active)
+        self.assertEqual(self.request('/delivery.js')[0],200)
+        self.assertEqual(self.post_json('/api/delivery',data,token=False)[0],403)
+        code,value=self.post_json('/api/delivery',data)
+        self.assertEqual(code,200,value)
+        self.assertFalse(value['manufacturing'])
+        self.assertFalse(value['physical_print_verified'])
+        self.assertEqual(self.post_json('/api/delivery-diagnose',dict(data,baseline=value['baseline']))[0],400)
+        self.assertEqual(self.post_json('/api/delivery-feedback',dict(data,feedback={}))[0],400)
+        self.post_json('/api/new-run', {'project':project})
+        self.assertEqual(self.post_json('/api/delivery',data)[0],400)
+
     def test_design_plan_requires_separate_confirmation(self):
         code, created = self.post_json('/api/projects', dict(route='text', title='Desk', name='desk',
             text_kind='organizer', brief='宽180毫米两个隔层'))
@@ -242,6 +258,41 @@ class WebDashboard(unittest.TestCase):
 
     def test_assembly_inspect_and_fork(self):
         self.create_assembly_child()
+
+    def test_delivery_assembly_layout_uses_verified_parts(self):
+        run_id = self.create_assembly_child()
+        payload = dict(project='panda/huahua',run=run_id)
+        with contextlib.redirect_stdout(__import__('io').StringIO()):
+            self.assertEqual(cli.main(['run',payload['project'],'--run',run_id]),0)
+        code,data = self.post_json('/api/delivery', payload)
+        self.assertEqual(code,200,data)
+        layout=data['layout']
+        self.assertEqual(len(layout['plates']),1)
+        left,right=layout['plates'][0]
+        self.assertGreaterEqual(right['x_mm'],left['x_mm']+left['size_mm'][0]+layout['spacing_mm'])
+        self.assertFalse(data['manufacturing'])
+        self.assertFalse(layout['profile_verified'])
+        from zipfile import ZipFile
+        from xml.etree import ElementTree as ET
+        from io import BytesIO
+        url='/api/delivery-plate?'+urlencode(dict(payload,baseline=data['baseline'],plate=1))
+        self.assertEqual(self.request(url.replace(data['baseline'],'bad'))[0],400)
+        self.assertEqual(self.request(url.replace('plate=1','plate=0'))[0],400)
+        status,body,_=self.request(url)
+        self.assertEqual(status,200,body[:120])
+        with ZipFile(BytesIO(body)) as z:
+            doc=ET.fromstring(z.read('3D/3dmodel.model'))
+            self.assertEqual(doc.get('unit'),'millimeter')
+            self.assertEqual(len(doc.findall('.//{*}item')),2)
+            for obj,part in zip(doc.findall('.//{*}object'),layout['plates'][0],strict=True):
+                points=obj.findall('.//{*}vertex')
+                for axis,lo,extent in zip('xyz',[part['x_mm'],part['y_mm'],0],part['size_mm']):
+                    values=[float(v.get(axis)) for v in points]
+                    self.assertAlmostEqual(min(values),lo)
+                    self.assertAlmostEqual(max(values),lo+extent)
+        (self.project/'runs'/run_id/'orient/part-01.stl').write_bytes(b'changed')
+        self.assertEqual(self.request(url)[0],400)
+        self.assertEqual(self.post_json('/api/delivery',payload)[0],400)
 
     def test_trial_matches_cli_and_rechecks_artifacts(self):
         import sys

@@ -85,6 +85,8 @@ def main(argv=None):
     add_web_commands(sp)
     from .core import harness
     harness.add_commands(sp)
+    from .core import delivery
+    delivery.register(sp)
     from .core.session import add_commands as session_commands
     session_commands(sp)
     for parser in sp.choices.values():

@@ -328,12 +328,22 @@ def plan(root, ident, params):
         raise ValueError("无效设计参数")
     project = C.project(root, ident)
     state = dialogue.conversation(project, limit=0)
-    text = "\n".join(m["text"] for m in state["messages"] if m["role"] == "user")
+    text = "\n".join(
+        m["text"]
+        for m in state["messages"]
+        if m["role"] == "user" and not m.get("print_feedback")
+    )
     attempts = params.get("attempts", 2)
     if type(attempts) is not int or not 1 <= attempts <= 3:
         raise ValueError("最多允许三次建模")
     if state["text_kind"] == "planetary":
-        if "revision_of" in params:
+        if "trial_id" in params:
+            from .delivery import trial_plan
+
+            if set(params) != {"trial_id"}:
+                raise ValueError("试打调整只能引用反馈编号")
+            spec = trial_plan(root, project, state, params["trial_id"])
+        elif "revision_of" in params:
             spec = redesign(root, project, params)
         elif "paint_selection" in params:
             if set(params) != {"paint_selection"}:
@@ -380,7 +390,7 @@ def external(project):
     return proposal
 
 
-def verify(project, proposal):
+def verify(project, proposal, root=None):
     if not isinstance(proposal, dict):
         raise ValueError("请先生成计划")
     token = digest({k: v for k, v in proposal.items() if k != "id"})
@@ -417,6 +427,16 @@ def verify(project, proposal):
             and diagnosis(project, proposal["revision_of"])["goal"] != proposal["goal"]
         ):
             raise ValueError("修订目标不匹配")
+        if "trial_id" in proposal:
+            if root is None:
+                raise ValueError("核对试打反馈需要指定工作空间")
+            from .delivery import trial_plan
+
+            expected = trial_plan(
+                root, project, dialogue.conversation(project), proposal["trial_id"]
+            )
+            if any(proposal[k] != v for k, v in expected.items()):
+                raise ValueError("试打基线已变化")
         if "paint" in proposal:
             expected = paint_plan(
                 project, dialogue.conversation(project), proposal["paint"]["color"]
@@ -551,7 +571,7 @@ def _execute(root, ident, project, proposal):
         old = replay(project, token)
         if old:
             return old
-        verify(project, proposal)
+        verify(project, proposal, root)
     for name in proposal["actions"]:
         if capabilities.check(name)["available"] is not True:
             raise ValueError(
@@ -610,7 +630,7 @@ def _execute(root, ident, project, proposal):
             old = replay(project, token)
             if old:
                 return old
-            verify(project, proposal)
+            verify(project, proposal, root)
             if time.monotonic() > deadline:
                 raise ValueError("设计执行超时")
             if report["failed"]:

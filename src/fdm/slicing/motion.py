@@ -98,7 +98,8 @@ def scan_plate(stream, max_bytes, max_tool, bambu_profile=False):
         selection = TOOL.match(upper)
         if selection:
             selected = int(selection.group(1))
-            if bambu_profile and selected == BAMBU_CONTROLS.get(block):
+            if (bambu_profile and selected == BAMBU_CONTROLS.get(block)
+                    and (bambu_profile != 'P3C' or block == 'end')):
                 controls.add(selected)
                 continue
             if selected > max_tool:
@@ -182,4 +183,6 @@ def supports_bambu_controls(archive):
     if not isinstance(settings, dict):
         raise ValueError('Invalid Bambu project settings')
     model = settings.get('printer_model')
+    if model == 'Bambu Lab P3C':
+        return 'P3C'  # Only T255 in the machine end block was observed.
     return isinstance(model, str) and model in BAMBU_CONTROL_PROFILES

@@ -4,7 +4,39 @@ from importlib.util import find_spec
 from shutil import which
 
 # Description, dependency probes, output type, verifier.
+DELIVERY = {
+    "delivery.inspect": (["project", "run"], "read_only", "none"),
+    "delivery.diagnose": (
+        ["project", "run", "baseline"],
+        "confirm_diagnostic",
+        "local estimate cache",
+    ),
+    "delivery.compare": (
+        ["project", "run", "baseline", "sliced_3mf"],
+        "read_only",
+        "none",
+    ),
+    "delivery.feedback": (
+        ["project", "run", "context_id", "baseline", "request_id", "observation"],
+        "user_input",
+        "project dialogue",
+    ),
+}
 TOOLS = {
+    "delivery.inspect": ("复核交付清单与风险", [], "fdm.delivery.v1", "gate.report"),
+    "delivery.diagnose": (
+        "单色 STL 诊断切片",
+        ["trimesh", "manifold3d", "config:delivery"],
+        "estimate",
+        "slice_summary",
+    ),
+    "delivery.compare": (
+        "比较装配与多色切片",
+        ["trimesh"],
+        "comparison",
+        "compare_slice",
+    ),
+    "delivery.feedback": ("记录本版试打反馈", [], "observation", "observation"),
     "gear.carrier": (
         "构造轴、外圈止挡和保持架",
         ["manifold3d"],
@@ -64,6 +96,21 @@ def describe(name):
     if name not in TOOLS:
         raise ValueError("未知能力")
     description, deps, output, validator = TOOLS[name]
+    if name in DELIVERY:
+        required, permission, effects = DELIVERY[name]
+        return dict(
+            id=name,
+            version=1,
+            description=description,
+            dependencies=deps,
+            inputs="fdm delivery",
+            input_contract=dict(type="object", required=required),
+            outputs=output,
+            validator=validator,
+            permission=permission,
+            effects=effects,
+            recovery="recheck baseline",
+        )
     design = name.startswith(("solid.", "gear."))
     return dict(
         id=name,
@@ -186,17 +233,23 @@ def workflows():
                 "optimization",
                 "reviewed mesh",
                 "parts",
-                ["dfam", "parts"],
+                ["dfam", "parts", "delivery.inspect"],
                 "manufacturability",
             ),
             phase(
                 "slicing",
                 "parts",
                 "toolpath",
-                ["bambu", "slice-audit"],
+                ["bambu", "slice-audit", "delivery.diagnose", "delivery.compare"],
                 "slice evidence",
             ),
-            phase("trial", "toolpath", "observations", [], "human trial"),
+            phase(
+                "trial",
+                "toolpath",
+                "observations",
+                ["delivery.feedback"],
+                "human trial",
+            ),
         ]
         for key, tools in routes.items()
     }

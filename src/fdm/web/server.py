@@ -795,6 +795,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/design-external':
                 from ..core.harness import external
                 return self.send_json(external(project_path(root,q['project'])))
+            if path == '/api/delivery-plate':
+                from ..core.delivery import plate_bytes
+                index = int(q['plate'])
+                data = plate_bytes(root, project_path(root,q['project']), q['run'], q['baseline'], index)
+                return self.send_bytes(data, 'application/octet-stream', filename=f'plate-{index:02}.3mf')
             if path == '/api/design-evidence':
                 from ..core.harness import evidence, FILES
                 folder, record = evidence(project_path(root, q['project']), q['run'])
@@ -803,7 +808,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 from ..core import planetary
                 if q['file'] not in (planetary.FILES if record['plan']['schema']==planetary.SCHEMA else FILES):
                     raise ValueError('无效设计文件')
-                return self.send_file(folder / q['file'], 'application/octet-stream', filename=q['file'])
+                return self.send_file(folder / q['file'], 'application/octet-stream', filename=q['file'], expected_sha=q.get('sha256'))
             if path == '/api/spatial-model':
                 from ..core.spatial import model
                 return self.send_json(model(project_path(root, q['project']), q['run']))
@@ -984,14 +989,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     return self.send_json({'path': q['path'], 'text':
                                            source.read_text(encoding='utf-8')})
                 return self.send_file(source, 'application/octet-stream',
-                                      filename=source.name)
+                                      filename=source.name, expected_sha=q.get('sha256'))
             if path == '/api/logs':
                 project = project_path(root, q['project'])
                 return self.send_json(tail_log(project, q['run']))
-            if path in ('/', '/index.html', '/app.js', '/workflow.js', '/trial.js', '/spatial.js', '/harness.js', '/style.css', '/viewer.js'):
+            if path in ('/', '/index.html', '/app.js', '/workflow.js', '/trial.js', '/spatial.js', '/harness.js', '/delivery.js', '/style.css', '/viewer.js'):
                 name = 'index.html' if path == '/' else path[1:]
                 mime = {'index.html': 'text/html; charset=utf-8',
                         'app.js': 'text/javascript; charset=utf-8',
+                        'delivery.js': 'text/javascript; charset=utf-8',
                         'harness.js': 'text/javascript; charset=utf-8',
                         'spatial.js': 'text/javascript; charset=utf-8',
                         'trial.js': 'text/javascript; charset=utf-8',
@@ -1038,6 +1044,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self.configure(json.loads(body))
             if root is None:
                 raise ValueError('请先设置工作空间')
+            if path == '/api/delivery-compare':
+                from ..core.delivery import compare_slice
+                return self.send_json(compare_slice(root, project_path(root, q['project']), q['run'], q['baseline'], body))
             if path == '/api/gear-paint':
                 from ..core.gear_handoff import paint
                 content, _ = paint(project_path(root, q['project']),q['run'],body)
@@ -1077,6 +1086,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/projects':
                 return self.send_json(create_web_project(root, data))
             project = project_path(root, data['project'])
+            if path in ('/api/delivery', '/api/delivery-diagnose', '/api/delivery-feedback'):
+                from ..core import delivery
+                args = (root, project, data['run'])
+                if path == '/api/delivery-diagnose':
+                    return self.send_json(delivery.diagnose(*args, data['baseline'], data.get('confirmed')))
+                if path == '/api/delivery-feedback':
+                    return self.send_json(delivery.feedback(*args, data['feedback']))
+                return self.send_json(delivery.inspect(*args))
             if path == '/api/design-plan':
                 from ..core.harness import plan
                 return self.send_json(plan(root, data['project'], data['params']))

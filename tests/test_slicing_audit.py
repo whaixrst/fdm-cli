@@ -129,6 +129,18 @@ class ToolpathAudit(unittest.TestCase):
                 make_3mf(self.model, start + body + 'G1 Z0.4\nG1 X3 E0.3\n' + end, printer)
                 self.assertTrue(audit_3mf(self.model, 'a' * 64, max_tool=7)['basic_toolpath_ok'])
 
+    def test_p3c_end_control_only(self):
+        start = '; EXECUTABLE_BLOCK_START\n; MACHINE_START_GCODE_END\n'
+        end = '; MACHINE_END_GCODE_START\nT255\n; EXECUTABLE_BLOCK_END\n'
+        for code in (start + 'T255\n' + GCODE + end, start.replace('START\n','START\nT1000\n') + GCODE + end):
+            make_3mf(self.model, code, 'Bambu Lab P3C')
+            with self.assertRaises(ValueError):
+                audit_3mf(self.model, None)
+        make_3mf(self.model, start + GCODE + end, 'Bambu Lab P3C')
+        report = audit_3mf(self.model, None)
+        self.assertEqual(report['gcode_files'][0]['machine_control_t_commands'], [255])
+        self.assertEqual(report['tool_ids_in_T_commands'], [0])
+
     def test_bambu_control_allowlist_fails_closed(self):
         start = '; EXECUTABLE_BLOCK_START\nT1000\n; MACHINE_START_GCODE_END\n'
         end = '; MACHINE_END_GCODE_START\nT255\n; EXECUTABLE_BLOCK_END\n'

@@ -367,3 +367,31 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 .gear-key canvas{border-radius:4px;border:1px solid #cbd5e1}
 #gearPaint:not([hidden]),#gearRetry:not([hidden]){padding:12px;margin:10px 0;background:#f2f6fa;border-radius:8px}
 #gearColor{vertical-align:middle}
+
+#delivery{margin-bottom:18px;overflow-wrap:anywhere}
+#delivery h2{margin:3px 0}
+#delivery small,#delivery p,.delivery-line span{color:#50657d;line-height:1.6}
+#delivery p{margin:7px 0}
+#delivery h3{font-size:15px;margin:18px 0 9px}
+#delivery summary{cursor:pointer;color:#245e80;font-weight:600;margin:12px 0}
+.delivery-banner{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:14px 18px;border-radius:10px;color:#88521c;background:#fff5e2}
+.delivery-banner.ready{background:#e8f7f3;color:#14665c}
+.delivery-banner .button{margin-left:auto}
+.delivery-columns{display:grid;grid-template-columns:1fr 1fr;gap:32px}
+.delivery-columns>div{min-width:0}
+.delivery-line{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid #e7edf4}
+.delivery-line strong{font-size:13px;text-align:right}
+.delivery-line .verified{color:#176e67}
+.delivery-links{display:flex;gap:8px;flex-wrap:wrap}
+.delivery-links a{border-radius:6px;background:#eff5fa;padding:7px 10px;font-size:13px}
+#delivery .delivery-risk{border-left:3px solid #d9aa55;padding-left:10px;color:#824e20}
+.trial-details{border-top:1px solid #e2eaf1;margin-top:18px}
+.delivery-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:end}
+.delivery-form label{display:grid;gap:6px;color:#42556d}
+.delivery-form input,.delivery-form select{min-width:0;width:100%;padding:9px;border:1px solid #b4c6d9;border-radius:7px;background:white}
+.delivery-form .wide{grid-column:1/-1}
+@media(max-width:980px){.delivery-columns{grid-template-columns:1fr;gap:0}.delivery-form{grid-template-columns:1fr 1fr}}
+#delivery .gear-key i{display:inline-block;width:13px;height:13px;border-radius:4px;border:1px solid #0002}
+#delivery input[type=file]{display:block;max-width:100%;margin:10px 0}
+#delivery .section-heading{flex-wrap:wrap;gap:8px}
+#delivery canvas{max-width:100%;border:1px solid #d8e4ee;border-radius:6px}

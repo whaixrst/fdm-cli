@@ -33,9 +33,35 @@ def matching_slots(parts, colors, vertices, faces, palette):
     return result
 
 
-def paint(project, run_id, blank):
+def check_placement(source):
     import numpy as np
 
+    with ZipFile(source) as archive:
+        for path in archive.namelist():
+            if not path.lower().endswith(".model"):
+                continue
+            doc = _xml(archive.read(path))
+            if (
+                doc.documentElement.getAttribute("unit") not in ("", "millimeter")
+                or len(_nodes(doc, "component")) > 1
+            ):
+                raise ValueError("仅支持毫米单位、单实例工程")
+            for node in _nodes(doc, "item") + _nodes(doc, "component"):
+                if node.hasAttribute("transform"):
+                    transform = np.array(
+                        [float(x) for x in node.getAttribute("transform").split()]
+                    ).reshape(4, 3)
+                    rot = transform[:3]
+                    if (
+                        not np.isfinite(transform).all()
+                        or not np.allclose(rot @ rot.T, np.eye(3), atol=1e-6, rtol=0)
+                        or np.linalg.det(rot) < 0
+                        or not np.allclose(rot[2], [0, 0, 1], atol=1e-6, rtol=0)
+                    ):
+                        raise ValueError("请保留原始比例和打印方向")
+
+
+def paint(project, run_id, blank):
     folder, record = evidence(project, run_id)
     if record["plan"]["schema"] != SCHEMA:
         raise ValueError("需要带零件配色的齿轮设计")
@@ -50,35 +76,7 @@ def paint(project, run_id, blank):
             _, _, triangles, vertices, faces, palette = _load(source)
             if any(t.hasAttribute("paint_color") for t in triangles):
                 raise ValueError("请提供尚未涂色的空白工程")
-            with ZipFile(source) as archive:
-                for path in archive.namelist():
-                    if not path.lower().endswith(".model"):
-                        continue
-                    doc = _xml(archive.read(path))
-                    if (
-                        doc.documentElement.getAttribute("unit")
-                        not in ("", "millimeter")
-                        or len(_nodes(doc, "component")) > 1
-                    ):
-                        raise ValueError("仅支持毫米单位、单实例工程")
-                    for node in _nodes(doc, "item") + _nodes(doc, "component"):
-                        if node.hasAttribute("transform"):
-                            transform = np.array(
-                                [
-                                    float(x)
-                                    for x in node.getAttribute("transform").split()
-                                ]
-                            ).reshape(4, 3)
-                            rot = transform[:3]
-                            if (
-                                not np.isfinite(transform).all()
-                                or not np.allclose(
-                                    rot @ rot.T, np.eye(3), atol=1e-6, rtol=0
-                                )
-                                or np.linalg.det(rot) < 0
-                                or not np.allclose(rot[2], [0, 0, 1], atol=1e-6, rtol=0)
-                            ):
-                                raise ValueError("请保留原始比例和打印方向")
+            check_placement(source)
             slots = matching_slots(parts, colors, vertices, faces, palette)
             report = compile_paint(source, target, slots)
         except (BadZipFile, KeyError, IndexError, TypeError) as exc:

@@ -68,7 +68,7 @@ function renderHarness(enabled){
         if(context!==result.context_id)throw new Error("项目已更新，请刷新后重新规划。");
         boxPlan=result;
         const g=result.goal;
-        if(path==="external"||result.paint||result.revision_of){
+        if(path==="external"||result.paint||result.trial_id||result.revision_of){
           form.reset();
           if(gear)form.elements.mount.value=g.carrier?"held":"free";
           ["x","y","z"].forEach((key,i)=>{form.elements[key].value=g.bed[i];});
@@ -78,6 +78,7 @@ function renderHarness(enabled){
         if(gear){
           colorKey(status,g.colors);
           if(result.paint)status.append(node("p","","仅调整 "+result.paint.parts.map(gearName).join("、")+"，将核对原版和新版 STL 是否完全一致。"));
+          if(result.trial_id)status.append(node("p","","按本版试打反馈建议将设计间隙从 "+result.previous_gap+" mm 调至 "+g.gap+" mm。仅作试验，保留其余目标，确认后生成新版本。"));
           if(result.revision_of)status.append(node("p","","根据上轮复测提出新计划，仍需确认后执行。"));
           if(g.carrier)status.append(node("p","","保持架含上跨连接臂，需在切片中检查悬空桥接，避免支撑粘连。"));
         }
@@ -130,6 +131,10 @@ function renderHarness(enabled){
   };
   confirm.onclick=()=>{if(boxPlan)request("execute",{plan:boxPlan,confirmed:true});};
   $("#boxExternal").onclick=()=>request("external");
+  if(gear)trialProposal=async id=>{
+    await request("plan",{params:{trial_id:id}});
+    $("#boxStatus").scrollIntoView({block:"center"});
+  };
   $("#gearApply").onclick=()=>request("plan",{params:{paint_selection:$("#gearColor").value}});
   inspect.onclick=()=>request("evidence");
 }

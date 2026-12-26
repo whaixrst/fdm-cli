@@ -11,6 +11,7 @@
   <script src="/trial.js" defer></script>
   <script src="/spatial.js" defer></script>
   <script src="/harness.js" defer></script>
+  <script src="/delivery.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -102,6 +103,7 @@
                 <span>当前版本</span>
                 <select id="runSelect" aria-label="选择版本"></select>
               </label>
+              <button id="openDelivery" type="button" class="button primary" hidden>制造交付中心</button>
               <button id="forkRecolor" type="button" class="button is-hidden">基于此版本重新配色</button>
               <button id="newRunButton" type="button" class="button primary">+ 新建版本</button>
             </div>
@@ -109,6 +111,13 @@
 
           <div id="sessionWarnings" class="hint warning is-hidden" role="status"></div>
 
+          <section id="delivery" class="details-card" hidden aria-label="制造交付中心">
+            <div class="section-heading"><div><small id="deliveryVersion"></small><h2>制造交付中心</h2></div>
+              <div><button class="button" type="button" id="checkDelivery">重新核对</button>
+              <button class="button subtle" type="button" id="closeDelivery">收起</button></div>
+            </div>
+            <div id="deliveryBody" aria-live="polite"></div>
+          </section>
           <div id="domainGuide" class="hint"></div>
           <section id="harness" class="details-card" hidden>
             <div class="section-heading"><h2>收纳盒设计</h2><small>等宽并排分格 · 敞口 · 毫米</small></div>

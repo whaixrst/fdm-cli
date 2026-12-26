@@ -2,6 +2,8 @@
 
 先读[根规则](../../AGENTS.md)，按下表选一行。第一列链接到专题，第二列从 src/fdm 起算，第三列给出可用 unittest -k 筛选的用例。先看入口和失败断言，再按需要追踪上下游。
 
+继续里程碑时先看[执行台账](progress.md)、[产品与架构目标](decisions/0002-agent-workflows.md)和[六个案例的验收记录](acceptance.md)。下表用于定位具体实现。
+
 | 任务 | 首查代码 | 回归入口 |
 | --- | --- | --- |
 | [M4 统一交付与归档等级](flows/manufacturing-delivery.md) | `core/delivery.py::inspect` | `tests/test_delivery.py::test_archive_and_tamper` |

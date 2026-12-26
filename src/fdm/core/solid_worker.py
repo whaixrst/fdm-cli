@@ -57,6 +57,18 @@ def main():
         resource.setrlimit(resource.RLIMIT_FSIZE, (32 << 20, 32 << 20))
     data = json.load(sys.stdin)
     folder = Path.cwd()
+    if "diameter" in data["goal"]:
+        from .planetary import build as gears
+        from ..validators.motion import measure as motion
+
+        invoke(
+            "gear.envelope",
+            "design",
+            lambda: gears(folder, data["goal"], data["program"]),
+        )
+        report = invoke("gear.motion", "design", lambda: motion(folder, data["goal"]))
+        (folder / "report.json").write_text(json.dumps(report))
+        return
     invoke("solid.build", "design", lambda: build(folder, data["program"]))
     report = invoke("solid.measure", "design", lambda: measure(folder, data["goal"]))
     (folder / "report.json").write_text(json.dumps(report))

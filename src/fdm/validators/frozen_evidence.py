@@ -39,6 +39,7 @@ def verify_frozen_evidence(root, manifest, pipe):
     evidence = frozen_evidence(manifest, pipe)
     for item in evidence:
         check_evidence_file(root, item)
+    verify_motion_receipt(root, manifest)
     if pipe['stages'].get('split', {}).get('kind') == 'assembly':
         from ..core.common import load
         spec = load(safe(root, 'design.snapshot.json'))['assembly']
@@ -62,3 +63,30 @@ def verify_frozen_evidence(root, manifest, pipe):
         if original != source['files']['source.glb']:
             raise ValueError('Candidate geometry does not match the original selection')
     return evidence
+
+
+def verify_motion_receipt(root, manifest):
+    """Bind the sampled motion evidence to the exact reviewed assembly and GLB."""
+    from ..core.planetary import SCHEMA, FILES
+    from .motion import validate_report
+    from ..core.common import load
+    design=manifest.get('agent_design',{})
+    if design.get('schema')!=SCHEMA:
+        return
+    inputs={item['path']:item['sha256'] for item in manifest['inputs']}
+    files=design['files']
+    if set(files)!=set(FILES) or any(inputs.get('inputs/agent/'+f)!=files[f] for f in FILES):
+        raise ValueError('齿轮设计证据缺失')
+    check_evidence_file(root,dict(path='generate/source.glb',sha256=files['body.glb']))
+    record=load(check_evidence_file(root,dict(path='inputs/agent/record.json',sha256=files['record.json'])))
+    trace=record.get('trace')
+    if not trace or record['plan']['id']!=design['id'] or record['plan']['schema']!=SCHEMA:
+        raise ValueError('运动复测计划不匹配')
+    goal=record['plan']['goal']
+    if goal.get('colors')!=design.get('colors'):
+        raise ValueError('零件配色与设计不匹配')
+    report=trace[-1]
+    validate_report(goal, report)
+    if (not all(report['checks'].values())
+            or report.get('hashes')!={name:files[name] for name in FILES[:-1]}):
+        raise ValueError('装配或运动复测未通过')

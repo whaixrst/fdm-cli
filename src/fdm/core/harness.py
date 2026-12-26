@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from . import assistant, capabilities, common as C, dialogue
+from . import planetary, assistant, capabilities, common as C, dialogue
 from .artifact import entries, safe, sha
 from .project import create_run
 from .runtime import lock, now, load_run
@@ -136,7 +136,7 @@ def suggest(options, goal):
     return value["program"], model
 
 
-def plan(root, ident, params):
+def organizer_proposal(root, text, params):
     if not isinstance(params, dict) or set(params) - {
         "bed",
         "width",
@@ -149,15 +149,7 @@ def plan(root, ident, params):
         "attempts",
     }:
         raise ValueError("无效设计参数")
-    project = C.project(root, ident)
-    state = dialogue.conversation(project, limit=0)
-    if state["text_kind"] != "organizer":
-        raise ValueError("需要收纳盒文字项目")
-    text = "\n".join(m["text"] for m in state["messages"] if m["role"] == "user")
     goal = goal_from(text, params)
-    attempts = params.get("attempts", 2)
-    if type(attempts) is not int or not 1 <= attempts <= 3:
-        raise ValueError("最多允许三次建模")
     source = "rules"
     if params.get("local") is True:
         program, model = suggest(assistant.settings(root), goal)
@@ -167,25 +159,214 @@ def plan(root, ident, params):
     else:
         program = compile_box(goal)
     validate(program)
-    proposal = dict(
+    return dict(
         schema="fdm.organizer.v1",
-        context_id=state["context_id"],
-        project=ident,
         goal=goal,
         program=program,
         planner=source,
+        actions=["solid.build", "solid.measure"],
+        checks=sorted(CHECKS),
+    )
+
+
+def diagnosis(project, token):
+    if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{64}", token):
+        raise ValueError("无效的失败报告")
+    path = safe(project, "harness/diagnoses/" + token + ".json")
+    if not path.is_file():
+        raise ValueError("找不到失败报告")
+    report = C.load(path)
+    if (
+        digest(report) != token
+        or report["context_id"] != dialogue.conversation(project)["context_id"]
+    ):
+        raise ValueError("失败报告已变化或过期")
+    return report
+
+
+def save_diagnosis(project, record):
+    plan = record["plan"]
+    fields = (
+        "program",
+        "failed",
+        "collisions",
+        "under_gap",
+        "out_of_reach",
+        "first_failure",
+        "samples",
+        "bearings",
+    )
+    report = dict(
+        context_id=plan["context_id"],
+        plan_id=plan["id"],
+        goal=plan["goal"],
+        trace=[{k: r[k] for k in fields if k in r} for r in record["trace"]],
+    )
+    token = digest(report)
+    C.dump(safe(project, "harness/diagnoses/" + token + ".json"), report)
+    C.dump(
+        safe(project, "harness/latest-failure.json"),
+        dict(
+            id=token,
+            context_id=plan["context_id"],
+            failed=report["trace"][-1]["failed"],
+        ),
+    )
+    return token
+
+
+def local_offset(root, goal, trace):
+    options = assistant.settings(root)
+    if not options:
+        raise ValueError("请先配置本地模型")
+    model = assistant.local_model(options)
+    response = assistant._json(
+        options,
+        "/api/chat",
+        dict(
+            model=model,
+            stream=False,
+            format=dict(
+                type="object",
+                properties=dict(offset=dict(type="number", minimum=0.02, maximum=1)),
+                required=["offset"],
+                additionalProperties=False,
+            ),
+            messages=[
+                dict(
+                    role="system",
+                    content="提出新的齿轮包络偏移量，单位毫米。仅返回 offset。间隙不足或碰撞时增大偏移，超出接近范围时减小。目标间隙上方留约 0.07 mm 余量。不可改变目标或重复失败方案。",
+                ),
+                dict(
+                    role="user", content=json.dumps(dict(goal=goal, observations=trace))
+                ),
+            ],
+            options=dict(temperature=0, num_predict=128),
+        ),
+    )
+    msg = response.get("message")
+    if (
+        response.get("done") is not True
+        or response.get("done_reason") == "length"
+        or not isinstance(msg, dict)
+        or msg.get("tool_calls")
+        or not isinstance(msg.get("content"), str)
+    ):
+        raise ValueError("本地模型返回不完整")
+    data = json.loads(msg["content"])
+    if not isinstance(data, dict) or set(data) != {"offset"}:
+        raise ValueError("模型只能调整包络偏移")
+    return dict(teeth=goal["teeth"], offset=data["offset"]), "ollama/" + model
+
+
+def redesign(root, project, params):
+    if set(params) - {"revision_of", "local", "program", "attempts"} or (
+        "program" in params and params.get("local")
+    ):
+        raise ValueError("修订只允许给出新程序，不得改变规格")
+    report = diagnosis(project, params["revision_of"])
+    goal = report["goal"]
+    trace = report["trace"]
+    if set(trace[-1]["failed"]) - {"clearance", "motion", "engagement"}:
+        raise ValueError("该失败无法仅通过偏移量修正")
+    if params.get("local") is True:
+        program, source = local_offset(root, goal, trace)
+    elif "program" in params:
+        program, source = params["program"], "external"
+    else:
+        program, source = planetary.program_for(goal), "rules"
+    spec = planetary.proposal("", dict(goal, program=program))
+    if any(program == step["program"] for step in trace):
+        raise ValueError("不能重复已失败的程序")
+    return dict(spec, planner=source, revision_of=params["revision_of"])
+
+
+def paint_plan(project, state, color):
+    from .selection import read_selection, load_surface, resolve
+
+    last = state["messages"][-1]
+    run = state["binding"]["run_id"]
+    if (
+        not run
+        or last["role"] != "user"
+        or not last.get("selection_id")
+        or last["binding"] != state["binding"]
+    ):
+        raise ValueError("请先选择本版零件，发送改色要求")
+    _, parent = evidence(project, run)
+    meta, _, _, data = load_surface(project, run)
+    picked = resolve(meta, read_selection(project, last["selection_id"]), data)
+    if not picked.get("parts") or picked["parts"] != last["selection"].get("parts"):
+        raise ValueError("零件选区已变化")
+    goal = parent["plan"]["goal"]
+    if not goal.get("colors"):
+        raise ValueError("旧版没有零件配色记录，请先重新建模")
+    colors = dict(goal["colors"])
+    for part in picked["parts"]:
+        colors[part] = color
+    previous = parent["trace"][-1]
+    spec = planetary.proposal(
+        "", dict(goal, colors=colors, program=previous["program"])
+    )
+    if spec["goal"] == goal:
+        raise ValueError("所选零件颜色没有变化")
+    return dict(
+        spec,
+        planner="selection",
+        paint=dict(
+            parent=run,
+            parts=picked["parts"],
+            color=color,
+            selection_id=last["selection_id"],
+            geometry=previous["hashes"]["body.stl"],
+        ),
+    )
+
+
+def plan(root, ident, params):
+    if not isinstance(params, dict):
+        raise ValueError("无效设计参数")
+    project = C.project(root, ident)
+    state = dialogue.conversation(project, limit=0)
+    text = "\n".join(m["text"] for m in state["messages"] if m["role"] == "user")
+    attempts = params.get("attempts", 2)
+    if type(attempts) is not int or not 1 <= attempts <= 3:
+        raise ValueError("最多允许三次建模")
+    if state["text_kind"] == "planetary":
+        if "revision_of" in params:
+            spec = redesign(root, project, params)
+        elif "paint_selection" in params:
+            if set(params) != {"paint_selection"}:
+                raise ValueError("改色不允许同时调整结构")
+            attempts = 1
+            spec = paint_plan(project, state, params["paint_selection"])
+        else:
+            options = dict(params)
+            local = options.pop("local", False)
+            spec = planetary.proposal(text, options)
+            if local is True:
+                if "program" in options:
+                    raise ValueError("请只选择一种规划方式")
+                spec["program"], spec["planner"] = local_offset(root, spec["goal"], [])
+                planetary.validate(spec["program"])
+    elif state["text_kind"] == "organizer":
+        spec = organizer_proposal(root, text, params)
+    else:
+        raise ValueError("需要收纳盒或行星齿轮项目")
+    proposal = dict(
+        **spec,
+        context_id=state["context_id"],
+        project=ident,
         attempts=attempts,
         seconds=90,
         workflow="parametric",
-        actions=["solid.build", "solid.measure"],
-        checks=sorted(CHECKS),
     )
     token = digest(proposal)
     with lock(root):
         if dialogue.conversation(project)["context_id"] != proposal["context_id"]:
             raise ValueError("需求已变化，请重新规划")
         C.dump(safe(project, "harness/plans/" + token + ".json"), proposal)
-        if source == "external":
+        if proposal["planner"] == "external":
             C.dump(safe(project, "harness/external.json"), dict(proposal, id=token))
     return dict(proposal, id=token)
 
@@ -208,7 +389,7 @@ def verify(project, proposal):
         proposal.get("id") != token
         or not path.is_file()
         or digest(C.load(path)) != token
-        or proposal.get("schema") != "fdm.organizer.v1"
+        or proposal.get("schema") not in ("fdm.organizer.v1", planetary.SCHEMA)
     ):
         raise ValueError("计划无效或已变化")
     if dialogue.conversation(project)["context_id"] != proposal["context_id"]:
@@ -217,26 +398,61 @@ def verify(project, proposal):
         "workspace", "workflows/pipelines/operators.v3.json"
     ):
         raise ValueError("需要标准模型优化流程")
+    gear = proposal["schema"] == planetary.SCHEMA
     if (
-        proposal.get("actions") != ["solid.build", "solid.measure"]
-        or proposal.get("checks") != sorted(CHECKS)
-        or proposal.get("seconds") != 90
+        proposal.get("seconds") != 90
         or type(proposal.get("attempts")) is not int
         or not 1 <= proposal["attempts"] <= 3
-        or goal_from("", proposal["goal"]) != proposal["goal"]
+        or proposal["workflow"] != "parametric"
+        or C.load(safe(project, "design.json")).get("text_kind")
+        != ("planetary" if gear else "organizer")
     ):
         raise ValueError("设计契约不匹配")
-    validate(proposal["program"])
-    contracts = capabilities.workflows()["parametric"]
+    if gear:
+        spec = planetary.proposal(
+            "", dict(proposal["goal"], program=proposal["program"])
+        )
+        if (
+            "revision_of" in proposal
+            and diagnosis(project, proposal["revision_of"])["goal"] != proposal["goal"]
+        ):
+            raise ValueError("修订目标不匹配")
+        if "paint" in proposal:
+            expected = paint_plan(
+                project, dialogue.conversation(project), proposal["paint"]["color"]
+            )
+            if any(
+                expected[key] != proposal[key] for key in ("program", "paint", "goal")
+            ):
+                raise ValueError("改色基线已变化")
+        if any(proposal[k] != spec[k] for k in ("actions", "goal", "checks")):
+            raise ValueError("运动验收标准已变化")
+    else:
+        if (
+            proposal.get("actions") != ["solid.build", "solid.measure"]
+            or proposal.get("checks") != sorted(CHECKS)
+            or goal_from("", proposal["goal"]) != proposal["goal"]
+        ):
+            raise ValueError("设计契约不匹配")
+        validate(proposal["program"])
+    workflows = capabilities.workflows()
+    contracts = workflows["parametric"]
+    phases = [contracts[2]]
+    if gear:
+        if proposal["goal"]["carrier"]:
+            phases.append(workflows["modification"][2])
+        phases.append(workflows["colorization"][2])
+    phases.append(contracts[3])
     if any(
         name not in phase["allowed"]
-        for name, phase in zip(proposal["actions"], contracts[2:4])
+        for name, phase in zip(proposal["actions"], phases, strict=True)
     ):
         raise ValueError("超出阶段授权")
 
 
 def attempt(folder, goal, program, timeout):
-    validate(program)
+    gear = "diameter" in goal
+    (planetary.validate if gear else validate)(program)
     env = {
         k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "LANG") if k in os.environ
     }
@@ -257,7 +473,11 @@ def attempt(folder, goal, program, timeout):
         raise ValueError("实体工作进程失败，请检查依赖和建模指令")
     report = C.load(folder / "report.json")
     checks = report.get("checks")
-    if (
+    if gear:
+        from ..validators.motion import validate_report
+
+        validate_report(goal, report)
+    elif (
         not isinstance(checks, dict)
         or set(checks) != CHECKS
         or any(type(v) is not bool for v in checks.values())
@@ -267,17 +487,27 @@ def attempt(folder, goal, program, timeout):
         report,
         program=program,
         failed=[k for k, v in checks.items() if not v],
-        hashes={f: sha(folder / f) for f in FILES[:-1]},
+        hashes={f: sha(folder / f) for f in (planetary.FILES if gear else FILES)[:-1]},
     )
 
 
 def evidence(project, run_id):
     run, m, _ = load_run(project, run_id)
     hashes = m.get("agent_design", {}).get("files", {})
-    folder = safe(run, "agent")
-    if set(hashes) != set(FILES) or any(
+    folder = safe(
+        run,
+        "inputs/agent"
+        if m.get("agent_design", {}).get("schema") == planetary.SCHEMA
+        else "agent",
+    )
+    files = (
+        planetary.FILES
+        if m.get("agent_design", {}).get("schema") == planetary.SCHEMA
+        else FILES
+    )
+    if set(hashes) != set(files) or any(
         not safe(folder, f).is_file() or sha(safe(folder, f)) != hashes[f]
-        for f in FILES
+        for f in files
     ):
         raise ValueError("模型证据缺失或已变化")
     if (
@@ -324,7 +554,11 @@ def _execute(root, ident, project, proposal):
         verify(project, proposal)
     for name in proposal["actions"]:
         if capabilities.check(name)["available"] is not True:
-            raise ValueError("请安装 fdm-workbench[cad,reference]")
+            raise ValueError(
+                "请安装 fdm-workbench[assembly]"
+                if name.startswith("gear.")
+                else "请安装 fdm-workbench[cad,reference]"
+            )
     goal = proposal["goal"]
     program = proposal["program"]
     deadline = time.monotonic() + proposal["seconds"]
@@ -336,6 +570,11 @@ def _execute(root, ident, project, proposal):
             report = attempt(
                 folder, goal, program, max(0.01, deadline - time.monotonic())
             )
+            if (
+                "paint" in proposal
+                and report["hashes"]["body.stl"] != proposal["paint"]["geometry"]
+            ):
+                raise ValueError("改色过程中几何发生变化，未提交")
             trace.append(report)
             if not report["failed"]:
                 break
@@ -344,7 +583,17 @@ def _execute(root, ident, project, proposal):
             if "bed" in report["failed"] and "dimensions" not in report["failed"]:
                 break
             tried = [step["program"] for step in trace]
-            if compile_box(goal) not in tried:
+            if proposal["schema"] == planetary.SCHEMA:
+                choices = [planetary.program_for(goal)]
+                program = next((p for p in choices if p not in tried), None)
+                if program is None or set(report["failed"]) - {
+                    "clearance",
+                    "motion",
+                    "engagement",
+                }:
+                    break
+                report["repair"] = "按冻结间隙重算三颗行星轮的扫掠包络"
+            elif compile_box(goal) not in tried:
                 program = compile_box(goal)
                 report["repair"] = "按冻结外廓、壁厚和分格重新计算切除区域"
             elif assemble_box(goal) not in tried:
@@ -365,6 +614,8 @@ def _execute(root, ident, project, proposal):
             if time.monotonic() > deadline:
                 raise ValueError("设计执行超时")
             if report["failed"]:
+                if proposal["schema"] == planetary.SCHEMA:
+                    record["diagnosis_id"] = save_diagnosis(project, record)
                 C.dump(safe(project, "harness/failed/" + token + ".json"), record)
                 return record
             run = create_run(root, ident, locked=True, agent_design=(folder, record))
@@ -373,7 +624,11 @@ def _execute(root, ident, project, proposal):
 
 def configure(pipe, record):
     goal = record["plan"]["goal"]
-    size = max(goal[k] for k in ("width", "depth", "height"))
+    size = (
+        goal["diameter"]
+        if "diameter" in goal
+        else max(goal[k] for k in ("width", "depth", "height"))
+    )
     stages = pipe["stages"]
     stages["analyze"]["manufacturability"]["target_max_dimension_mm"] = size
     stages["plan"]["policy"]["manufacturability"]["target_max_dimension_mm"] = size
@@ -381,7 +636,8 @@ def configure(pipe, record):
 
 
 def stage(staging, manifest, folder, record):
-    dest = staging / "agent"
+    gear = record["plan"]["schema"] == planetary.SCHEMA
+    dest = staging / ("inputs/agent" if gear else "agent")
     dest.mkdir()
     for name, expected in record["trace"][-1]["hashes"].items():
         shutil.copyfile(folder / name, dest / name)
@@ -389,8 +645,23 @@ def stage(staging, manifest, folder, record):
             raise ValueError("候选已变化")
     C.dump(dest / "record.json", record)
     manifest["agent_design"] = dict(
-        id=record["plan"]["id"], files={f: sha(dest / f) for f in FILES}
+        id=record["plan"]["id"],
+        schema=record["plan"]["schema"],
+        files={
+            f: sha(dest / f)
+            for f in (
+                planetary.FILES
+                if record["plan"]["schema"] == planetary.SCHEMA
+                else FILES
+            )
+        },
     )
+    if gear:
+        manifest["agent_design"]["colors"] = record["plan"]["goal"]["colors"]
+        manifest["inputs"].extend(
+            dict(path="inputs/agent/" + name, sha256=value)
+            for name, value in manifest["agent_design"]["files"].items()
+        )
     mesh = staging / "generate/source.glb"
     shutil.copyfile(dest / "body.glb", mesh)
     manifest["stages"]["generate"].update(
@@ -413,18 +684,43 @@ def add_commands(sp):
             json.dumps(capabilities.discover(a.action, a.name), ensure_ascii=False)
         )
     )
-    path = sp.add_parser("harness", help="Plan or confirm an organizer design")
+    path = sp.add_parser("harness", help="Plan or confirm a parametric design")
     path.add_argument("project")
     group = path.add_mutually_exclusive_group(required=True)
     group.add_argument("--plan", metavar="PARAMETERS_JSON")
     group.add_argument("--confirm", metavar="PLAN_JSON")
     group.add_argument("--inspect", metavar="RUN")
+    path.add_argument(
+        "--paint-blank",
+        metavar="BLANK_3MF",
+        help="With --inspect, transfer colors to a copy of an unsliced project",
+    )
+    path.add_argument("--output", metavar="NEW_3MF")
     path.set_defaults(fn=command)
 
 
 def command(args):
     root = C.workspace()
-    if args.plan:
+    if args.paint_blank or args.output:
+        from .gear_handoff import paint
+
+        if not (
+            args.inspect
+            and args.paint_blank
+            and args.output
+            and Path(args.output).suffix.lower() == ".3mf"
+        ):
+            raise ValueError(
+                "请提供 --inspect RUN --paint-blank BLANK --output NEW.3mf"
+            )
+        project = C.project(root, args.project)
+        target = Path(args.output)
+        if target.resolve().is_relative_to(project.resolve()):
+            raise ValueError("请在项目目录之外保存工程副本")
+        data, result = paint(project, args.inspect, Path(args.paint_blank).read_bytes())
+        with target.open("xb") as stream:
+            stream.write(data)
+    elif args.plan:
         result = plan(root, args.project, C.load(Path(args.plan)))
     elif args.confirm:
         result = execute(root, args.project, C.load(Path(args.confirm)), True)

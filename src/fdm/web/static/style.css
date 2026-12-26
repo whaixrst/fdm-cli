@@ -357,3 +357,13 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 #boxStatus{line-height:1.7;margin-top:10px;font-size:14px}
 #boxStatus a{margin-right:14px}
 #boxStatus pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.gear-motion{display:flex;align-items:center;flex-wrap:wrap;gap:18px;padding:10px 14px;margin:12px 0;border-radius:12px;background:#f0f5fc}
+.gear-motion canvas{width:min(100%,320px);height:auto}
+.gear-motion div{flex:1;min-width:180px}
+.gear-motion input[type=range]{display:block;width:100%;margin:16px 0}
+.gear-key,.gear-key>span,#gearPaint:not([hidden]),#gearRetry:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.gear-key{margin:12px 0;font-size:12px}
+.gear-key>span{gap:6px}
+.gear-key canvas{border-radius:4px;border:1px solid #cbd5e1}
+#gearPaint:not([hidden]),#gearRetry:not([hidden]){padding:12px;margin:10px 0;background:#f2f6fa;border-radius:8px}
+#gearColor{vertical-align:middle}

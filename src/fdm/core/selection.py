@@ -123,8 +123,31 @@ def load_surface(project, run_id):
         else:
             from ..validators.appearance import read_mesh
 
-            vertices, faces = read_mesh(source)
-            glb = geometry_surface(vertices, faces)
+            from .planetary import SCHEMA as GEAR, PARTS
+
+            if manifest.get("agent_design", {}).get("schema") == GEAR:
+                vertices, faces, owners, nodes = read_mesh(source, with_nodes=True)
+                glb = surface_glb(
+                    vertices[faces].reshape(-1, 3),
+                    [
+                        manifest["agent_design"].get("colors", PARTS)[name]
+                        for name in nodes
+                    ],
+                    owners,
+                )
+                meta["parts"] = nodes
+                meta["part_ranges"] = [
+                    dict(
+                        name=name,
+                        start=int((owners < i).sum()),
+                        count=int((owners == i).sum()),
+                    )
+                    for i, name in enumerate(nodes)
+                ]
+                data["owners"] = owners
+            else:
+                vertices, faces = read_mesh(source)
+                glb = geometry_surface(vertices, faces)
             meta.update(kind="mesh", count=len(faces))
             data.update(vertices=vertices, faces=faces)
     except (BadZipFile, ExpatError, KeyError, AttributeError, TypeError) as exc:
@@ -178,9 +201,15 @@ def resolve(meta, selection, data=None):
         if meta["kind"] == "paint":
             from collections import Counter
 
-            result["selected_slots"] = dict(Counter(str(data["slots"][i]) for i in faces))
+            result["selected_slots"] = dict(
+                Counter(str(data["slots"][i]) for i in faces)
+            )
             points = data["points"].reshape(-1, 3, 3)[faces]
         else:
+            if "owners" in data:
+                result["parts"] = sorted(
+                    {meta["parts"][data["owners"][i]] for i in faces}
+                )
             points = data["vertices"][data["faces"][faces]]
         points = points.reshape(-1, 3)
         result["preview_bounds"] = dict(

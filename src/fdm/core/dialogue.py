@@ -159,11 +159,18 @@ def context(workspace, project):
     from .cad import available
     result['capabilities'] = {'automatic_model_reply': False, 'parametric_cad': available(),
                               'stage_proposal': False, 'local_messages': True}
-    if design.get('text_kind') == 'organizer':
-        from .capabilities import check, workflows
-        result['design_workflow'] = workflows()['parametric']
-        result['design_tools'] = [check(name) for name in ('solid.build', 'solid.measure')]
+    from .capabilities import check, workflows
+    result['guidance'] = state['guidance']
+    result['design_workflow'] = workflows()[state['guidance']['workflow']]
+    if design.get('text_kind') in ('organizer','planetary'):
+        result['design_tools'] = [check(name) for name in (('gear.envelope','gear.carrier','gear.color','gear.motion') if design['text_kind']=='planetary' else ('solid.build', 'solid.measure'))]
         result['design_id'] = state.get('agent_design')
+        failure=safe(project,'harness/latest-failure.json')
+        if failure.is_file():
+            latest=C.load(failure)
+            if latest['context_id']==result['context_id']:
+                from .harness import diagnosis
+                result['design_failure']=dict(diagnosis(project,latest['id']),diagnosis_id=latest['id'])
     from .assistant import settings
     try:
         options = settings(workspace)

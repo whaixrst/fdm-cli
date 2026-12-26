@@ -213,7 +213,8 @@ function renderDashboard(){
   const data=state.session,progress=data.progress;
   $("#projectTitle").textContent=project?.title||state.project;
   const cad=state.dialogue?.text_kind==="engineering";
-  const box=state.dialogue?.text_kind==="organizer";
+  const box=["organizer","planetary"].includes(state.dialogue?.text_kind);
+  renderGuidance(data.guidance);
   renderHarness(box);
   const engineering=(cad||box)&&!data.active_run;
   $("#newRunButton").classList.toggle("is-hidden",cad||box);
@@ -267,7 +268,7 @@ function renderDialogue(){
   }
   status.textContent=(data.pending_id?"需求已记录，等待外部 Agent 回复。":"本地记录 · 外部 Agent 可读取并回复。")+
     (data.count>data.messages.length?"仅显示最近 "+data.messages.length+" 条。":"");
-  if(data.text_kind==="organizer")status.textContent="记录修改方向后，重新生成计划并核对尺寸。";
+  if(["organizer","planetary"].includes(data.text_kind))status.textContent="记录修改方向后，重新生成计划并核对尺寸。";
   if(data.model_error)status.textContent=data.model_error;
   else if(!ask.hidden)status.textContent="可请求本地模型回复。建议需人工核对。";
   if(list.dataset.context===data.context_id)return;
@@ -362,7 +363,10 @@ $("#messageForm").onsubmit=async event=>{
     input.value="";
     input.dataset.context="";
     await refreshSession().catch(()=>toast("已记录，请刷新对话。"));
-    if(selection&&state.dialogue?.pending_id===payload.request_id)await studio.preview();
+    if(selection&&state.dialogue?.pending_id===payload.request_id){
+      if(state.dialogue.messages.at(-1)?.selection?.parts)$("#gearPaint").scrollIntoView({block:"center"});
+      else await studio.preview();
+    }
   }catch(e){
     if(e.status===400){sessionStorage.removeItem(key);await refreshSession().catch(()=>{});}
     toast("未确认记录结果："+e.message,true);

@@ -195,6 +195,8 @@ def _candidate(project, token):
         raise ValueError("需求或版本已变化，请重新选择并发送")
     meta, _, source, data = load_surface(project, state["binding"]["run_id"])
     selection = read_selection(project, row["selection_id"])
+    if meta.get("parts"):
+        raise ValueError("已记录所选齿轮。请在上方重新生成设计计划，复测联动间隙。")
     target = resolve(meta, selection)
     text = re.sub(r"\s+", "", instruction).rstrip("。")
     if "外径" in row["text"] and meta["kind"] == "cad":

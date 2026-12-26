@@ -171,10 +171,13 @@ def view(project, *, root=None, summary=False):
     result['notes'] = [{'at': h['at'], 'text': h['text']}
                        for h in history if h.get('type') == 'note' and 'text' in h and 'at' in h][-20:]
     result['history_count'] = len(history)
+    manifest, pipe = {}, {}
+    design = C.load(safe(project, 'design.json'))
     if state['active_run']:
         # Explicit selection can point outside the recent Web window.
         try:
             run, manifest, pipe = load_run(project, state['active_run'], verify_inputs=not summary)
+            design = C.load(safe(run, 'design.snapshot.json'))
             if manifest.get('spatial_edit'):
                 edit = manifest['spatial_edit']
                 result['spatial_edit'] = {k: edit[k] for k in ('parent', 'summary', 'kind', 'source')}
@@ -206,6 +209,8 @@ def view(project, *, root=None, summary=False):
                                   'current_stage': None, 'stages': [], 'analysis': None, 'plan': None}
             result['next'] = {'action': 'cad_unavailable', 'requires_human': True,
                               'reason': '请核对变径转接头六项毫米尺寸与 CadQuery 安装情况，可用 fdm cad 预览。'}
+            from .capabilities import guidance
+            result['guidance'] = guidance(design, result, manifest, pipe)
             return result
         try:
             pipe = pipeline(root if root is not None else C.workspace(), project, design['route'])
@@ -224,7 +229,7 @@ def view(project, *, root=None, summary=False):
                               'run_dir': '(not created)', 'log_dir': '(not created)'}
         result['next'] = {'action': 'create_run', 'requires_human': False,
                           'reason': 'fdm session ' + state['project'] + ' --new-run'}
-        if design.get('text_kind') == 'organizer':
+        if design.get('text_kind') in ('organizer','planetary'):
             result['next'] = {'action': 'plan_design', 'requires_human': True,
                               'reason': 'fdm harness ' + state['project'] + ' --plan params.json'}
         if design.get('text_kind') == 'engineering':
@@ -235,6 +240,8 @@ def view(project, *, root=None, summary=False):
                               'current_stage': None, 'stages': [], 'analysis': None, 'plan': None}
         result['next'] = {'action': 'inspect_invalid_evidence', 'requires_human': True,
                           'reason': problems[-1]}
+    from .capabilities import guidance
+    result['guidance'] = guidance(design, result, manifest, pipe)
     if problems:
         result['warnings'] = problems
     return result

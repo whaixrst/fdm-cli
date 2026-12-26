@@ -126,6 +126,10 @@ const studio = (() => {
       }
       s.controller.setView([.22,.86,.65]);
     }
+    if(s.meta.part_ranges){
+      for(const f of s.meta.part_ranges)bar.append(button(gearName(f.name),()=>select(s,range(f),true)));
+      s.controller.setView([.25,1,.62]);
+    }
     const edit=state.session.spatial_edit;
     if(edit?.verified){
       s.compareParent=button("对比上版",async()=>{
@@ -144,7 +148,7 @@ const studio = (() => {
       });
       bar.append(s.compareParent);
     }
-    $("#messageText").placeholder={cad:"选中内壁后，输入「直径增加0.3毫米」",
+    $("#messageText").placeholder=s.meta.parts?"选择零件后，输入改色要求":{cad:"选中内壁后，输入「直径增加0.3毫米」",
       mesh:"圈选区域后，输入「这里平滑一点」",paint:"圈选后，输入「这里改成蓝色」"}[s.meta.kind];
     const ink=node("canvas","studio-ink");stage.append(ink);
     const pen=ink.getContext("2d",{willReadFrequently:true});
@@ -266,7 +270,7 @@ const studio = (() => {
     $("#messageForm button").textContent=s.faces.size?"发送选区与需求":"记录需求";
     if(!s.faces.size){info.textContent=s.meta.kind==="cad"?"参数化交互预览 · 点击内壁修改孔径，拖动旋转":"点选或圈选模型 · 拖动旋转，滚轮缩放";return;}
     const f=s.meta.features&&feature(s,s.faces.values().next().value);
-    const label=f?f.label+(f.parameter?" · Ø "+s.meta.parameters[f.parameter]+" mm":""):
+    const label=s.meta.part_ranges?"已选 "+s.meta.part_ranges.filter(p=>Array.from(s.faces).some(i=>i>=p.start&&i<p.start+p.count)).map(p=>gearName(p.name)).join("、"):f?f.label+(f.parameter?" · Ø "+s.meta.parameters[f.parameter]+" mm":""):
       "已选 "+s.faces.size+" 面 · 保护 "+(s.meta.count-s.faces.size)+" 面";
     info.append(node("span","",label),button("定位",()=>focus(s)));
     box.append(button("◎ "+label+"  ×",()=>select(s,[],true),"studio-chip"));
@@ -326,7 +330,8 @@ const studio = (() => {
     },"studio-chip");
     card.append(b);
     if(row.id===state.dialogue.pending_id&&JSON.stringify(row.binding)===binding()){
-      card.append(button("预览修改",()=>preview().catch(e=>toast(e.message,true))));
+      if(row.selection.parts)card.append(button("按零件改色",()=>$("#gearPaint").scrollIntoView({block:"center"})));
+      else card.append(button("预览修改",()=>preview().catch(e=>toast(e.message,true))));
     }
   }
   async function historical(row,selection){

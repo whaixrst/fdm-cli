@@ -4,6 +4,13 @@
 
 | 任务 | 首查代码 | 回归入口 |
 | --- | --- | --- |
+| [五类工作流与当前待办](flows/design-harness.md) | `core/capabilities.py::guidance` | `tests/test_planetary.py::test_five_routes_guide_without_execution` |
+| [非圆行星齿轮的设计范围](flows/design-harness.md) | `core/planetary.py::proposal` | `tests/test_planetary.py::test_plan_safety` |
+| [运动干涉和间隙复测](flows/design-harness.md) | `validators/motion.py::measure` | `tests/test_planetary.py::test_motion_repair` |
+| [保持架建模与轴向止挡](flows/design-harness.md) | `core/carrier.py::solids` | `tests/test_planetary.py::test_motion_repair` |
+| [复测数据与结论核对](flows/design-harness.md) | `validators/motion.py::validate_report` | `tests/test_planetary.py::test_reject_incomplete_bearing_evidence` |
+| [失败诊断和修订授权](flows/design-harness.md) | `core/harness.py::redesign` | `tests/test_planetary.py::test_redesign_requires_new_confirmation` |
+| [选件改色与耗材槽交接](flows/design-harness.md) | `core/gear_handoff.py::matching_slots` | `tests/test_planetary.py::test_handoff_rejects_reordered_geometry` |
 | [能力发现与阶段契约](flows/design-harness.md) | `core/capabilities.py::discover` | `tests/test_harness.py::test_discovery` |
 | [收纳盒建模、复测和修正](flows/design-harness.md) | `core/harness.py::execute` | `tests/test_harness.py::test_repair_then_human_review` |
 | [外部计划与独立授权](flows/design-harness.md) | `core/harness.py::plan` | `tests/test_web_dashboard.py::test_design_plan_requires_separate_confirmation` |

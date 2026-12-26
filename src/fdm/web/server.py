@@ -173,7 +173,7 @@ def create_web_project(root, data):
     preset = data.get('preset', 'manual')
     if preset not in ('manual', 'workspace', 'comfy'):
         raise ValueError('请选择有效的建模方式')
-    if route == 'text' and (data.get('text_kind') not in ('art', 'engineering', 'organizer') or preset != 'manual'):
+    if route == 'text' and (data.get('text_kind') not in ('art', 'engineering', 'organizer', 'planetary') or preset != 'manual'):
         raise ValueError('请选择艺术模型或工程模型')
     args = SimpleNamespace(series=series, name=name, title=title.strip(),
                            route='reconstruction' if route == 'text' else route,
@@ -800,7 +800,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 folder, record = evidence(project_path(root, q['project']), q['run'])
                 if 'file' not in q:
                     return self.send_json(record)
-                if q['file'] not in FILES:
+                from ..core import planetary
+                if q['file'] not in (planetary.FILES if record['plan']['schema']==planetary.SCHEMA else FILES):
                     raise ValueError('无效设计文件')
                 return self.send_file(folder / q['file'], 'application/octet-stream', filename=q['file'])
             if path == '/api/spatial-model':
@@ -856,6 +857,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 try:
                     dialogue = conversation(project)
                     dialogue["proposal_result"] = proposal_result
+                    if dialogue.get("text_kind") == "planetary":
+                        path_failure = safe(project, "harness/latest-failure.json")
+                        if path_failure.is_file():
+                            latest = C.load(path_failure)
+                            if latest["context_id"] == dialogue["context_id"]:
+                                dialogue["design_failure"] = latest
                     from ..core.assistant import settings, ready
                     try:
                         options = settings(root)
@@ -1031,6 +1038,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self.configure(json.loads(body))
             if root is None:
                 raise ValueError('请先设置工作空间')
+            if path == '/api/gear-paint':
+                from ..core.gear_handoff import paint
+                content, _ = paint(project_path(root, q['project']),q['run'],body)
+                return self.send_bytes(content, 'application/octet-stream', filename='gear-painted.3mf')
             if path == '/api/reference':
                 if self.headers.get('Content-Type', '').split(';')[0] != 'image/png':
                     raise ValueError('Upload a PNG image')

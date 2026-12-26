@@ -5,6 +5,25 @@ from shutil import which
 
 # Description, dependency probes, output type, verifier.
 TOOLS = {
+    "gear.carrier": (
+        "构造轴、外圈止挡和保持架",
+        ["manifold3d"],
+        "assembly",
+        "gear.motion",
+    ),
+    "gear.color": ("按零件分配材料色", ["trimesh"], "3MF", "gear.motion"),
+    "gear.envelope": (
+        "生成非圆行星轮和运动包络",
+        ["manifold3d", "trimesh", "skimage", "PIL"],
+        "3MF/STL/GLB",
+        "gear.motion",
+    ),
+    "gear.motion": (
+        "复核双色装配、运动与间隙",
+        ["manifold3d", "trimesh"],
+        "checks",
+        "all_true",
+    ),
     "cad": (
         "生成或复测变径件",
         ["cadquery"],
@@ -45,7 +64,7 @@ def describe(name):
     if name not in TOOLS:
         raise ValueError("未知能力")
     description, deps, output, validator = TOOLS[name]
-    design = name.startswith("solid.")
+    design = name.startswith(("solid.", "gear."))
     return dict(
         id=name,
         version=1,
@@ -53,6 +72,10 @@ def describe(name):
         dependencies=deps,
         inputs=(
             {
+                "gear.carrier": "gear profiles + dimensions",
+                "gear.color": "solids + palette",
+                "gear.envelope": "planetary.v1",
+                "gear.motion": "goal + 3MF/STL/GLB",
                 "solid.build": "box-program.v1",
                 "solid.measure": "goal + STEP/STL/GLB",
             }.get(name, "AdapterContext")
@@ -74,6 +97,16 @@ def describe(name):
                 type="object", required=["goal", "body.step", "body.stl", "body.glb"]
             )
             if name == "solid.measure"
+            else dict(type="object", teeth=[12, 15, 18], offset_mm=[0.02, 1])
+            if name == "gear.envelope"
+            else dict(
+                type="object", required=["goal", "body.3mf", "body.stl", "body.glb"]
+            )
+            if name == "gear.motion"
+            else dict(type="object", required=["profiles", "goal"])
+            if name == "gear.carrier"
+            else dict(type="object", required=["solids", "colors"])
+            if name == "gear.color"
             else dict(type="AdapterContext", options="frozen pipeline stage")
         ),
         outputs=output,
@@ -118,9 +151,9 @@ def invoke(name, permission, action):
 def workflows():
     routes = {
         "generative": ["comfy", "silhouette"],
-        "parametric": ["solid.build", "cad"],
-        "colorization": ["recolor"],
-        "modification": ["blender", "assembly"],
+        "parametric": ["solid.build", "cad", "gear.envelope"],
+        "colorization": ["recolor", "gear.color"],
+        "modification": ["blender", "assembly", "gear.carrier"],
         "hybrid": ["cad", "blender", "recolor"],
     }
 
@@ -145,7 +178,7 @@ def workflows():
                 "verification",
                 "candidate",
                 "checks",
-                ["solid.measure"] if key == "parametric" else ["dfam"],
+                ["solid.measure", "gear.motion"] if key == "parametric" else ["dfam"],
                 "all checks and human review",
                 "return to modeling",
             ),
@@ -177,3 +210,75 @@ def discover(action="list", name=None):
     if action in ("check", "describe"):
         return (check if action == "check" else describe)(name)
     raise ValueError("未知查询")
+
+
+def guidance(design, session, manifest, pipe):
+    """Read-only domain view. Never override the existing Run decision or authorize a tool."""
+    route = manifest.get("route", design.get("route"))
+    kind = design.get("text_kind")
+    if (
+        manifest.get("assembly_base")
+        or manifest.get("spatial_edit")
+        or manifest.get("geometry_repair")
+    ):
+        workflow = "modification"
+    elif route == "recolor":
+        workflow = "colorization"
+    elif route == "hybrid":
+        workflow = "hybrid"
+    elif route == "parametric" or kind in ("organizer", "planetary", "engineering"):
+        workflow = "parametric"
+    else:
+        workflow = "generative"
+    decision = session["next"]
+    stage = decision.get("stage") or session["progress"].get("current_stage")
+    config = pipe.get("stages", {}).get(stage, {})
+    rec = manifest.get("stages", {}).get(stage, {})
+    if not session["active_run"]:
+        phase = "engineering" if workflow == "parametric" else "goal"
+    elif stage in ("01_views", "source", "color-plan"):
+        phase = "engineering"
+    elif stage in ("package", "slice", "slice-audit", "06_package", "07_slice"):
+        phase = "slicing"
+    elif stage in ("parts", "plan", "manufacture", "05_parts", "03_mesh"):
+        phase = "optimization"
+    elif (
+        stage in ("analyze", "review", "measure", "verify", "08_review")
+        or rec.get("status") == "awaiting_review"
+        or not stage
+    ):
+        phase = "verification"
+    else:
+        phase = "modeling"
+    contract = next(row for row in workflows()[workflow] if row["phase"] == phase)
+    tool = config.get("kind")
+    missing = []
+    if decision["action"] == "plan_design":
+        missing = ["打印空间和已确认的设计计划"]
+    elif decision["action"] == "inspect_invalid_evidence":
+        missing = ["有效的冻结证据"]
+    elif not session["active_run"]:
+        missing = ["核对工程参数" if workflow == "parametric" else "创建版本"]
+    elif stage:
+        if not rec.get("artifacts"):
+            missing = [
+                item["path"]
+                for item in config.get("outputs", [])
+                if isinstance(item, dict) and "path" in item
+            ]
+            if not missing:
+                missing = ["阶段产物"]
+        if tool == "manual" or rec.get("status") == "awaiting_review":
+            missing.append("人工审核")
+    elif decision["action"] == "validate_run":
+        missing = ["最终复核"]
+    return dict(
+        workflow=workflow,
+        phase=phase,
+        stage=stage,
+        gate=contract["gate"],
+        missing=missing,
+        adapter=tool if tool in TOOLS else None,
+        action=decision["action"],
+        authorized=False,
+    )

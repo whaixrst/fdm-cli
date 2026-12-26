@@ -59,7 +59,7 @@
             </button>
             <button data-route="text">
               <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 7h38v27H20L9 42v-8H5zM13 16h22M13 24h14"/></svg>
-              <strong>文字描述建模</strong>描述外观、用途或尺寸。可设计分格收纳盒、圆形变径转接头，或导入艺术模型 GLB。
+              <strong>文字描述建模</strong>描述外观、用途或尺寸。可设计行星齿轮、分格收纳盒、圆形变径转接头，或导入艺术模型 GLB。
               <b>描述模型 →</b>
             </button>
           </div>
@@ -79,6 +79,7 @@
             </select></label>
             <label id="textKind" hidden>模型类型<select name="text_kind">
               <option value="art">艺术模型 · 摆件、角色、动物</option>
+              <option value="planetary">参数化设计 · 非圆行星齿轮</option>
               <option value="organizer">参数化设计 · 桌面收纳盒</option>
               <option value="engineering">工程模型 · 圆形变径转接头</option>
             </select></label>
@@ -108,6 +109,7 @@
 
           <div id="sessionWarnings" class="hint warning is-hidden" role="status"></div>
 
+          <div id="domainGuide" class="hint"></div>
           <section id="harness" class="details-card" hidden>
             <div class="section-heading"><h2>收纳盒设计</h2><small>等宽并排分格 · 敞口 · 毫米</small></div>
             <form id="boxPlan">
@@ -116,6 +118,13 @@
                 <label>可用宽度<input type="number" name="x" required min="1" max="2000" step="any"></label>
                 <label>可用深度<input type="number" name="y" required min="1" max="2000" step="any"></label>
                 <label>可用高度<input type="number" name="z" required min="1" max="2000" step="any"></label>
+              </div>
+              <div id="gearControls" hidden>
+                <label>装配方式 <select name="mount"><option value="auto">按项目需求</option><option value="held">带轴与保持架</option><option value="free">自由零件</option></select></label>
+                <div id="gearPaint" hidden><span id="pickedGear"></span>
+                  <label>零件颜色 <input id="gearColor" type="color" value="#E46446"></label>
+                  <button class="button" id="gearApply" type="button">预览零件改色计划</button>
+                </div>
               </div>
               <details><summary>指定模型尺寸和分格</summary><div class="box-fields" id="boxOverrides"></div></details>
               <div class="action-row">
@@ -126,6 +135,10 @@
                 <button class="button subtle" type="button" id="boxEvidence" hidden>查看本版证据</button>
               </div>
             </form>
+            <div id="gearRetry" hidden>
+              <span id="gearFailure"></span>
+              <button id="gearRevise" type="button" class="button">按复测结果重新规划</button>
+            </div>
             <div id="boxStatus" role="status"></div>
           </section>
           <section id="studio" hidden aria-label="模型设计">

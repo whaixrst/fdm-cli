@@ -70,6 +70,8 @@ def _baseline(project, rows):
                'selected_version': state.get('selected_version'),
                'version_revision': state.get('version_revision', 0),
                'design_sha256': sha(safe(project, 'design.json'))}
+    if state.get('run_revision'):
+        binding['run_revision'] = state['run_revision']
     if run_id:
         run, _ = read_run(project, run_id)
         binding['manifest_sha256'] = sha(safe(run, 'manifest.json'))
@@ -206,6 +208,10 @@ def context(workspace, project):
             from .selection import read_selection, load_surface, resolve
             meta, _, _, data = load_surface(project, run.name)
             result['current_selection'] = resolve(meta, read_selection(project, last['selection_id']), data)
+            if (meta['kind']=='mesh' and not meta.get('parts') and not meta.get('colors') and not meta.get('mount')
+                    and pipe['stages']['generate']['kind']=='manual' and not state.get('agent_design')):
+                from .capabilities import TOOLS as available_tools
+                result['selection_tools'] = [check(key) for key in available_tools if key.startswith('mesh.')]
         result['capabilities']['stage_proposal'] = True
         for key in stage_order(pipe):
             config = pipe['stages'][key]

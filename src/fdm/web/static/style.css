@@ -395,3 +395,12 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 #delivery input[type=file]{display:block;max-width:100%;margin:10px 0}
 #delivery .section-heading{flex-wrap:wrap;gap:8px}
 #delivery canvas{max-width:100%;border:1px solid #d8e4ee;border-radius:6px}
+#studioPlan{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px;background:#eff6f7;color:#215763;font-size:13px;padding:10px 14px;overflow-wrap:anywhere}
+#studioPlan strong{flex:1;min-width:150px}
+#studioPlan details[open]{flex-basis:100%}
+#studioPlan summary{cursor:pointer}
+#studioPlan p{margin:5px 0;font-size:12px}
+.studio-guard{color:#1e528c;border-color:#a6c5ed;background:#e7f2ff}
+#delivery .path-preview:not(:empty){display:grid;gap:9px;margin:12px 0;padding:12px;border:1px solid #d9e4ee;border-radius:10px}
+#delivery .path-preview canvas,#delivery .path-preview input{width:100%;min-width:0}
+#delivery .path-preview .button{justify-self:start}

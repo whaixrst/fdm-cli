@@ -139,7 +139,10 @@ function renderHarness(enabled){
           link.href="/api/design-evidence?"+params({project,run:id,file});
           status.append(link);
         }
-        if(gear)paintBlank(status,project,id);
+        if(gear){
+          renderGearComparison(status,project,id,result);
+          paintBlank(status,project,id);
+        }
       }
     }catch(e){if(state.project===project)status.textContent=e.message;}
     finally{state.busy=false;for(const el of form.elements)el.disabled=false;}
@@ -251,4 +254,29 @@ function paintBlank(host,project,run){
     finally{submit.disabled=false;}
   };
   host.append(add(panel,node("summary","","将零件颜色转入拓竹工程"),node("p","","把本版 body.stl 作为单一模型导入，保留网格、比例和朝向，配置上方同色耗材后保存未涂色、未切片的 3MF。"),input,submit,message));
+}
+
+function renderGearComparison(host,project,run,record){
+  const choices=state.session.runs.filter(item=>item.id!==run);
+  if(!choices.length)return;
+  const select=node("select"),compare=node("button","button","对比运动间隙");
+  select.setAttribute("aria-label","选择齿轮对照版本");
+  for(const item of choices)select.add(new Option(item.id,item.id));
+  const parent=record.plan.paint?.parent;
+  if(parent&&choices.some(item=>item.id===parent))select.value=parent;
+  compare.type="button";
+  const report=node("p","hint");
+  select.onchange=()=>clear(report);
+  compare.onclick=async()=>{
+    const other=select.value;
+    const active=()=>host.contains(report)&&state.project===project&&state.session.active_run===run;
+    compare.disabled=select.disabled=true;
+    report.textContent="正在核对两版模型与复测记录…";
+    try{
+      const [previous,current]=await Promise.all([other,run].map(id=>api("/api/design-evidence?"+params({project,run:id}))));
+      if(active())report.textContent=other.slice(-8)+" → "+run.slice(-8)+" · "+gearComparison(previous,current);
+    }catch(e){if(active())report.textContent=e.message;}
+    finally{select.disabled=compare.disabled=false;}
+  };
+  add(host,add(node("div","studio-views"),select,compare),report);
 }

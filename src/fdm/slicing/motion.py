@@ -34,7 +34,7 @@ def _params(code):
     return values
 
 
-def scan_plate(stream, max_bytes, max_tool, bambu_profile=False):
+def scan_plate(stream, max_bytes, max_tool, bambu_profile=False, *, on_segment=None):
     """Track G0/G1/G2/G3, M82/M83, G90/G91 and G92 per plate.
 
     Only positive E delta with XY movement counts. Layer counts also require known Z.
@@ -58,6 +58,7 @@ def scan_plate(stream, max_bytes, max_tool, bambu_profile=False):
     e_commands = 0
     support_comment = False
     digest = hashlib.sha256()
+    feature = ''
     for raw in stream:
         bytes_read += len(raw)
         if bytes_read > max_bytes:
@@ -70,6 +71,8 @@ def scan_plate(stream, max_bytes, max_tool, bambu_profile=False):
                 if block != previous:
                     raise ValueError('Unexpected Bambu machine block boundary')
                 block = current
+            if line.startswith('; FEATURE:'):
+                feature = line[10:].strip().lower()
             comment_layers += bool(LAYER.match(line))
             support_comment |= 'support' in line.lower()
             continue
@@ -128,6 +131,7 @@ def scan_plate(stream, max_bytes, max_tool, bambu_profile=False):
                 z_position = params['Z']
             elif z_position is not None:
                 z_position += params['Z']
+        start = tuple(last_xy.values()) if on_segment else None
         moved_xy = False
         for axis in ('X', 'Y'):
             if axis not in params:
@@ -155,6 +159,9 @@ def scan_plate(stream, max_bytes, max_tool, bambu_profile=False):
             positive_moves += 1
             if z_position is not None:
                 deposited.add(round(z_position, 3))
+                if on_segment and None not in start:
+                    on_segment(round(z_position, 3), start, tuple(last_xy.values()),
+                               tool, feature, motion.group(1))
     if block not in (None, 'closed'):
         raise ValueError('Incomplete Bambu machine block boundaries')
     metrics = {

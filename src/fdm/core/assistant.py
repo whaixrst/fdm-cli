@@ -144,7 +144,13 @@ def infer(options, state, can_paint):
         instructions += (
             '选区已确定。仅当用户明确要求修改且没有歧义时可以用 edit_preview，text 只填一个规范化操作。'
             'cad 仅支持已选择的内壁，例如「直径增加0.3毫米」「直径改为65毫米」。禁止自行补充数值。'
-            'paint 选定唯一匹配的耗材，如「改为槽2」；mesh 只允许「局部平滑」。'
+            'paint 或带色槽的 mesh 可选唯一匹配的槽，如「改为槽2」。parts 按整件改色，需重排设计计划。'
+            '手动导入 mesh 支持「局部平滑」「这里沿法线外移1%」。protected 是禁止改变的范围。'
+            '只有用户明确每单位1毫米时才可用此前缀，如「每单位1毫米，沿X移动3毫米」「每单位1毫米，零件缩放至120%」'
+            '「每单位1毫米，删除零件」「每单位1毫米，融合零件」「每单位1毫米，顶边倒角1毫米」'
+            '「每单位1毫米，顶部加厚1毫米，开两个直径4毫米的通孔，孔距60毫米」。'
+            '带 mount 的选区需选安装孔内壁 hole_sides，只能提出双孔联动的「孔距改为80毫米」或「孔径改为4毫米」。'
+            '不得沿用示例数值。确认整件或完整顶面，范围、方向、单位或尺寸不清时用 clarify。'
             '有额外限制或无法确定时用 clarify。预览不授权执行。')
     result = _json(options, '/api/chat', {'model': model, 'stream': False, 'format': schema,
                    'messages': [{'role': 'system', 'content': instructions},

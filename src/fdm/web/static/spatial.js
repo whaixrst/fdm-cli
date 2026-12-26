@@ -34,7 +34,7 @@ const studio = (() => {
     const key=JSON.stringify([state.directoryKey,state.project,run,source.sha256]);
     if(current?.key!==key){
       close();
-      const s=current={key,run,project:state.project,faces:new Set(),undo:[],mode:"point",binding:binding()};
+      const s=current={key,run,project:state.project,faces:new Set(),protected:new Set(),undo:[],mode:"point",binding:binding()};
       $("#studio").hidden=false;
       $("#studioChat").append($(".dialogue"));
       $("#studioInfo").textContent="正在准备可选模型…";
@@ -43,10 +43,11 @@ const studio = (() => {
       const s=current;
       if(s.binding!==binding()){
         if(s.faces.size||s.proposal)toast("版本已更新，已清除旧选区。请重新核对。",true);
-        s.faces.clear();s.undo=[];s.binding=binding();reset(s);update(s);
+        s.faces.clear();s.protected.clear();s.first=null;s.undo=[];s.binding=binding();reset(s);update(s);
       }else if(s.proposal&&s.token!==state.dialogue.context_id){reset(s);update(s);}
     }
     designOverview();
+    showPlan();
   }
   function designOverview(){
     const box=clear($("#studioDesign")),data=state.session;
@@ -71,12 +72,92 @@ const studio = (() => {
       b.disabled=active;b.title=run.id;box.append(b);
     }
   }
+  function comparison(report){
+    if(!report)return "";
+    const dims=values=>values.join(" × ");
+    const changes=report.moved==null?"拓扑重建，按版本切换":
+      "位置变化 "+report.moved+" 面 · 改色 "+report.painted+" 面";
+    const scan=report.screening;
+    const risk=scan?" · 实体 "+scan.before.bodies+" → "+scan.after.bodies+" · Y 向上、"+scan.angle+
+      "° 悬垂初筛（不含底面）"+scan.before.downward_percent+"% → "+scan.after.downward_percent+"%"+
+      (scan.after.support_risk?"，超过阈值，请复核支撑":""):"";
+    return "包围盒 XYZ · "+dims(report.before)+" → "+dims(report.after)+" "+report.units+
+      " · "+report.faces.join(" → ")+" 面 · "+changes+
+      (report.protected?" · 已核对 "+report.protected+" 个指定保护面":"")+risk;
+  }
+  function mountedSize(s){
+    const base=s.meta?.mount;
+    return base?"本版孔距 "+base.pitch_mm+" mm · 孔径 "+base.diameter_mm+" mm":"";
+  }
+  function showPlan(){
+    const panel=$("#studioPlan"),data=state.session,next=data.next||{},edit=data.spatial_edit;
+    const rows=data.progress?.stages||[],last=state.dialogue.messages.at(-1);
+    const key=JSON.stringify([current.key,current.meta?.id,current.attempts,last?.id,next,edit,rows.map(r=>[r.status,r.error])]);
+    if(panel.dataset.key===key)return;
+    panel.dataset.key=key;
+    const open=panel.querySelector("details")?.open;
+    clear(panel);
+    const record=node("details"),summary=node("summary","","执行记录");
+    record.open=!!open;record.append(summary);
+    for(const line of current.attempts||[])record.append(node("p","",line));
+    if(edit){
+      record.append(node("p","",(edit.tool||edit.kind)+" · "+edit.summary));
+      if(edit.comparison)record.append(node("p","",comparison(edit.comparison)));
+    }
+    for(const row of rows){
+      record.append(node("p","",meta(row.id).name+" · "+(versionStates[row.status]||row.status)+(row.error?" · "+row.error:"")));
+    }
+    const active=last?.selection&&JSON.stringify(last.binding)===binding();
+    const review=rows.find(row=>row.id===next.stage)?.status==="awaiting_review";
+    const text=active?"未应用到本版 · "+short(last.text,95):"下一步 · "+(review?"等待人工验收":actionLabel(next.action))+(next.stage?" · "+meta(next.stage).name:"");
+    panel.append(node("strong","",[mountedSize(current),text].filter(Boolean).join(" ｜ ")));
+    if(review&&next.stage==="generate"&&current.meta?.path==="generate/source.glb"){
+      panel.append(button("验收本版",()=>openReview(current,rows.find(r=>r.id===next.stage)),"button primary"));
+    }
+    if(edit)panel.append(button("回到上版",()=>selectExistingRun(edit.parent)));
+    panel.append(record);
+    const help=node("details");
+    help.append(node("summary","","如何指导修改"));
+    help.append(node("p","","先圈选需保留的部分，点击「设为保护区」，再选择要修改的区域。蓝色为保护区，橙色为修改区。"));
+    const model=current.meta;
+    const hint=model?.mount?"选择左孔壁或右孔壁，输入「孔距改为80毫米」或「孔径改为4毫米」。两孔对称联动，确认计划后复核连接与保护区。":model?.parts?"选择齿轮后按整件改色，重新生成设计计划。":model?.colors?"选中区域并点击下方色块，再发送需求。":
+      model?.kind==="cad"?"选择一端内壁，例如「直径增加0.3毫米」。外径也会改变。":
+      "手动导入的等厚板可选择顶面，例如「每单位1毫米，顶部加厚1毫米，开两个直径4毫米的通孔，孔距60毫米」。无材质整件可启用连通零件，选中后说明单位、移动方向和距离。";
+    help.append(node("p","",hint));panel.append(help);
+  }
+  function openReview(s,row){
+    if(!s?.ready||state.busy||runningJob())return;
+    if(s.proposal)return toast("请先退出对比或修改预览，再验收当前模型",true);
+    if($("#messageText").value.trim())return toast("请先核对未发送的要求",true);
+    const edit=state.session.spatial_edit;
+    const artifact=row.artifacts.find(a=>a.path===s.meta.path);
+    if(!artifact||artifact.sha256!==s.meta.source||artifact.valid===false||s.binding!==binding()||
+      state.session.active_run!==s.run||state.focus!==row.id||row.status!=="awaiting_review")
+      return toast("版本或模型已变化，请刷新后核对",true);
+    const box=clear($("#studioProposal"));
+    s.proposal={review:true};s.token=state.dialogue.context_id;update(s);
+    add(box,node("strong","","模型验收 · "+s.run.slice(-8)),node("p","hint","交互视图用于定位，材质与纹理请同时查看原文件。"));
+    if(s.meta.mount)box.append(node("p","",mountedSize(s)));
+    const latest=state.dialogue.messages.at(-1);
+    if(latest&&JSON.stringify(latest.binding)===binding()){
+      box.append(node("p","hint warning","当前模型尚未应用本版对话中的新要求或其他候选。请核对版本后再确认。"));
+    }
+    if(edit){
+      add(box,node("p","",edit.summary),node("p","",comparison(edit.comparison)));
+      if(!edit.verified)box.append(node("p","hint","本次修改未完成复核，请先查看执行记录。"));
+    }
+    const back=()=>{reset(s);update(s);};
+    if(!edit||edit.verified)renderApproveForm(box,row,stageConfig(row.id),true);
+    add(box,button("继续指导",()=>{back();$("#messageText").focus();}),
+      button("查看原文件",()=>{back();showStep(row.id);$("#stageDetails").scrollIntoView({block:"start"});}));
+    box.scrollIntoView({block:"nearest"});
+  }
   async function load(s){
     const result=await api("/api/spatial-model?"+params({project:s.project,run:s.run}));
     if(s!==current)return;
     const raw=bytes(result.glb);
     delete result.glb;
-    s.meta=result;
+    s.meta=result;showPlan();
     await ensureViewerLib();
     if(s!==current)return;
     s.url=URL.createObjectURL(new Blob([raw],{type:"model/gltf-binary"}));
@@ -102,10 +183,12 @@ const studio = (() => {
     overlay.frustumCulled=false;
     mesh.add(overlay);
     s.overlay=overlay;
+    const guard=new THREE.Mesh(new THREE.BufferGeometry(),overlay.material.clone());
+    guard.material.color.set(0x2780ff);guard.frustumCulled=false;
+    mesh.add(guard);s.guard=guard;
     const bar=$("#studioTools");
     const cad=s.meta.kind==="cad";
-    const modes=cad?{orbit:"浏览",point:"选特征",measure:"测距"}:
-      {orbit:"浏览",point:"点选",brush:"画笔",lasso:"套索",measure:"测距"};
+    const modes={orbit:"浏览",point:cad?"选特征":"点选",box:"框选",brush:"画笔",lasso:"套索",measure:"测距"};
     for(const [key,name] of Object.entries(modes)){
       const b=button(name,()=>{s.mode=key;s.first=null;update(s);});
       b.dataset.mode=key;bar.append(b);
@@ -118,13 +201,40 @@ const studio = (() => {
         bar.append(expand);
       }
     }
-    bar.append(button("撤销",()=>{if(s.undo.length){s.faces=s.undo.pop();reset(s);update(s);}}),
+    if(!cad&&!s.meta.colors&&!s.meta.parts&&!s.meta.mount){
+      for(const [name,sign] of [["顶面",1],["底面",-1]]){
+        bar.append(button(name,()=>{
+          const p=s.original.attributes.position;
+          let level=-Infinity;
+          for(let i=0;i<p.count;i++)level=Math.max(level,sign*p.getY(i));
+          const ids=[];
+          for(let i=0;i<p.count;i+=3)if([0,1,2].every(j=>sign*p.getY(i+j)===level))ids.push(i/3);
+          if(!ids.length)return toast("此方向没有水平端面，请手动选择",true);
+          select(s,ids,true);
+        }));
+      }
+    }
+    s.lock=button("设为保护区",()=>{
+      if(!s.faces.size||state.busy)return;
+      remember(s);reset(s);s.protected=new Set([...s.protected,...s.faces]);s.faces=new Set();update(s);
+    });
+    bar.append(s.lock,button("撤销",()=>{if(!state.busy&&s.undo.length){Object.assign(s,s.undo.pop());reset(s);update(s);}}),
       button("清空",()=>select(s,[],true)));
     if(cad){
       for(const f of s.meta.features.filter(x=>x.parameter)){
         bar.append(button(f.label,()=>{select(s,range(f),true);focus(s);}));
       }
       s.controller.setView([.22,.86,.65]);
+    }
+    if(s.meta.hole_faces){
+      for(const [key,label] of [["left","左孔壁"],["right","右孔壁"]]){
+        const faces=s.meta.hole_faces[key];
+        if(faces.length)bar.append(button(label,()=>{
+          select(s,faces,true);
+          s.controller.setView([0,1,.06]);
+        }));
+      }
+      s.controller.setView([.2,1,.55]);
     }
     if(s.meta.part_ranges){
       for(const f of s.meta.part_ranges)bar.append(button(gearName(f.name),()=>select(s,range(f),true)));
@@ -140,7 +250,7 @@ const studio = (() => {
           if(parent.source!==edit.source)throw new Error("上版产物已经变化");
           const area=clear($("#studioProposal"));
           s.candidate=bytes(parent.glb);s.proposal={};s.token=state.dialogue.context_id;
-          if(parent.count!==s.meta.count){
+          if(edit.topology_changed||parent.count!==s.meta.count){
             update(s);compare(s,"candidate");
             add(area,node("p","",edit.summary),button("上版",()=>compare(s,"candidate")),button("当前",()=>compare(s,"original")),button("退出对比",()=>{reset(s);update(s);}));
             return;
@@ -153,7 +263,7 @@ const studio = (() => {
       });
       bar.append(s.compareParent);
     }
-    $("#messageText").placeholder=s.meta.colors?"圈选后选择色块或输入改色要求":s.meta.parts?"选择零件后，输入改色要求":{cad:"选中内壁后，输入「直径增加0.3毫米」",
+    $("#messageText").placeholder=s.meta.mount?"选孔壁，例如「孔距改为80毫米」":s.meta.colors?"圈选后选择色块或输入改色要求":s.meta.parts?"选择零件后，输入改色要求":{cad:"选中内壁后，输入「直径增加0.3毫米」",
       mesh:"圈选后，输入「这里平滑一点」或「这里沿法线外移1%」",paint:"圈选后，输入「这里改成蓝色」"}[s.meta.kind];
     const ink=node("canvas","studio-ink");stage.append(ink);
     const pen=ink.getContext("2d",{willReadFrequently:true});
@@ -170,6 +280,10 @@ const studio = (() => {
     },true);
     function draw(q){
       points.push(q);pen.clearRect(0,0,ink.width,ink.height);
+      if(s.mode==="box"){
+        const [x,y]=points[0];
+        pen.fillRect(x,y,q[0]-x,q[1]-y);return;
+      }
       pen.beginPath();pen.moveTo(...points[0]);
       for(const p of points)pen.lineTo(...p);
       if(s.mode==="lasso"){pen.closePath();pen.fill();}
@@ -177,7 +291,7 @@ const studio = (() => {
     }
     canvas.addEventListener("pointermove",e=>{
       if(pointer!==e.pointerId)return;
-      if(["brush","lasso"].includes(s.mode))draw(xy(e));
+      if(["brush","lasso","box"].includes(s.mode))draw(xy(e));
       else if(Math.hypot(...xy(e).map((v,i)=>v-points[0][i]))>4){
         // A drag in point mode orbits instead of selecting a stray face.
         const [x,y]=xy(e),[px,py]=points.at(-1);
@@ -194,10 +308,14 @@ const studio = (() => {
       e.stopImmediatePropagation();
       const q=xy(e);
       try{
-        if(["brush","lasso"].includes(s.mode)){
+        if(["brush","lasso","box"].includes(s.mode)){
           draw(q);
           const ids=visibleFaces(env,mesh,pen);
-          if(ids.size)select(s,ids);
+          if(cad&&ids.size){
+            const features=new Set(Array.from(ids,i=>feature(s,i)));
+            if(features.size!==1)return toast("选区跨越多个特征，请点选一处内壁或选择 A、B 端",true);
+            select(s,range([...features][0]),true);
+          }else if(ids.size)select(s,ids);
           return;
         }
         if(points.length!==1)return;
@@ -254,10 +372,14 @@ const studio = (() => {
   }
   const feature=(s,id)=>s.meta.features.find(f=>id>=f.start&&id<f.start+f.count);
   const range=f=>Array.from({length:f.count},(_,i)=>i+f.start);
-  function select(s,faces,replace=false){
+  function remember(s){
+    s.undo.push({faces:s.faces,protected:s.protected});if(s.undo.length>12)s.undo.shift();
+  }
+  function select(s,faces,replace=false,restore=null){
     if(state.busy||current!==s)return;
     reset(s);
-    s.undo.push(s.faces);if(s.undo.length>12)s.undo.shift();
+    remember(s);
+    if(restore)s.protected=new Set(restore);
     const next=new Set(replace?[]:s.faces);
     for(const i of faces)if(!replace&&s.minus)next.delete(i);else next.add(i);
     s.faces=next;update(s);
@@ -266,6 +388,11 @@ const studio = (() => {
     s.generation=(s.generation||0)+1;
     if(s.compareParent)s.compareParent.disabled=!!s.proposal;
     for(const b of $("#studioTools").querySelectorAll("[data-mode]"))b.classList.toggle("chosen",b.dataset.mode===s.mode);
+    s.lock.disabled=!s.faces.size||!!s.proposal;
+    const guards=[];
+    for(const i of s.protected)guards.push(3*i,3*i+1,3*i+2);
+    s.guard.geometry.setAttribute("position",s.original.attributes.position);
+    s.guard.geometry.setIndex(guards);s.guard.visible=!!guards.length&&!s.proposal;
     const indices=[];
     for(const i of s.faces)indices.push(3*i,3*i+1,3*i+2);
     s.overlay.geometry.setAttribute("position",s.original.attributes.position);
@@ -273,10 +400,14 @@ const studio = (() => {
     s.overlay.visible=!!indices.length&&!s.proposal;
     const box=clear($("#studioAttachment")),info=clear($("#studioInfo"));
     $("#messageForm button").textContent=s.faces.size?"发送选区与需求":"记录需求";
-    if(!s.faces.size){info.textContent=s.meta.kind==="cad"?"参数化交互预览 · 点击内壁修改孔径，拖动旋转":"点选或圈选模型 · 拖动旋转，滚轮缩放";return;}
+    if(s.protected.size)box.append(button("蓝色保护区 · "+s.protected.size+" 面 ×",()=>{
+      if(state.busy)return;
+      remember(s);reset(s);s.protected=new Set();update(s);
+    },"studio-chip studio-guard"));
+    if(!s.faces.size){info.textContent=s.protected.size?"已锁定 "+s.protected.size+" 面，请选择要修改的区域":s.meta.kind==="cad"?"参数化交互预览 · 点击内壁修改孔径，拖动旋转":"点选或圈选模型 · 拖动旋转，滚轮缩放";return;}
     const f=s.meta.features&&feature(s,s.faces.values().next().value);
     const label=s.meta.part_ranges?"已选 "+s.meta.part_ranges.filter(p=>Array.from(s.faces).some(i=>i>=p.start&&i<p.start+p.count)).map(p=>gearName(p.name)).join("、"):f?f.label+(f.parameter?" · Ø "+s.meta.parameters[f.parameter]+" mm":""):
-      "已选 "+s.faces.size+" 面 · 保护 "+(s.meta.count-s.faces.size)+" 面";
+      "已选 "+s.faces.size+" 面 · 未选 "+(s.meta.count-s.faces.size)+" 面";
     info.append(node("span","",label),button("定位",()=>focus(s)));
     box.append(button("◎ "+label+"  ×",()=>select(s,[],true),"studio-chip"));
     for(const [index,color] of (s.meta.colors||[]).entries()){
@@ -303,10 +434,12 @@ const studio = (() => {
   }
   function attachment(){
     const s=current;
+    if(s?.protected.size&&!s.faces.size){toast("请先选择修改范围，或解除保护再单独发送文字",true);return false;}
     if(!s?.ready||!s.faces.size)return undefined;
     if(s.proposal){toast("请先取消修改预览或退出对比，再提交新消息",true);return false;}
     if(s.binding!==binding()){toast("版本已变化，请重新选择",true);return false;}
-    return {model:s.meta.id,faces:sorted(s.faces)};
+    if([...s.faces].some(i=>s.protected.has(i))){toast("修改区与保护区重叠，请减选或解除保护",true);return false;}
+    return {model:s.meta.id,faces:sorted(s.faces),...(s.protected.size?{protected:sorted(s.protected)}:{})};
   }
   function attachLink(card,row){
     if(row.role==="agent"&&row.kind==="proposal"&&!row.target){
@@ -322,13 +455,13 @@ const studio = (() => {
       if(ref?.selection)attachLink(card,ref);
     }
     if(!row.selection)return;
-    const b=button("◎ "+row.selection.label+" · 回看",async()=>{
+    const b=button("◎ "+row.selection.label+(row.selection.protected?" · 保护 "+row.selection.protected.count+" 面":"")+" · 回看",async()=>{
       try{
         const s=current,project=state.project;
         const selection=await api("/api/selection?"+params({project,id:row.selection_id}));
         if(s!==current||state.project!==project)return;
         if(s?.ready&&selection.model===s.meta.id&&row.binding.run_id===s.run){
-          select(s,selection.faces,true);focus(s);
+          select(s,selection.faces,true,selection.protected||[]);focus(s);
           $("#studio").scrollIntoView({block:"nearest"});
         }else await historical(row,selection);
       }catch(e){toast(e.message,true);}
@@ -347,7 +480,7 @@ const studio = (() => {
     const url=URL.createObjectURL(new Blob([bytes(model.glb)],{type:"model/gltf-binary"}));
     add(dialog,node("strong","","历史版本 · 只读 · "+row.selection.label),button("关闭",()=>dialog.close()),host);
     document.body.append(dialog);dialog.showModal();
-    const controller=window.FdmViewer.mount(host,{models:[{url}],picker:{faces:selection.faces,count:model.count,pick:()=>{}}});
+    const controller=window.FdmViewer.mount(host,{models:[{url}],picker:{faces:selection.faces,protected:selection.protected,count:model.count,pick:()=>{}}});
     dialog.onclose=()=>{controller.dispose();URL.revokeObjectURL(url);dialog.remove();};
   }
   function reset(s){
@@ -387,6 +520,60 @@ const studio = (() => {
     }else c.set(colors);
     p.set(positions);geo.computeVertexNormals();geo.computeBoundingSphere();geo.computeBoundingBox();
   }
+  function revise(s,row){
+    if(state.busy||current!==s)return;
+    reset(s);update(s);
+    const input=$("#messageText");
+    if(!input.value)input.value=row.text;
+    input.dataset.context=state.dialogue.context_id;input.focus();
+  }
+  document.querySelector("#messageText").addEventListener("input",()=>{
+    const s=current;
+    if(s?.ready&&!state.busy&&s.proposal){reset(s);update(s);}
+  });
+  function logAttempt(s,text){
+    s.attempts=[...(s.attempts||[]),text].slice(-10);
+    showPlan();
+  }
+  async function planMount(s,row,selection,token,generation,area){
+    const plan=await post("/api/design-plan",{params:{mount_selection:row.selection_id}});
+    if(s!==current||s.generation!==generation||token!==state.dialogue?.context_id)return;
+    if(plan.context_id!==token||plan.revision?.selection!==row.selection_id)throw new Error("选区已更新，请重新规划");
+    const rev=plan.revision,old=rev.previous,goal=plan.goal.base;
+    const delta="孔距 "+old.pitch_mm+" → "+goal.pitch+" mm · 孔径 "+old.diameter_mm+" → "+goal.diameter+" mm";
+    s.faces=new Set(selection.faces);s.protected=new Set(selection.protected||[]);
+    s.proposal=plan;s.token=token;
+    update(s);clear(area);
+    const status=node("p","hint","保留原参考、底板和轮廓要求。双孔对称联动，复核连接、通孔及 "+rev.protected+" 个保护面。只生成待选候选。");
+    const execute=button("确认重建候选",async()=>{
+      if(state.busy||s!==current||s.proposal!==plan||token!==state.dialogue?.context_id)return;
+      if($("#messageText").value.trim())return toast("请先发送新要求",true);
+      state.busy=execute.disabled=true;
+      status.textContent="重建外形 → 复测轮廓 → 检查底座与保护区…";
+      try{
+        const result=await post("/api/design-execute",{plan,confirmed:true});
+        if(s!==current||s.proposal!==plan||token!==state.dialogue?.context_id)return;
+        if(result.status!=="candidate"){
+          const step=result.trace.at(-1);
+          throw new Error(step.mount_failure||"轮廓复测失败，请检查参考图");
+        }
+        const next=result.base;
+        status.textContent="连接体积 "+old.joint_mm3.toFixed(2)+" → "+next.joint_mm3.toFixed(2)+
+          " mm³ · 双孔贯通 · 孔至外形投影 "+next.appearance_clearance_mm+" mm · X 向边距 "+next.edge_clearance_mm+" mm";
+        logAttempt(s,"visual.mount · "+delta+" · "+status.textContent);
+        execute.hidden=true;
+        area.append(button("对比两个候选",()=>library?.compareMount(rev.parent,result.id)));
+      }catch(e){
+        if(s===current&&s.proposal===plan){
+          status.textContent="已停止 · "+e.message;
+          logAttempt(s,"visual.mount · "+delta+" · "+status.textContent);
+          execute.disabled=false;
+        }
+      }finally{state.busy=false;}
+    },"button primary");
+    add(area,node("strong","","安装接口修订"),node("p","",delta),status,execute,
+      button("调整要求",()=>revise(s,row)),button("取消",()=>{if(!state.busy){reset(s);update(s);}}));
+  }
   async function preview(){
     const s=current,token=state.dialogue.context_id;
     if(!s?.ready)return;
@@ -396,12 +583,15 @@ const studio = (() => {
     const latest=state.dialogue.messages.at(-1);
     const row=latest?.role==="agent"?state.dialogue.messages.find(m=>m.id===latest.reply_to):latest;
     if(!row?.selection||row.selection.model!==s.meta.id)return;
+    area.append(node("p","hint","核对当前版本 → 生成候选 → 检查保护区与尺寸…"));
     try{
       const selection=await api("/api/selection?"+params({project:s.project,id:row.selection_id}));
       if(s!==current||generation!==s.generation)return;
+      if(s.meta.mount)return await planMount(s,row,selection,token,generation,area);
       const proposal=await post("/api/spatial-preview",{context_id:token});
       if(current!==s||s.generation!==generation||state.dialogue?.context_id!==token)return;
-      s.faces=new Set(selection.faces);s.proposal=proposal;s.token=token;
+      logAttempt(s,(proposal.tool||proposal.kind)+" · 预览通过 · "+proposal.summary);
+      s.faces=new Set(selection.faces);s.protected=new Set(selection.protected||[]);s.proposal=proposal;s.token=token;
       s.candidate=bytes(proposal.glb);delete proposal.glb;
       update(s);compare(s,"candidate");
       const actions=node("div","studio-views");
@@ -413,12 +603,15 @@ const studio = (() => {
         const b=button(label,()=>{compare(s,key);for(const el of actions.children)el.classList.toggle("chosen",el===b);});
         b.classList.toggle("chosen",key==="candidate");actions.append(b);
       }
-      add(area,node("strong","",latest.role==="agent"?"Agent 建议预览":"修改预览"),node("p","",proposal.summary),actions);
+      clear(area);
+      add(area,node("strong","",latest.role==="agent"?"Agent 建议预览":"修改预览"),node("p","",proposal.summary),
+        node("p","",comparison(proposal.comparison)),node("p","hint","局部复测完成。装配间隙、打印风险与切片需在新版本另验。"),actions);
       const paint=proposal.kind==="paint";
       if(paint)add(area,by,note,add(node("label"),check," 我确认此源工程及改色方案，批准新版本的源与配色两步"));
       const id=newRequestId();
       const confirm=button(paint?"新建版本并上色":proposal.kind==="cad"?"新建版本并复测":"新建版本待审核",async()=>{
         if(state.busy||current!==s||s.proposal!==proposal||state.dialogue.context_id!==token)return;
+        if($("#messageText").value.trim())return toast("请先发送新要求并重新预览",true);
         if(paint&&(!check.checked||!by.value.trim()||!note.value.trim()))return toast("请完整填写审核信息",true);
         confirm.disabled=state.busy=true;
         const label=confirm.textContent;
@@ -431,10 +624,11 @@ const studio = (() => {
         }catch(err){toast(err.message,true);await refreshSession().catch(()=>{});}
         finally{state.busy=confirm.disabled=false;confirm.textContent=label;}
       },"button primary");
-      add(area,confirm,button("取消",()=>{reset(s);update(s);}));
+      add(area,confirm,button("调整要求",()=>revise(s,row)),button("取消",()=>{reset(s);update(s);}));
     }catch(e){
       if(current===s&&s.generation===generation&&state.dialogue?.context_id===token){
-        reset(s);area.append(node("p","hint",e.message));
+        logAttempt(s,"预览已停止 · "+e.message);
+        reset(s);area.append(node("p","hint","预览已停止 · "+e.message),button("调整要求",()=>revise(s,row)));
       }
     }
   }

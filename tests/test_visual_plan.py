@@ -169,6 +169,56 @@ class VisualPlan(TestCase):
         run = create_run(self.root, self.ident, candidate_id=result["id"])
         from fdm.core.runtime import load_run
 
+        from fdm.core import spatial
+        from uuid import uuid4
+
+        model = spatial.model(self.project, run.name)
+        dialogue.send(
+            self.root,
+            self.ident,
+            uuid4().hex,
+            dialogue.conversation(self.project)["context_id"],
+            "这里平滑一点",
+            dict(model=model["id"], faces=[0]),
+        )
+        state = dialogue.context(self.root, self.project)
+        self.assertEqual(state["current_selection"]["mount"]["holes"], 2)
+        with self.assertRaisesRegex(ValueError, "安装底座"):
+            spatial.preview(self.project, state["context_id"])
+        self.assertEqual(len(list((self.project / "runs").iterdir())), 1)
+
+        def select(text, protected=None):
+            pick = dict(model=model["id"], faces=model["hole_faces"]["left"])
+            if protected:
+                pick["protected"] = protected
+            row = dialogue.send(
+                self.root,
+                self.ident,
+                uuid4().hex,
+                dialogue.conversation(self.project)["context_id"],
+                text,
+                pick,
+            )
+            return harness.plan(
+                self.root, self.ident, dict(mount_selection=row["selection_id"])
+            )
+
+        with self.assertRaisesRegex(ValueError, "孔距"):
+            select("这个孔调整一下")
+        blocked = select("孔距改为40毫米")
+        self.assertEqual(self.execute(blocked)["status"], "blocked")
+        protected = select("孔距改为80毫米", model["hole_faces"]["right"][:1])
+        self.assertIn("保护区", self.execute(protected)["trace"][-1]["mount_failure"])
+        revised = select("孔距改为80毫米")
+        with self.assertRaises(ValueError):
+            self.execute(blocked)
+        self.assertEqual(revised["goal"]["base"], dict(base, pitch=80))
+        self.assertEqual(revised["revision"]["parent"], result["id"])
+        success = self.execute(revised)
+        self.assertEqual(success["base"]["pitch_mm"], 80)
+        self.assertGreater(success["base"]["appearance_clearance_mm"], 0)
+        self.assertEqual(len(list((self.project / "runs").iterdir())), 1)
+        self.assertEqual(self.execute(revised), success)
         _, _, pipe = load_run(self.project, run.name)
         self.assertAlmostEqual(
             pipe["stages"]["analyze"]["manufacturability"]["target_max_dimension_mm"],

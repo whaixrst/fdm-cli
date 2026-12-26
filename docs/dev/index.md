@@ -13,6 +13,7 @@
 | [保留贴图的曲面修改](flows/visual-design.md) | `core/mesh_edit.py::replace_geometry` | `tests/test_spatial.py::test_textured_curve_preserves_uv` |
 | [等厚板轮廓和曲面偏移](flows/visual-design.md) | `core/mesh_edit.py::displace` | `tests/test_spatial.py::test_round_plate_and_curve` |
 | [候选面色和选区重涂](flows/visual-design.md) | `core/visual_color.py::project` | `tests/test_visual_plan.py::test_visual_paint_and_selected_revision` |
+| [孔壁选区重排与保护复测](flows/visual-design.md) | `core/mount.py::revision` | `tests/test_visual_plan.py::test_hybrid_base` |
 | [外观与安装底座合并](flows/visual-design.md) | `core/mount.py::combine` | `tests/test_visual_plan.py::test_hybrid_base` |
 | [选平板顶面加厚开孔](flows/visual-design.md) | `core/mount.py::modify` | `tests/test_spatial.py::test_plate_holes` |
 | [滑动与卡扣干涉](flows/mechanical.md) | `validators/mechanical.py::translate` | `tests/test_mechanical.py::test_slide_and_snap_interference` |
@@ -22,6 +23,11 @@
 | [旋转间隙与导出复测](flows/mechanical.md) | `validators/mechanical.py::rotate` | `tests/test_mechanical.py::test_repair` |
 | [暂停和撤销机械计划](flows/mechanical.md) | `core/harness.py::control` | `tests/test_mechanical.py::test_control` |
 | [M4 统一交付与归档等级](flows/manufacturing-delivery.md) | `core/delivery.py::inspect` | `tests/test_delivery.py::test_archive_and_tamper` |
+| [拆分与朝向约束](flows/manufacturing-delivery.md) | `slicing/preflight.py::prepare` | `tests/test_delivery.py::test_preparation_respects_load_finish_and_joint` |
+| [双轮试算与过期请求](flows/manufacturing-delivery.md) | `core/delivery.py::optimize` | `tests/test_delivery.py::test_two_rounds_require_confirmation_and_current_baseline` |
+| [工程网格与模型坐标](flows/manufacturing-delivery.md) | `slicing/experiment.py::model_frame` | `tests/test_delivery.py::test_model_frame_rejects_wrong_geometry_and_scale` |
+| [沉积层和风险定位](flows/manufacturing-delivery.md) | `slicing/experiment.py::layers` | `tests/test_delivery.py::test_toolpath_excludes_retractions_and_z_hops` |
+| [换色与冲刷量估计](flows/manufacturing-delivery.md) | `slicing/experiment.py::color_cost` | `tests/test_delivery.py::test_color_cost_excludes_idle_tools_and_missing_matrix` |
 | [打印方向与诊断切片](flows/manufacturing-delivery.md) | `core/delivery.py::diagnose` | `tests/test_delivery.py::test_diagnostic_never_overwrites_a_newer_baseline` |
 | [已拆件排盘建议](flows/manufacturing-delivery.md) | `slicing/preflight.py::assembly_layout` | `tests/test_web_dashboard.py::test_delivery_assembly_layout_uses_verified_parts` |
 | [核对盘号、材料与刀路](flows/manufacturing-delivery.md) | `slicing/preflight.py::slice_summary` | `tests/test_delivery.py::test_sliced_plate_mismatch` |
@@ -43,6 +49,7 @@
 | [增量目标、依赖](contracts/pipeline.md) | `core/changes.py::scope` | `tests/test_changes.py::test_target_skips_unrelated_gate_but_keeps_final_review` |
 | [排队后 Run 已改变](flows/execution-recovery.md) | `core/run_service.py::run_to_gate` | `tests/test_pipeline_v3.py::test_queued_request_rejects_changed_manifest` |
 | [重试时工作空间正忙](domains/web.md) | `web/server.py::start_execution` | `tests/test_web_dashboard.py::test_busy_retry_cannot_refresh_pipeline` |
+| [模型旁验收与旧请求拒绝](domains/web.md) | `core/run_service.py::approve_stage` | `tests/test_web_dashboard.py::test_review_rechecks_dialogue_and_run_before_writing` |
 | [审批后自动续跑](flows/run-lifecycle.md) | `core/run_service.py::approve_stage` | `tests/test_web_dashboard.py::test_approval_continue_starts_background_execution_server_side` |
 | [导入中断与重放](flows/execution-recovery.md) | `core/stage_transactions.py::recover_transactions` | `tests/test_stage_transactions.py::test_retry_after_directory_rename_before_manifest_is_idempotent` |
 | [刷新流程配置](contracts/manifest.md) | `core/pipeline_refresh.py::refresh_run_pipeline_locked` | `tests/test_run_visibility.py::test_refresh_pipeline_rejects_completed_or_structural_changes` |
@@ -51,6 +58,10 @@
 | [改色分支、请求重放](domains/recolor.md) | `core/changes.py::fork_recolor` | `tests/test_changes.py::test_recolor_fork_replay_and_return` |
 | [局部选色和保护面](domains/recolor.md) | `regions.py::resolve_regions` | `tests/test_regions.py::test_audit_recomputes_protected_faces` |
 | [三维选区、消息绑定与回显](domains/web.md) | `core/selection.py::resolve` | `tests/test_web_dashboard.py::test_region_selection_and_review_bind_source_and_plan` |
+| [选区与保护区重叠、异拓扑覆盖](domains/web.md) | `validators/spatial.py::coverage` | `tests/test_spatial.py::test_plate_holes` |
+| [整件编辑与顶边倒角](domains/web.md) | `core/solid_edit.py::modify` | `tests/test_spatial.py::test_component_edits` |
+| [实体数量和悬垂对照](domains/web.md) | `validators/spatial.py::screen_solids` | `tests/test_spatial.py::test_component_edits` |
+| [切回上版后旧提案失效](domains/web.md) | `core/session.py::select_run` | `tests/test_spatial.py::test_plate_holes` |
 | [选区修改内径与过期确认](domains/web.md) | `core/spatial.py::apply` | `tests/test_spatial.py::test_spatial_diameter_and_stale_confirmation` |
 | [选区改色和保护区域](domains/web.md) | `core/spatial.py::paint_change` | `tests/test_spatial.py::test_spatial_paint` |
 | [选区网格平滑](domains/web.md) | `core/spatial.py::smooth_change` | `tests/test_spatial.py::test_spatial_smoothing` |

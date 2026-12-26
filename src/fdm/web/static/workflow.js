@@ -350,3 +350,25 @@ function regionRequest(message,run){
   if(!match||!match[1].trim())return null;
   return {name:match[1].trim(),slot:Number(match[2])};
 }
+
+// Run evidence is fetched on demand. Keep nominal requirements separate from measured gaps.
+function gearComparison(previous,current){
+  function metrics(record){
+    const plan=record?.plan,goal=plan?.goal,row=record?.trace?.at(-1);
+    if(plan?.schema!=="fdm.planetary.v1"||!Number.isFinite(goal?.gap)||goal.gap<=0||
+      typeof goal.carrier!=="boolean"||row?.failed?.length!==0||!Number.isInteger(row.samples)||row.samples<=0||
+      ![row.collisions,row.under_gap].every(n=>Number.isInteger(n)&&n>=0&&n<=row.samples))
+      throw new Error("齿轮运动证据不完整，不能对比");
+    let bearing="无保持架";
+    if(goal.carrier){
+      const gaps=["ring","sun","planet0","planet1","planet2"].map(key=>row.bearings?.[key]?.gap_mm);
+      if(!gaps.every(n=>Number.isFinite(n)&&n>=0))throw new Error("保持架间隙记录缺失，不能对比");
+      bearing=Math.min(...gaps).toFixed(3);
+    }
+    return {bearing,gap:goal.gap,samples:row.samples,collisions:row.collisions,under:row.under_gap};
+  }
+  const a=metrics(previous),b=metrics(current);
+  return "保持架最小间隙 "+a.bearing+" → "+b.bearing+(b.bearing==="无保持架"?"":" mm")+
+    " · 目标间隙 "+a.gap+" → "+b.gap+" mm · 干涉次数 / 采样数 "+a.collisions+"/"+a.samples+
+    " → "+b.collisions+"/"+b.samples+" · 间隙不足 "+a.under+" → "+b.under+" 次。仅反映各版采样。";
+}

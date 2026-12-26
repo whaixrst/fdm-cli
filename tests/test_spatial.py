@@ -16,10 +16,12 @@ class Spatial(TestCase):
     setUp = test_cad.Reducer.setUp
     cmd = test_cad.Reducer.cmd
 
-    def attach(self, model, faces, text):
+    def attach(self, model, faces, text, protected=None):
         project = self.runs.parent
         token = dialogue.conversation(project)["context_id"]
         selection = dict(model=model["id"], faces=faces)
+        if protected is not None:
+            selection["protected"] = protected
         req = uuid4().hex
 
         def post():
@@ -242,35 +244,107 @@ class Spatial(TestCase):
             "awaiting_review",
         )
 
-    @skipUnless(all(find_spec(x) for x in ("manifold3d","trimesh","skimage","PIL")), "needs assembly")
+    @skipUnless(
+        all(find_spec(x) for x in ("manifold3d", "trimesh", "skimage", "PIL")),
+        "needs assembly",
+    )
     def test_plate_holes(self):
         import trimesh
         import numpy as np
         from fdm.adapters.silhouette import save_mesh
         from fdm.validators.appearance import read_mesh
+
         self.cmd("new", "plate", "--text-kind", "art", "--brief", "平板")
         self.ident = "misc/plate"
         self.runs = self.runs.parents[1] / "plate/runs"
         self.cmd("new-run", self.ident)
         parent = next(self.runs.iterdir())
-        mesh = trimesh.creation.box([100,6,40])
-        save_mesh(Path("source.glb"),mesh.vertices,mesh.faces)
-        self.cmd("import",self.ident,"--run",parent.name,"generate","source.glb")
-        ids=np.where(mesh.face_normals[:,1]>.99)[0].tolist()
-        model=spatial.model(self.runs.parent,parent.name)
-        for spacing in (99,60):
-            token=self.attach(model,ids,f"每单位1毫米，顶部加厚1毫米，开两个直径4毫米的通孔，孔距{spacing}毫米")
-            if spacing==99:
+        mesh = trimesh.creation.box([100, 6, 40])
+        save_mesh(Path("source.glb"), mesh.vertices, mesh.faces)
+        self.cmd("import", self.ident, "--run", parent.name, "generate", "source.glb")
+        ids = np.where(mesh.face_normals[:, 1] > 0.99)[0].tolist()
+        model = spatial.model(self.runs.parent, parent.name)
+        bottom = np.where(mesh.face_normals[:, 1] < -0.99)[0].tolist()
+        side = np.where(mesh.face_normals[:, 0] > 0.99)[0].tolist()
+        text = "每单位1毫米，顶部加厚1毫米，开两个直径4毫米的通孔，孔距60毫米"
+        for bad in (ids, [-1], [True], side * 2):
+            with self.assertRaises(ValueError):
+                self.attach(model, ids, text, bad)
+        token = self.attach(model, ids, text, bottom)
+        ctx = dialogue.context(Path.cwd(), self.runs.parent)["current_selection"]
+        self.assertEqual(ctx["protected"]["count"], 2)
+        self.assertEqual(ctx["surface"], "完整顶面")
+        self.assertFalse(ctx["whole_components"])
+        self.assertIn(
+            "mesh.chamfer",
+            [
+                t["id"]
+                for t in dialogue.context(Path.cwd(), self.runs.parent)[
+                    "selection_tools"
+                ]
+            ],
+        )
+        self.assertTrue(
+            dialogue.context(Path.cwd(), self.runs.parent)["execution_authorized"]
+            is False
+        )
+        with self.assertRaisesRegex(ValueError, "保护区"):
+            spatial.preview(self.runs.parent, token)
+        self.assertEqual(len(list(self.runs.iterdir())), 1)
+        token = self.attach(model, ids, text, side)
+        proposal = spatial.preview(self.runs.parent, token)
+        self.assertEqual(proposal["comparison"]["after"], [100, 7, 40])
+        self.assertEqual(proposal["comparison"]["protected"], 2)
+        metrics = proposal["comparison"]["screening"]
+        self.assertEqual(metrics["before"]["bodies"], 1)
+        self.assertEqual(metrics["after"]["downward_percent"], 0)
+        self.assertEqual(proposal["tool"], "mesh.drill")
+        old = token
+        for spacing in (99, 60):
+            token = self.attach(
+                model,
+                ids,
+                f"每单位1毫米，顶部加厚1毫米，开两个直径4毫米的通孔，孔距{spacing}毫米",
+            )
+            if spacing == 99:
                 with self.assertRaises(ValueError):
-                    spatial.preview(self.runs.parent,token)
-                self.assertEqual(len(list(self.runs.iterdir())),1)
-        proposal=spatial.preview(self.runs.parent,token)
-        child=spatial.apply(Path.cwd(),self.ident,dict(context_id=token,confirmed=True,proposal=proposal["id"],request_id=uuid4().hex))
-        vertices,faces=read_mesh(self.runs/child/"generate/source.glb")
-        actual=trimesh.Trimesh(vertices,faces)
+                    spatial.preview(self.runs.parent, token)
+                self.assertEqual(len(list(self.runs.iterdir())), 1)
+        with self.assertRaisesRegex(ValueError, "变化"):
+            spatial.apply(
+                Path.cwd(),
+                self.ident,
+                dict(
+                    context_id=old,
+                    confirmed=True,
+                    proposal=proposal["id"],
+                    request_id=uuid4().hex,
+                ),
+            )
+        self.assertEqual(len(list(self.runs.iterdir())), 1)
+        token = self.attach(model, ids, text, side)
+        proposal = spatial.preview(self.runs.parent, token)
+        child = spatial.apply(
+            Path.cwd(),
+            self.ident,
+            dict(
+                context_id=token,
+                confirmed=True,
+                proposal=proposal["id"],
+                request_id=uuid4().hex,
+            ),
+        )
+        vertices, faces = read_mesh(self.runs / child / "generate/source.glb")
+        actual = trimesh.Trimesh(vertices, faces)
         self.assertTrue(actual.is_volume)
-        self.assertEqual(actual.euler_number,-2)
-        self.assertAlmostEqual(actual.extents[1],7)
+        self.assertEqual(actual.euler_number, -2)
+        self.assertAlmostEqual(actual.extents[1], 7)
+        from fdm.core import session
+
+        session.select_run(self.runs.parent, parent.name)
+        with self.assertRaisesRegex(ValueError, "变化"):
+            spatial.preview(self.runs.parent, token)
+        self.assertEqual(len(list(self.runs.iterdir())), 2)
 
     @skipUnless(
         all(find_spec(x) for x in ("trimesh", "skimage", "PIL")), "needs reference"
@@ -353,3 +427,53 @@ class Spatial(TestCase):
         updated = displace(sphere.vertices, sphere.faces, movable, 0.01)
         np.testing.assert_array_equal(updated[~movable], sphere.vertices[~movable])
         self.assertTrue((np.linalg.norm(updated[movable], axis=1) > 1).all())
+
+    @skipUnless(
+        all(find_spec(x) for x in ("manifold3d", "trimesh", "skimage", "PIL")),
+        "needs assembly",
+    )
+    def test_component_edits(self):
+        import numpy as np
+        import trimesh
+        from fdm.core.solid_edit import modify
+        from fdm.validators.spatial import arrays
+
+        plate = trimesh.creation.box([100, 6, 40])
+        part = trimesh.creation.box([8, 4, 8]).apply_translation([0, 10, 0])
+
+        def edit(body, ids, command):
+            data = dict(vertices=body.vertices.astype("<f4"), faces=body.faces)
+            _, _, preview = modify(data, ids, "每单位1毫米，" + command)
+            return arrays(preview)[0].reshape(-1, 3)
+
+        ids = list(range(12, 24))
+        with self.assertRaises(ValueError):
+            edit(plate + part, ids[:1], "删除零件")
+        with self.assertRaises(ValueError):
+            edit(plate + part, ids, "沿Y移动-6毫米")
+        with self.assertRaises(ValueError):
+            edit(plate + part, list(range(24)), "融合零件")
+        from fdm.validators.spatial import screen_solids
+
+        body = plate + part
+        data = dict(vertices=body.vertices.astype("<f4"), faces=body.faces)
+        out, _, _ = modify(data, ids, "每单位1毫米，删除零件")
+        report = screen_solids(
+            data, out, dict(target_max_dimension_mm=100, max_downward_area_ratio=0.001)
+        )
+        self.assertTrue(report["before"]["support_risk"])
+        self.assertFalse(report["after"]["support_risk"])
+        self.assertEqual(report["before"]["bodies"], 2)
+        self.assertEqual(report["after"]["bodies"], 1)
+        shifted = edit(plate + part, ids, "沿X移动3毫米")
+        self.assertEqual(shifted[shifted[:, 1] > 3, 0].min(), -1)
+        scaled = edit(plate + part, ids, "零件缩放至150%")
+        self.assertEqual(scaled[:, 1].max(), 13)
+        self.assertEqual(edit(plate + part, ids, "删除零件")[:, 1].max(), 3)
+        part.apply_translation([0, -6, 0])
+        self.assertEqual(edit(plate + part, list(range(24)), "融合零件")[:, 1].max(), 6)
+        top = np.where(plate.face_normals[:, 1] > 0.99)[0].tolist()
+        out = edit(plate, top, "顶边倒角1毫米")
+        self.assertEqual(out[out[:, 1] == 3, 0].max(), 49)
+        with self.assertRaises(ValueError):
+            edit(plate, top, "顶边倒角6毫米")

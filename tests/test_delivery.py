@@ -236,3 +236,152 @@ class Delivery(TestCase):
             self.assertFalse(
                 list((self.project / "session/diagnostics").glob("*.json"))
             )
+
+    def test_experiment_rejects_wrong_process_and_replaced_archive(self):
+        from fdm.slicing.experiment import verify, check_archive
+        from fdm.core.artifact import sha
+
+        profile = dict(
+            printer="Test", nozzle=0.4, material="PLA", layer=0.2, support=False
+        )
+        row = dict(
+            printer=dict(printer_model="Test", nozzle_diameter_mm=[0.4]),
+            layer_mm=0.2,
+            plates=[dict(materials=[dict(material="PLA")])],
+            support=False,
+            pattern="grid",
+        )
+        verify(row, profile, "grid")
+        for change in [dict(support=True), dict(pattern="gyroid"), dict(layer_mm=0.3)]:
+            with self.assertRaises(ValueError):
+                verify(dict(row, **change), profile, "grid")
+        archive = self.root / "archive.3mf"
+        archive.write_bytes(b"original")
+        digest = sha(archive)
+        archive.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            check_archive(archive, digest)
+
+    def test_toolpath_excludes_retractions_and_z_hops(self):
+        from io import BytesIO
+        from fdm.slicing.experiment import layers
+
+        gcode = b"M83\nG1 X0 Y0 Z0.2\n; FEATURE: Support\nG1 X5 E1\nG1 Z1\nG1 X6 E-1\nT1\nG1 Z0.4\n; FEATURE: Bridge\nG1 Y7 E1\n"
+        rows = layers(BytesIO(gcode), False)
+        self.assertEqual([r["z"] for r in rows], [0.2, 0.4])
+        self.assertEqual(rows[0]["segments"], [[0, 0, 5, 0, 0, "support"]])
+        self.assertEqual(rows[1]["segments"], [[6, 0, 6, 7, 1, "bridge"]])
+
+    @skipUnless(find_spec("manifold3d") and find_spec("trimesh"), "requires assembly")
+    def test_preparation_respects_load_finish_and_joint(self):
+        import trimesh
+        from fdm.slicing.preflight import prepare, screen
+
+        path = self.root / "test.stl"
+        trimesh.creation.box(extents=[40, 30, 10]).export(path)
+        value = screen(path, None, dict(bed=[50] * 3), None)
+        choice = prepare(value, None, dict(load_axis="Z", finish_face="-Y"))
+        self.assertEqual(choice["action"], "one_piece")
+        self.assertNotIn(value["up"], ("+Z", "-Z", "+Y"))
+        value = screen(path, None, dict(bed=[35] * 3), None)
+        self.assertEqual(prepare(value, None, dict(joint="allowed"))["action"], "split")
+        self.assertEqual(
+            prepare(value, None, dict(joint="forbidden"))["action"], "review"
+        )
+        with self.assertRaises(ValueError):
+            prepare(value, None, dict(load_axis="W"))
+
+    @skipUnless(find_spec("numpy"), "requires numpy")
+    def test_risk_region_in_source_coordinates(self):
+        from fdm.slicing.experiment import locate
+
+        rows = [
+            dict(
+                z=1, segments=[[11, 22, 15, 25, 0, "bridge"], [0, 0, 1, 1, 0, "model"]]
+            )
+        ]
+        locate(rows, [[1, 0, 0, -10], [0, 1, 0, -20], [0, 0, 1, 0], [0, 0, 0, 1]])
+        self.assertEqual(rows[0]["region_mm"], [[1, 2, 1], [5, 5, 1]])
+
+    def test_two_rounds_require_confirmation_and_current_baseline(self):
+        from fdm.core import delivery
+
+        token = "a" * 64
+        value = dict(can_diagnose=True, baseline=token, comparison=None)
+        with (
+            patch.object(delivery, "_snapshot", return_value=(value, None, {}, None)),
+            patch.object(
+                delivery.experiment, "compare", return_value={"baseline": token}
+            ) as worker,
+            patch.object(delivery, "inspect", return_value=dict(baseline="b" * 64)),
+        ):
+            for baseline, ok in [(token, False), ("stale", True)]:
+                with self.assertRaises(ValueError):
+                    delivery.optimize(self.root, self.project, "r", baseline, ok)
+            worker.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "已丢弃"):
+                delivery.optimize(self.root, self.project, "r", token, True)
+            self.assertFalse(delivery._experiment(self.project, token).exists())
+
+    def test_color_cost_excludes_idle_tools_and_missing_matrix(self):
+        from fdm.slicing.experiment import color_cost
+        from zipfile import ZipFile
+
+        path = self.root / "colors.3mf"
+        settings = dict(
+            printer_model="Test",
+            printer_settings_id="Test",
+            print_settings_id="Test",
+            nozzle_diameter=["0.4"],
+            filament_type=["PLA", "PLA"],
+            filament_colour=["#000000", "#FFFFFF"],
+            filament_settings_id=["PLA", "PLA"],
+            flush_multiplier=["1"],
+        )
+        for matrix, volume in [([], None), (["0", "300", "500", "0"], 800)]:
+            with ZipFile(path, "w") as archive:
+                archive.writestr(
+                    "Metadata/project_settings.config",
+                    json.dumps(dict(settings, flush_volumes_matrix=matrix)),
+                )
+                archive.writestr(
+                    "plate.gcode",
+                    "M83\nG1 X0 Y0 Z0.2\nG1 X1 E1\nT1\nT0\nG1 X2 E1\nT1\nG1 X3 E1\nT0\nG1 X4 E1\n",
+                )
+            cost = color_cost(path, dict(plates=[dict(member="plate.gcode")]))
+            self.assertEqual(cost["changes"], 2)
+            self.assertEqual(cost["matrix_mm3"], volume)
+
+    @skipUnless(find_spec("numpy"), "requires numpy")
+    def test_model_frame_rejects_wrong_geometry_and_scale(self):
+        from fdm.slicing.experiment import model_frame
+        from zipfile import ZipFile
+        from types import SimpleNamespace
+        import numpy as np
+
+        path = self.root / "model.3mf"
+        mesh = SimpleNamespace(
+            faces=[[0, 1, 2]], triangles=np.array([[[0, 0, 0], [1, 0, 0], [0, 1, 0]]])
+        )
+        for scale, x in [(1, 1), (2, 1), (1, 2)]:
+            with ZipFile(path, "w") as z:
+                z.writestr(
+                    "3D/3dmodel.model",
+                    f"""<model unit="millimeter" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06">
+                    <object id="2"><component objectid="1" p:path="/mesh.model" transform="1 0 0 0 1 0 0 0 1 0 0 0"/></object>
+                    <item objectid="2" transform="0 {scale} 0 -1 0 0 0 0 1 10 20 0"/></model>""",
+                )
+                z.writestr(
+                    "mesh.model",
+                    f"""<model unit="millimeter"><object id="1"><mesh>
+                    <vertex x="0" y="0" z="0"/><vertex x="{x}" y="0" z="0"/><vertex x="0" y="1" z="0"/>
+                    <triangle v1="0" v2="1" v3="2"/></mesh></object></model>""",
+                )
+            if scale == x == 1:
+                inverse = model_frame(path, mesh, np.eye(4))
+                np.testing.assert_allclose(
+                    np.array(inverse) @ [10, 21, 0, 1], [1, 0, 0, 1]
+                )
+            else:
+                with self.assertRaises(ValueError):
+                    model_frame(path, mesh, np.eye(4))

@@ -122,6 +122,8 @@ def project_update(fn, *args, **kwargs):
 def select_run(project, run_id):
     read_run(project, run_id)
     state = ensure(project, persist=False)
+    if state['active_run'] != run_id:
+        state['run_revision'] = state.get('run_revision', 0) + 1
     state['active_run'] = run_id
     state['updated_at'] = now()
     C.dump(paths(project)[1], state)
@@ -181,6 +183,9 @@ def view(project, *, root=None, summary=False):
             if manifest.get('spatial_edit'):
                 edit = manifest['spatial_edit']
                 result['spatial_edit'] = {k: edit[k] for k in ('parent', 'summary', 'kind', 'source')}
+                for key in ('comparison', 'topology_changed', 'tool'):
+                    if key in edit:
+                        result['spatial_edit'][key] = edit[key]
                 result['spatial_edit']['verified'] = manifest.get('edit_verified') is True
             if manifest.get('assembly_base'):
                 result['assembly'] = C.load(run / 'design.snapshot.json')['assembly']

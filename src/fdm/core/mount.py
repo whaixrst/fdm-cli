@@ -87,19 +87,29 @@ def combine(folder, vertices, faces, spec):
     if inner < np.abs(shell.bounds[:, 0]).max() + 0.5:
         raise ValueError("安装孔与外观投影重叠，请调整孔距或底板尺寸")
     joint = trimesh.boolean.intersection([shell, plate], engine="manifold").volume
-    if joint <= 0.01:
+    if not np.isfinite(joint) or joint <= 0.01:
         raise ValueError("外观与底板缺少可靠连接")
     union = trimesh.boolean.union([shell, plate], engine="manifold")
     result, tools = drill(union, spec, center, top - height, top)
     _, _, actual = reread(folder, result, tools)
     # Check the appearance independently of the construction outside the joint.
-    if (
-        abs(trimesh.boolean.difference([shell, actual], engine="manifold").volume)
-        > 0.01
-    ):
+    remainder = trimesh.boolean.difference([shell, actual], engine="manifold")
+    # Coincident surfaces can leave zero-volume triangles with no defined centroid.
+    missing = (
+        0.0
+        if remainder.is_empty
+        else trimesh.triangles.mass_properties(
+            remainder.triangles, center_mass=np.zeros(3), skip_inertia=True
+        ).volume
+    )
+    if not np.isfinite(missing) or abs(missing) > 0.01:
         raise ValueError("外观保护失败")
     return dict(
         connected=True,
+        appearance_clearance_mm=round(
+            float(inner - np.abs(shell.bounds[:, 0]).max()), 5
+        ),
+        edge_clearance_mm=(width - spec["pitch"] - spec["diameter"]) / 2,
         joint_mm3=float(joint),
         holes=2,
         size_mm=float(max(actual.extents)),
@@ -197,11 +207,88 @@ def modify(data, selected, text):
     )
 
 
-def modified_size(mesh):
+def hole_faces(vertices, faces, spec):
+    """Identify the two cylindrical walls from frozen dimensions, never from face order."""
     import numpy as np
 
-    with TemporaryDirectory() as tmp:
-        path = Path(tmp) / "source.glb"
-        path.write_bytes(mesh)
-        vertices, _ = read_mesh(path)
-        return max(np.ptp(vertices, axis=0))
+    tri = vertices[faces].astype(float)
+    walls = {}
+    for side, sign in (("left", -1), ("right", 1)):
+        radial = np.hypot(tri[:, :, 0] - sign * spec["pitch_mm"] / 2, tri[:, :, 2])
+        mask = (np.abs(radial - spec["diameter_mm"] / 2) < 1e-4).all(axis=1)
+        mask &= np.ptp(tri[:, :, 1], axis=1) > 1e-5
+        walls[side] = np.where(mask)[0].tolist()
+    return walls
+
+
+def revision(project, selection_id):
+    """Resolve an explicit request against the active immutable hybrid candidate."""
+    from . import dialogue, candidates
+    from .runtime import load_run
+    from .selection import read_selection, load_surface, resolve
+
+    state = dialogue.conversation(project)
+    messages = state["messages"]
+    row = messages[-1] if messages else {}
+    text = row.get("text", "")
+    if (
+        len(messages) >= 2
+        and row.get("role") == "agent"
+        and row["kind"] == "proposal"
+        and not row.get("target")
+        and row["reply_to"] == messages[-2]["id"]
+        and row["binding"] == state["binding"]
+    ):
+        row = messages[-2]
+    if (
+        row.get("role") != "user"
+        or row["binding"] != state["binding"]
+        or not selection_id
+        or row.get("selection_id") != selection_id
+    ):
+        raise ValueError("底座选区或版本已变化，请重新选择")
+    run = state["binding"]["run_id"]
+    meta, _, _, data = load_surface(project, run)
+    selection = read_selection(project, selection_id)
+    area = resolve(meta, selection, data)
+    if not area.get("hole_sides"):
+        raise ValueError("请仅选安装孔内壁，说明双孔孔距或孔径，单位毫米")
+    m = re.fullmatch(
+        r"(?:双孔|安装孔)?(孔距|孔径)(?:改为|设为|调整为)([0-9]+(?:\.[0-9]+)?)(?:毫米|mm)",
+        re.sub(r"\s+", "", text).rstrip("。"),
+    )
+    if not m:
+        raise ValueError("两孔对称联动，请明确孔距或孔径目标值，单位毫米")
+    _, manifest, _ = load_run(project, run)
+    key = manifest["candidate_id"]
+    _, record = candidates.read(project, key)
+    if record["files"]["source.glb"] != meta["source"]:
+        raise ValueError("原底座候选已经变化")
+    previous = record["origin"]["plan"]
+    goal = previous["goal"]
+    param = "pitch" if m[1] == "孔距" else "diameter"
+    amount = float(m[2])
+    if goal["base"][param] == amount:
+        raise ValueError("安装孔尺寸没有变化")
+    info = dict(
+        parent=key,
+        selection=selection_id,
+        previous=record["origin"]["base"],
+        sides=area["hole_sides"],
+        protected=len(selection.get("protected", [])),
+        parameter=param,
+    )
+    return dict(goal, base={**goal["base"], param: amount}), info, previous
+
+
+def check_revision(project, folder, revision):
+    from .selection import read_selection
+    from .candidates import read
+    from ..validators.spatial import coverage
+
+    selection = read_selection(project, revision["selection"])
+    if selection.get("protected"):
+        original, _ = read(project, revision["parent"])
+        v, f = read_mesh(original / "source.glb")
+        a, b = read_mesh(folder / "source.glb")
+        coverage(v[f[selection["protected"]]], a[b])

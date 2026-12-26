@@ -18,6 +18,17 @@ SCHEMA = "fdm.visual.v1"
 def proposal(project, params):
     from .harness import digest
 
+    if set(params) == {"mount_selection"}:
+        from .mount import revision
+
+        goal, info, previous = revision(project, params["mount_selection"])
+        plan = proposal(project, goal)
+        if (
+            previous["references"] != plan["references"]
+            or previous["design"] != plan["design"]
+        ):
+            raise ValueError("原参考图或设计已经变化，请重新规划")
+        return dict(plan, revision=info, planner="selection")
     if "base" in params:
         from .mount import validate
 
@@ -85,7 +96,12 @@ def proposal(project, params):
 def verify(project, plan):
     from .harness import digest
 
-    expected = proposal(project, plan["goal"])
+    expected = proposal(
+        project,
+        {"mount_selection": plan["revision"]["selection"]}
+        if "revision" in plan
+        else plan["goal"],
+    )
     if (
         any(plan.get(k) != v for k, v in expected.items())
         or plan["attempts"] != 2
@@ -210,6 +226,10 @@ def execute(root, project, plan):
                     "design",
                     lambda: combine(folder, vertices, faces, goal["base"]),
                 )
+                if "revision" in plan:
+                    from .mount import check_revision
+
+                    check_revision(project, folder, plan["revision"])
             except ValueError as exc:
                 trace[-1]["mount_failure"] = str(exc)
                 failed = True

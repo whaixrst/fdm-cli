@@ -159,7 +159,9 @@ def smooth_change(source, data, faces, text):
             text,
         )
     ):
-        raise ValueError("当前网格支持「这里平滑一点」。请圈选包含内部顶点的区域。")
+        raise ValueError(
+            "请说明要平滑、沿法线偏移还是修改零件。偏移需给方向和百分比，整件操作需注明每单位1毫米。"
+        )
     raw = source.read_bytes()
     doc = json.loads(raw[20 : 20 + int.from_bytes(raw[12:16], "little")])
     if text.startswith("每单位") and (
@@ -169,12 +171,16 @@ def smooth_change(source, data, faces, text):
         or sum("mesh" in n for n in doc["nodes"]) != 1
         or set(doc["meshes"][0]["primitives"][0]["attributes"]) - {"POSITION", "NORMAL"}
     ):
-        raise ValueError("加厚开孔会改变拓扑，仅支持无材质单网格")
+        raise ValueError("该操作会重新导出几何，仅支持无材质单网格")
     if text.startswith("每单位"):
-        from .mount import modify
+        from .solid_edit import operation, modify
+
+        name, _ = operation(text)
+        if name == "drill":
+            from .mount import modify
         from .capabilities import invoke
 
-        return invoke("mesh.drill", "design", lambda: modify(data, faces, text))
+        return invoke("mesh." + name, "design", lambda: modify(data, faces, text))
     v, f = data["vertices"], data["faces"]
     keep = np.ones(len(f), dtype=bool)
     keep[faces] = False
@@ -228,8 +234,12 @@ def _candidate(project, token):
         or row["binding"] != state["binding"]
     ):
         raise ValueError("需求或版本已变化，请重新选择并发送")
-    meta, _, source, data = load_surface(project, state["binding"]["run_id"])
+    meta, original, source, data = load_surface(project, state["binding"]["run_id"])
     selection = read_selection(project, row["selection_id"])
+    if meta.get("mount"):
+        raise ValueError(
+            "此选区关联安装底座，请让 Agent 重排混合建模计划，重新检查连接和双孔，不能直接变形"
+        )
     if meta.get("parts"):
         raise ValueError("已记录所选齿轮。请在上方重新生成设计计划，复测联动间隙。")
     target = resolve(meta, selection)
@@ -249,6 +259,12 @@ def _candidate(project, token):
             source, meta, data, selection["faces"], text
         )
     else:
+        _, parent, pipeline = load_run(project, meta["run"])
+        if (
+            parent.get("agent_design")
+            or pipeline["stages"]["generate"]["kind"] != "manual"
+        ):
+            raise ValueError("请将选区和要求交给 Agent 重排设计计划，复测原有约束")
         change, summary, glb = smooth_change(source, data, selection["faces"], text)
     receipt = dict(
         context_id=token,
@@ -265,26 +281,30 @@ def _candidate(project, token):
         summary=summary,
     )
     if meta["kind"] == "mesh" and text.startswith("每单位"):
-        import numpy as np
-        from .mount import modified_size
+        from ..validators.spatial import screen_solids
 
-        _, _, pipe = load_run(project, meta["run"])
-        size = (
-            pipe["stages"]
-            .get("analyze", {})
-            .get("manufacturability", {})
-            .get("target_max_dimension_mm")
-        )
-        if size is None or not np.isclose(
-            size, modified_size(change), atol=1e-4, rtol=0
-        ):
-            raise ValueError("修改后的最长边与打印尺寸设置不符，请先核对缩放")
+        config = pipeline["stages"].get("analyze", {}).get("manufacturability")
+        screening = screen_solids(data, change, config)
+        from .solid_edit import operation
+
+        receipt["tool"] = "mesh." + operation(text)[0]
         receipt["topology_changed"] = True
     if meta["kind"] == "mesh" and "slots" in data:
         from .visual_color import review_revision
 
         receipt["face_color"] = True
         receipt["review"] = review_revision(project, meta["run"], data, change)
+    from ..validators.spatial import compare
+
+    receipt["comparison"] = compare(
+        original,
+        glb,
+        selection.get("protected", []),
+        receipt.get("topology_changed", False),
+        "mm" if meta["kind"] == "cad" or text.startswith("每单位") else "模型单位",
+    )
+    if receipt.get("topology_changed"):
+        receipt["comparison"]["screening"] = screening
     if dialogue.conversation(project)["context_id"] != token:
         raise ValueError("生成候选时设计发生变化，请重新选择")
     return receipt, change, glb
@@ -296,6 +316,8 @@ def preview(project, token):
         id=dialogue._hash(receipt),
         kind=receipt["kind"],
         topology_changed=receipt.get("topology_changed", False),
+        tool=receipt.get("tool"),
+        comparison=receipt["comparison"],
         summary=receipt["summary"],
         glb=b64encode(glb).decode("ascii"),
     )
@@ -312,11 +334,11 @@ def stage_mesh(project, staging, manifest, mesh):
         or manifest["design_sha256"] != parent["design_sha256"]
         or manifest["inputs"] != parent["inputs"]
     ):
-        raise ValueError("局部平滑需要相同设计、素材和手动 GLB 流程")
+        raise ValueError("局部编辑需要相同设计、素材和手动 GLB 流程")
     path = safe(staging, "generate/source.glb")
     path.write_bytes(mesh)
     if sha(path) != edit["change"]:
-        raise ValueError("平滑后模型已变化")
+        raise ValueError("编辑后模型已变化")
     manifest["stages"]["generate"].update(
         status="awaiting_review",
         artifacts=entries(staging, "generate"),

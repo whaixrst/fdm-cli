@@ -14,3 +14,17 @@
 [spatial.js](../../../src/fdm/web/static/spatial.js) 按工作空间、项目、Run 和源摘要维持视窗。普通轮询不加载大模型。选区在 `core/selection.py::load_surface` 生成的三角面顺序中定位，绑定预览和源摘要。转接头选区来自冻结参数生成的截面代理，不能作为文件复测值。写消息时 `core/dialogue.py::send` 在锁内校验基线和选区。项目下 selections/ 保存面集，消息保存摘要。历史回看要验证原模型和面集。
 
 `core/spatial.py::preview` 根据最新选区消息或绑定其上的无目标建议生成候选。确认后 `core/spatial.py::apply` 在锁内重新生成并核对内容，使用新 Run 保存结果。请求 ID 相同但参数不同必须拒绝，已建版本而复核中断时检查该子 Run，禁止重复应用相对修改。改色单独要求用户明确审核源和方案，执行仅到 recolor。CAD 仅执行到 measure。平滑结果停在 generate 人工审核。edit_verified 只表示本次编辑的局部复核结果，不能替代整体验收、切片和发布门禁。
+
+## 显式保护与版本切换
+
+- 选区可附 protected 有序面号数组。与 faces 分别校验类型、范围和唯一性，交集非空则拒绝。两者共同参与 selection_id。旧记录无需补字段。Agent 上下文包含顶面或底面、选区边界、是否整件、保护摘要，以及适用的安装结构信息。整件提示按共享顶点判断，执行前另验连通性和体积。
+- `core/solid_edit.py::modify` 处理毫米实体编辑，`core/mount.py::modify` 处理加厚双孔。两条路径都回读 GLB。若面序变化，`validators/spatial.py::coverage` 把每个保护三角形投到自身平面，对照同向共面的候选三角形并集，拒绝缺失和超预算请求。上限为保护面数乘结果面数 1200 万。检查的是原处表面覆盖，允许向外延伸。同面序则直接核对位置和颜色。CAD 对比针对交互代理，应用后另验实际尺寸。
+- `validators/spatial.py::screen_solids` 使用冻结的制造参数比较实体数和非底面悬垂面积占总面积的比例。仅作毫米操作初筛。角度和风险阈值沿用项目配置，不能替代切片、运动验证和实测。对比结果与提案摘要绑定，创建子版本后保存在 spatial_edit 中。
+- `core/session.py::select_run` 显式切换 Run 时增加 run_revision。`core/dialogue.py::_baseline` 在有该修订号时将其纳入绑定，兼容旧项目。切换回来后能查看旧面集，继续修改要重发消息。历史已应用请求的幂等重放仍返回原子版本。
+- 混合模型的选区计划见[安装孔修订](../flows/visual-design.md)。浏览器反例见 [C4、C5 脚本](../../../scripts/verify_spatial_web.py)。在已安装本仓库、assembly、Playwright 和本机 Chrome 的 Python 3.11+ 环境运行 `python scripts/verify_spatial_web.py`。仅使用临时工作空间，检查父清单、两个待审分支、混合模型重排和候选对比。
+
+## 模型验收与跨版本复核
+
+模型旁的「验收本版」限当前 generate 待审 GLB，核对视窗来源、阶段与摘要，复用阶段详情的人工确认表单，默认不续跑。两个表单都在渲染时捕获项目、版本与 context_id。`web/server.py::approve_stage` 透传给 `core/run_service.py::approve_stage`，工作空间锁内核对对话与活动版本，早于审核文本落盘。旧客户端未提供 context_id 时沿用原审批合同，仍需实际产物和依赖检查。浏览器回归只取消确认，不写入人工审核。
+
+齿轮页按需请求两版 design-evidence，复核来源文件后才对照。workflow.js 的 gearComparison 校验采样计数，带保持架时要求五个间隙值齐全。前端反例见 tests/workflow.test.cjs。机械运动结果是几何采样。

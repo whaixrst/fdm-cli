@@ -89,6 +89,82 @@ def thickness(mesh, body):
     return values
 
 
+def prepare(screen, profile, constraints):
+    """Use explicit load and finish directions. Never infer them from dimensions."""
+    if not isinstance(constraints, dict) or set(constraints) - {
+        "load_axis",
+        "finish_face",
+        "joint",
+    }:
+        raise ValueError("未知制造约束")
+    axis, face, joint = (
+        constraints.get(k) for k in ("load_axis", "finish_face", "joint")
+    )
+    if (
+        axis not in (None, "X", "Y", "Z")
+        or face not in (None, "+X", "-X", "+Y", "-Y", "+Z", "-Z")
+        or joint not in (None, "allowed", "forbidden")
+    ):
+        raise ValueError("无效的载荷轴、外观面或连接约束")
+    locked = screen.get("locked", False)
+    decision = dict(action="review", constraints=constraints, reasons=[])
+    reasons = decision["reasons"]
+    rows = screen["orientations"]
+    for r in rows:
+        r["across_layers"] = bool(axis and r["up"][1] == axis)
+        r["finish_down"] = bool(face and r["up"][1] == face[1] and r["up"] != face)
+    if not screen["up"]:
+        if screen["bed_mm"] and screen.get("oversize"):
+            if joint == "allowed" and not locked:
+                decision["action"] = "split"
+                reasons.append("六向均超出平台，允许连接，先拆分后重新验证接头和尺寸。")
+            else:
+                reasons.append(
+                    "平台不足，无法确认拆分后仍满足连接约束，请调整设备或设计。"
+                )
+        return decision
+    if locked:
+        reasons.append("装配和运动间隙依赖原始方向，保留 +Z，禁止直接拆分。")
+    else:
+        best = min(
+            (r for r in rows if r["eligible"]),
+            key=lambda r: (
+                r["across_layers"],
+                r["finish_down"],
+                r["support_proxy_mm3"],
+                -r["contact_mm2"],
+                r["size_mm"][2],
+            ),
+        )
+        screen.update(
+            up=best["up"],
+            transform=best["transform"],
+            support_mm2=round(best["projected_support_mm2"], 2),
+        )
+        reasons.append(
+            "优先避免沿层间受拉和外观面朝下，再按支撑体积估值、接触面积和高度排序。"
+        )
+    best = next(r for r in rows if r["up"] == screen["up"])
+    reasons.append(
+        f"支撑体积粗估 {best['support_proxy_mm3']:.1f} mm³，仅用于比较成本。"
+    )
+    if not axis or not face:
+        reasons.append("未指定的载荷轴或外观面不参与排序，强度和表面质量待核对。")
+    thin = screen["wall_proxy_mm"] is None or screen["wall_proxy_mm"] < 2 * (
+        profile["nozzle"] if profile else 0.4
+    )
+    if thin:
+        reasons.append("壁厚采样不足或存在薄壁，优先复核或加厚。")
+    elif best["across_layers"] or best["finish_down"]:
+        reasons.append("推荐方向仍有层间受力或外观面风险，请复核。")
+    elif screen["bridge_span_mm"] or screen["support_mm2"] > 0:
+        reasons.append("存在桥接或悬垂，先复核支撑和可拆性，避免破坏连接。")
+    else:
+        decision["action"] = "one_piece"
+        reasons.append("可放入平台，初筛建议一体打印，无需新增接头。")
+    return decision
+
+
 def screen(path, profile, goal, bridge):
     mesh, body = load_mesh(path)
     bed = goal.get("bed")
@@ -107,6 +183,7 @@ def screen(path, profile, goal, bridge):
         wall_proxy_mm=round(min(distances), 4) if distances else None,
         warnings=issues,
         bridge_span_mm=bridge,
+        locked="teeth" in goal or mesh.body_count > 1,
         up=None,
         orientations=[],
     )
@@ -123,6 +200,10 @@ def screen(path, profile, goal, bridge):
     if bridge:
         issues.append("上跨连接臂有桥接风险，检查下垂及活动间隙，避免支撑粘连。")
     # Only compare geometry. Do not publish proxy mass or cost as slicer measurements.
+    result["oversize"] = any(
+        x > y + 1e-5
+        for x, y in zip(sorted(mesh.extents.tolist()), sorted(bed), strict=True)
+    )
     try:
         rows, best = rank(
             mesh,
@@ -149,6 +230,7 @@ def screen(path, profile, goal, bridge):
                 "size_mm",
                 "eligible",
                 "fits",
+                "transform",
                 "contact_mm2",
                 "projected_support_mm2",
                 "support_proxy_mm3",
@@ -164,12 +246,10 @@ def screen(path, profile, goal, bridge):
         transform=best["transform"],
         support_mm2=round(best["projected_support_mm2"], 2),
     )
-    if result["support_mm2"] > 0:
-        issues.append("存在向下悬垂，需检查桥接与支撑可拆性。")
     return result
 
 
-def slice_copy(exe, files, path, pose):
+def slice_copy(exe, files, path, pose, *, archive=None):
     mesh, _ = load_mesh(path)
     mesh.apply_transform(pose)
     with TemporaryDirectory() as tmp:
@@ -212,6 +292,12 @@ def slice_copy(exe, files, path, pose):
         result = slice_summary(sliced)
         if len(result["plates"]) != 1 or len(result["plates"][0]["materials"]) != 1:
             raise ValueError("单色试算只支持单盘、单耗材")
+        if archive is not None:
+            import shutil
+            from .experiment import model_frame
+
+            result["plate_to_model"] = model_frame(sliced, mesh, pose)
+            shutil.copyfile(sliced, archive)
         return dict(
             result, mode="single_material", oriented_stl_sha256=sha(folder / "part.stl")
         )
@@ -283,6 +369,8 @@ def slice_summary(sliced):
         raise ValueError("切片信息缺失或异常") from exc
     return dict(
         estimate_only=True,
+        pattern=settings.get("sparse_infill_pattern"),
+        support={"0": False, "1": True}.get(str(settings.get("enable_support"))),
         printer=printer,
         layer_mm=layer,
         total_g=sum(p["grams"] for p in plates),

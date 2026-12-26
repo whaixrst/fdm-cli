@@ -68,13 +68,17 @@ async function loadDelivery(){
     if(profile)prep.append(node("p","",profile.printer+" · "+profile.material+" · 喷嘴 "+profile.nozzle+" mm · 层高 "+profile.layer+" mm"));
     if(screen){
       prep.append(node("p","",screen.up?"建议朝向 "+screen.up+" · 悬垂投影约 "+screen.support_mm2+" mm²":"暂无可用摆放方向"));
+      if(screen.preparation){
+        prep.append(node("strong","",({one_piece:"建议一体打印",review:"需复核制造约束",split:"建议拆分"})[screen.preparation.action]));
+        for(const reason of screen.preparation.reasons)prep.append(node("p","",reason));
+      }
       if(screen.bed_mm)prep.append(node("p","","可用空间 "+screen.bed_mm.join(" × ")+" mm"));
       if(screen.wall_samples)prep.append(node("p","","对向距离最小采样值 "+screen.wall_proxy_mm+" mm，共 "+screen.wall_samples+" 个有效样本。尖角也会产生小值，需复核截面。"));
       if(screen.bridge_span_mm)prep.append(node("p","","最长桥接估计 "+screen.bridge_span_mm+" mm"));
       if(screen.orientations.length){
         const directions=add(node("details"),node("summary","","对比六个方向"));
         for(const o of screen.orientations){
-          directions.append(node("p","",o.up+"　"+(o.eligible?"悬垂投影 "+o.projected_support_mm2.toFixed(1)+" mm² · 接触 "+o.contact_mm2.toFixed(1)+" mm²":o.fits?"接触不足":"超出平台")));
+          directions.append(node("p","",o.up+"　"+(o.eligible?"悬垂投影 "+o.projected_support_mm2.toFixed(1)+" mm² · 接触 "+o.contact_mm2.toFixed(1)+" mm²"+(o.across_layers?" · 层间受力":"")+(o.finish_down?" · 外观面朝下":""):o.fits?"接触不足":"超出平台")));
         }
         prep.append(directions);
       }
@@ -114,28 +118,89 @@ async function loadDelivery(){
     }
     if(data.plan)prep.append(node("p","","制造方案 · "+(data.plan.decision||data.plan.unavailable)+" "+(data.plan.operations||[]).join("、")));
     for(const warning of [...data.warnings,...(screen?.warnings||[])])prep.append(node("p","delivery-risk",warning));
-    for(const slice of data.slices)showPlates(prep,slice,"当前工程 · 切片预估");
+    const preview=(result,source,index)=>{
+      for(const [plate,file] of result.audit.gcode_files.entries()){
+        const button=node("button","button","逐层查看 · "+file.member.split("/").pop());
+        const holder=node("div","path-preview");
+        prep.append(button,holder);
+        button.onclick=async()=>{
+          if(holder.childElementCount){clear(holder);return;}
+          button.disabled=true;
+          holder.textContent="正在读取实际沉积路径…";
+          try{
+            const out=await post("-toolpath",{baseline:data.baseline,source,index,plate});
+            if(!current())return;
+            if(out.sha256!==result.audit.sliced_sha256)throw new Error("工程已改变，请重新核对。");
+            drawToolpath(holder,out.layers,result.plates);
+          }catch(e){if(current())holder.textContent=e.message;}
+          finally{button.disabled=false;}
+        };
+      }
+    };
+    for(const [index,slice] of data.slices.entries()){
+      showPlates(prep,slice,"当前工程 · 切片预估");
+      preview(slice,"production",index);
+    }
+    if(data.comparison){
+      prep.append(node("h3","","两轮单色试算 · 不计入制造验收"),node("p","",data.comparison.reason));
+      for(const [index,row] of data.comparison.rounds.entries()){
+        const name=({grid:"网格",gyroid:"螺旋体"})[row.pattern]||row.pattern;
+        prep.append(node("p","",(index===data.comparison.selected?"推荐 · ":"")+name+" · "+row.time_s+" 秒 · "+row.total_g+" g · "+row.audit.inferred_layer_count+" 层 · "+row.warning.length+" 条警告"));
+        preview(row,"comparison",index);
+      }
+    }else if(data.can_diagnose){
+      const compare=node("button","button primary","确认运行两轮单色试算");
+      prep.append(node("p","","保持朝向和层高，对比原填充与螺旋体或网格。保存两个诊断工程，不打印。"),compare);
+      compare.onclick=async()=>{
+        compare.disabled=true;compare.textContent="正在切片并回读两个工程…";
+        try{
+          await post("-optimize",{confirmed:true,baseline:data.baseline});
+          if(current())await loadDelivery();
+        }catch(e){if(current()){compare.disabled=false;compare.textContent="重新试算两轮";toast(e.message,true);}}
+      };
+    }
+
     if(design?.samples){
       const compare=add(node("details"),node("summary","","核对外部多色切片"));
       const input=node("input"),check=node("button","button","核对本版配色与刀路"),result=node("div");
-      input.type="file";input.accept=".3mf";input.setAttribute("aria-label","已切片的多色工程");
+      input.type="file";input.multiple=true;input.accept=".3mf";input.setAttribute("aria-label","已切片的多色工程");
       input.onchange=()=>{delete data.external_comparison;clear(result);};
       check.onclick=async()=>{
-        const file=input.files[0];
-        if(!file){result.textContent="请先选择切片文件。";return;}
+        const files=Array.from(input.files);
+        if(!files.length||files.length>2){result.textContent="请选择一至两个切片文件。";return;}
         check.disabled=input.disabled=true;
+        delete data.external_comparison;
         result.textContent="正在核对模型、材料和每盘沉积层…";
         try{
-          const output=await api("/api/delivery-compare?"+params({project,run,baseline:data.baseline}),{method:"POST",body:file});
-          if(!current())return;
+          const outputs=[];
+          for(const file of files){
+            const output=await api("/api/delivery-compare?"+params({project,run,baseline:data.baseline}),{method:"POST",body:file});
+            if(!current())return;
+            outputs.push(output);
+          }
           clear(result);
-          data.external_comparison=output;
-          showPlates(result,output,"已核对 "+output.matched_faces+" 个三角面 · "+output.audit.inferred_layer_count+" 层");
-          result.append(node("p","","外部文件仅供比较，不写入版本或制造回执。"));
+          data.external_comparison=outputs.length===1?outputs[0]:outputs;
+          for(const [i,output] of outputs.entries()){
+            const cost=output.color_cost;
+            showPlates(result,output,files[i].name+" · "+output.layer_mm+" mm · 已核对 "+output.matched_faces+" 个三角面 · "+output.audit.inferred_layer_count+" 层");
+            result.append(node("p","","沉积工具切换 "+cost.changes+" 次 · 冲刷矩阵估值 "+(cost.matrix_mm3===null?"未知":cost.matrix_mm3+" mm³")));
+            const button=node("button","button","查看多色刀路"),holder=node("div","path-preview");
+            result.append(button,holder);
+            button.onclick=async()=>{
+              if(holder.childElementCount){clear(holder);return;}
+              button.disabled=true;
+              try{
+                const response=await api("/api/delivery-compare?"+params({project,run,baseline:data.baseline,preview:"1"}),{method:"POST",body:files[i]});
+                if(current()&&response.audit.sliced_sha256===output.audit.sliced_sha256)drawToolpath(holder,response.layers,output.plates);
+              }catch(e){holder.textContent=e.message;}
+              finally{button.disabled=false;}
+            };
+          }
+          result.append(node("p","","矩阵估值按槽位顺序计算，实际 AMS 映射、冲刷量和层高对间隙的影响仍需核对。外部工程仅供比较，不写入版本或制造回执。"));
         }catch(e){result.textContent=e.message;}
         finally{check.disabled=input.disabled=false;}
       };
-      compare.append(node("p","","选择从本版涂色工程导出的单盘已切片 3MF，需保留原始网格和逐面配色。"),input,check,result);
+      compare.append(node("p","","选择一至两个从本版涂色工程导出的单盘已切片 3MF，需保留原始网格和逐面配色。"),input,check,result);
       prep.append(compare);
     }
     if(diagnostic){
@@ -226,4 +291,50 @@ function showPlates(host,result,title){
   }
   if(result.warning.length)host.append(node("p","delivery-risk","切片器有警告，请查看报告。"));
   host.append(node("p","","按切片器记录估算，实际耗材槽位仍需核对。"));
+}
+
+function drawToolpath(host,layers,plates){
+  clear(host);
+  const canvas=node("canvas"),slider=node("input"),label=node("strong"),info=node("p");
+  const jump=node("button","button","下一个桥接或悬垂层");
+  const legend=node("p","","蓝色为模型，绿色为支撑，橙色为桥接或悬垂，紫色为冲刷或擦拭。按切片注释分类，圆弧以弦显示。");
+  canvas.width=800;canvas.height=490;
+  slider.type="range";slider.min=1;slider.max=layers.length;slider.value=1;
+  slider.setAttribute("aria-label","沉积层");
+  const c=canvas.getContext("2d");
+  let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity;
+  const risks=[];
+  for(const [i,row] of layers.entries()){
+    if(row.segments.some(s=>["bridge","overhang"].includes(s[5])))risks.push(i+1);
+    for(const [x,y,u,v] of row.segments){
+      left=Math.min(left,x,u);right=Math.max(right,x,u);bottom=Math.min(bottom,y,v);top=Math.max(top,y,v);
+    }
+  }
+  const scale=Math.min(752/Math.max(1,right-left),442/Math.max(1,top-bottom));
+  const X=x=>400+(x-(left+right)/2)*scale,Y=y=>245-(y-(bottom+top)/2)*scale;
+  const colors={support:"#13825f",bridge:"#ed7218",overhang:"#ed7218",flush:"#8540bd",wipe:"#8540bd"};
+  const materials=plates.flatMap(p=>p.materials);
+  function paint(){
+    const row=layers[+slider.value-1],tools=new Set();
+    c.fillStyle="#f5f8fb";c.fillRect(0,0,800,490);
+    c.lineWidth=1.6;
+    let changes=0,last=null,support=0,risk=0;
+    for(const [x,y,u,v,t,k] of row.segments){
+      tools.add(t);
+      if(last!==null&&last!==t)changes++;
+      last=t;
+      if(k==="support")support++;
+      if(k==="bridge"||k==="overhang")risk++;
+      c.strokeStyle=colors[k]||(materials.length>1&&materials.find(m=>m.slot===t+1)?.color_hex)||"#2063ad";
+      c.beginPath();c.moveTo(X(x),Y(y));c.lineTo(X(u),Y(v));c.stroke();
+    }
+    label.textContent="第 "+slider.value+" / "+layers.length+" 层 · Z "+row.z+" mm";
+    info.textContent="工具 "+[...tools].map(t=>"T"+t).join("、")+" · 层内切换 "+changes+" 次 · 支撑 "+support+" 段 · 桥接或悬垂 "+risk+" 段";
+    if(row.region_mm)info.textContent+=" · 模型 XYZ 范围 "+row.region_mm.map(p=>p.join(", ")).join(" 至 ")+" mm";
+    if(materials.length>1)legend.textContent="模型按工程槽位示色，实际 AMS 映射待核对。绿色支撑，橙色桥接或悬垂，紫色冲刷或擦拭。圆弧以弦显示。";
+  }
+  jump.disabled=!risks.length;
+  jump.onclick=()=>{slider.value=risks.find(n=>n>+slider.value)||risks[0];paint();};
+  slider.oninput=paint;
+  host.append(label,canvas,slider,info,jump,legend);paint();
 }

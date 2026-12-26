@@ -64,6 +64,21 @@ TOOLS = {
     ),
     "recolor": ("按区域配色", ["numpy", "PIL"], "3MF", "verify_color_result"),
     "assembly": ("装配拆分", ["trimesh", "manifold3d"], "parts", "pipeline"),
+    **{
+        "mesh." + key: (
+            label,
+            ["manifold3d", "trimesh"],
+            "GLB",
+            "solid_and_protected_surface",
+        )
+        for key, label in (
+            ("move", "移动零件"),
+            ("scale", "缩放零件"),
+            ("delete", "删除零件"),
+            ("union", "融合实体"),
+            ("chamfer", "长方体顶边倒角"),
+        )
+    },
     "mesh.drill": (
         "平板加厚和双通孔",
         ["manifold3d", "trimesh"],
@@ -178,7 +193,12 @@ def describe(name):
                 "mesh.drill": "selected surface + hole dimensions",
                 "solid.build": "box-program.v1",
                 "solid.measure": "goal + STEP/STL/GLB",
-            }.get(name, "AdapterContext")
+            }.get(
+                name,
+                "selection + millimetre instruction"
+                if name.startswith("mesh.")
+                else "AdapterContext",
+            )
         ),
         input_contract=(
             dict(
@@ -223,6 +243,12 @@ def describe(name):
                 required=["selection", "source.glb", "diameter", "pitch", "thickness"],
             )
             if name == "mesh.drill"
+            else dict(
+                type="object",
+                required=["selection", "source.glb", "instruction"],
+                units="mm",
+            )
+            if name.startswith("mesh.")
             else dict(type="object", required=["source.glb", "base"], units="mm")
             if name == "visual.mount"
             else dict(type="object", required=["views", "source.glb", "palette"])
@@ -268,7 +294,7 @@ def invoke(name, permission, action):
     if permission != info["permission"]:
         raise ValueError("当前授权不能调用此能力")
     if permission == "design" and check(name)["available"] is not True:
-        if name in ("visual.mount", "mesh.drill"):
+        if name == "visual.mount" or name.startswith("mesh."):
             raise ValueError("请安装 fdm-workbench[assembly]")
         raise ValueError("请安装 fdm-workbench[cad,reference]")
     return action()
@@ -279,7 +305,12 @@ def workflows():
         "generative": ["comfy", "silhouette", "visual.build"],
         "parametric": ["csg.build", "solid.build", "cad", "gear.envelope"],
         "colorization": ["recolor", "gear.color", "visual.color"],
-        "modification": ["blender", "assembly", "gear.carrier", "mesh.drill"],
+        "modification": [
+            "blender",
+            "assembly",
+            "gear.carrier",
+            *(key for key in TOOLS if key.startswith("mesh.")),
+        ],
         "hybrid": ["cad", "blender", "recolor", "visual.build", "visual.mount"],
     }
 

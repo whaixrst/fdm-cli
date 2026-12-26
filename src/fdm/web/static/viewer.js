@@ -441,6 +441,9 @@
       const original = colors.array.slice();
       picker.repaint = () => {
         colors.array.set(original);
+        for (const face of picker.protected || []) {
+          for (let i = 0; i < 3; i++) colors.setXYZ(face * 3 + i, 0.02, 0.25, 1);
+        }
         for (const face of picker.faces) {
           for (let i = 0; i < 3; i++) colors.setXYZ(face * 3 + i, 1, 0.2, 0.02);
         }

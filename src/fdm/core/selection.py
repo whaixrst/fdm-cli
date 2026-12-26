@@ -151,6 +151,14 @@ def load_surface(project, run_id):
             if manifest.get("candidate_id") and name == "generate/source.glb":
                 receipt = C.load(safe(run, "inputs/candidate.json"))
                 if (
+                    receipt["origin"].get("base")
+                    and receipt["files"]["source.glb"] == meta["source"]
+                ):
+                    from .mount import hole_faces
+
+                    meta["mount"] = receipt["origin"]["base"]
+                    meta["hole_faces"] = hole_faces(vertices, faces, meta["mount"])
+                if (
                     receipt["registered"]
                     and receipt["files"]["source.glb"] == meta["source"]
                 ):
@@ -179,7 +187,7 @@ def load_surface(project, run_id):
 def resolve(meta, selection, data=None):
     if (
         not isinstance(selection, dict)
-        or set(selection) != {"model", "faces"}
+        or set(selection) - {"protected"} != {"model", "faces"}
         or selection["model"] != meta["id"]
     ):
         raise ValueError("选区与当前模型不匹配")
@@ -199,6 +207,35 @@ def resolve(meta, selection, data=None):
         count=len(faces),
         label=f"选中 {len(faces)} 面",
     )
+    if meta.get("mount"):
+        result["mount"] = meta["mount"]
+        walls = meta["hole_faces"]
+        if set(faces).issubset(set(walls["left"] + walls["right"])):
+            result["hole_sides"] = [
+                side for side, ids in walls.items() if set(ids).intersection(faces)
+            ]
+            result["label"] = "安装孔内壁 · " + "、".join(
+                "左孔" if k == "left" else "右孔" for k in result["hole_sides"]
+            )
+    if "protected" in selection:
+        protected = selection["protected"]
+        if (
+            not isinstance(protected, list)
+            or not 0 < len(protected) <= meta["count"]
+            or any(type(i) is not int or not 0 <= i < meta["count"] for i in protected)
+            or protected != sorted(set(protected))
+            or set(faces).intersection(protected)
+        ):
+            raise ValueError("请核对保护区，修改与保护范围不能重叠")
+        result["protected"] = dict(count=len(protected))
+        if data and meta["kind"] == "mesh":
+            xyz = data["vertices"][data["faces"][protected]].reshape(-1, 3)
+            result["protected"].update(min=xyz.min(0).tolist(), max=xyz.max(0).tolist())
+            if "owners" in data:
+                guarded = {meta["parts"][data["owners"][i]] for i in protected}
+                if any(meta["parts"][data["owners"][i]] in guarded for i in faces):
+                    raise ValueError("齿轮按整件改色，不能同时选中并保护同一零件")
+                result["protected"]["parts"] = sorted(guarded)
     if meta["kind"] == "cad":
         feature = next(
             f
@@ -234,6 +271,24 @@ def resolve(meta, selection, data=None):
                     {meta["parts"][data["owners"][i]] for i in faces}
                 )
             points = data["vertices"][data["faces"][faces]]
+            import numpy as np
+
+            if "slots" not in data and "owners" not in data:
+                selected = data["faces"][faces]
+                remaining = np.ones(len(data["faces"]), dtype=bool)
+                remaining[faces] = False
+                result["whole_components"] = not bool(
+                    np.intersect1d(selected, data["faces"][remaining]).size
+                )
+            y = data["vertices"][:, 1]
+            for label, level in (("顶面", y.max()), ("底面", y.min())):
+                if np.all(points[:, :, 1] == level):
+                    whole = np.where((y[data["faces"]] == level).all(axis=1))[
+                        0
+                    ].tolist()
+                    result["surface"] = ("完整" if faces == whole else "局部") + label
+                    result["label"] = result["surface"] + " · " + result["label"]
+                    break
         points = points.reshape(-1, 3)
         if data.get("views"):
             from ..adapters.silhouette import SIZE

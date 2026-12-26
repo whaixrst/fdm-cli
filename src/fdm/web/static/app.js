@@ -573,13 +573,13 @@ function isTextEvidenceStage(cfg){
   const outs=((cfg&&cfg.outputs)||[]).map(o=>String(o.path||"")).filter(Boolean);
   return outs.length===1&&/\.(md|txt)$/i.test(outs[0]);
 }
-function renderApproveForm(container,row,cfg){
-  const stage=row.id;
+function renderApproveForm(container,row,cfg,inline=false){
+  const stage=row.id,project=state.project,run=state.session.active_run,context=state.dialogue?.context_id;
   const showText=isTextEvidenceStage(cfg)&&!(row.artifacts||[]).length;
-  const draft=state.drafts[stage]||(state.drafts[stage]={text:"",continue:stage!=="color-plan"});
+  const draft=inline?{continue:false}:state.drafts[stage]||(state.drafts[stage]={text:"",continue:stage!=="color-plan"});
   const box=node("div","action-card");
   box.append(node("div","subheading","人工确认关卡"));
-  box.append(node("div","hint",state.session.assembly||state.session.cad?"确认后保存设计验收记录，未验证实际打印效果。":showText
+  box.append(node("div","hint",inline?"请在模型上核对修改范围、孔位、保护面和尺寸。此次仅验收模型，尚未完成制造与切片检查。":state.session.assembly||state.session.cad?"确认后保存设计验收记录，未验证实际打印效果。":showText
     ?"请查看上方切片预览与上游产物，确认外观、颜色、支撑与打印设置后通过。可选填写验收记录，确认时会自动生成 "+((cfg.outputs||[])[0]?.path||"review.md")+"。"
     :"请先查看上方当前产物的渲染预览，确认外观、颜色和结构后再通过。确认会写入版本审计记录。"));
   let note=null;
@@ -600,11 +600,15 @@ function renderApproveForm(container,row,cfg){
   btn.type="button";btn.disabled=!!runningJob();
   btn.onclick=async()=>{
     if(state.busy||runningJob())return;
-    if(!window.confirm("确认通过阶段「"+meta(stage).name+"」？将记录为网页人工确认。"))return;
+    if(!context||project!==state.project||run!==state.session.active_run||context!==state.dialogue?.context_id)
+      return toast("需求或版本变化，请重新核对",true);
+    if(inline&&$("#messageText").value.trim())return toast("还有未发送的要求，请先核对",true);
+    if(!window.confirm("确认通过版本 "+run.slice(-8)+" 的「"+meta(stage).name+"」？将记录为网页人工确认。"+
+      (cont.checked?"随后执行自动阶段，到下一关停止。":"本次不继续执行。")))return;
     state.busy=true;btn.disabled=true;
     let go=false;
     try{
-      const payload={project:state.project,run:state.session.active_run,stage,continue:!!cont.checked};
+      const payload={project,run,stage,context_id:context,continue:!!cont.checked};
       if(showText&&note&&note.value.trim())payload.text=note.value.trim();
       const result=await api("/api/approve",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify(payload)});
@@ -1579,7 +1583,12 @@ function setupCandidates(){
   const build=$("#buildDraft"),reload=$("#reloadDrafts");
   let items=[],chosen=[],controllers=[],generation=0,busy=false;
   const dispose=()=>{generation++;controllers.forEach(c=>c.dispose());controllers=[];clear(compare);};
-  const self=library={project,dispose};
+  const self=library={project,dispose,compareMount(parent,id){
+    if(library!==self||busy)return;
+    chosen=[parent,id];
+    if(panel.open)action(()=>load(chosen));else panel.open=true;
+    panel.scrollIntoView({block:"start"});
+  }};
   const post=(url,body)=>api(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({project,...body})});
   const file=(id,name)=>"/api/candidate-file?"+params({project,id,file:name});
   const label=c=>engineNames[c.origin.engine]+" · "+c.id.slice(0,8);
@@ -1641,6 +1650,13 @@ function setupCandidates(){
         (c.origin.base?"装配前外形投影":c.registered?"按原画幅投影":"居中按最长轴缩放")),host);
       if(c.origin.trace)card.append(node("p","hint",steps(c.origin.trace)));
       if(c.origin.base)card.append(node("p","","双孔底座 · 孔距 "+c.origin.base.pitch_mm+" mm · 孔径 "+c.origin.base.diameter_mm+" mm"));
+      if(c.origin.base){
+        const base=c.origin.base;
+        card.append(node("p","hint","连接体积 "+base.joint_mm3.toFixed(2)+" mm³"+
+          (base.appearance_clearance_mm!=null?" · 孔至外形投影 "+base.appearance_clearance_mm+" mm · X 向边距 "+base.edge_clearance_mm+" mm":"")));
+        const from=c.origin.plan?.revision;
+        if(from)card.append(node("p","hint","基于 "+from.parent.slice(0,8)+" · 复核 "+from.protected+" 个保护面"));
+      }
       if(c.origin.paint){
         const paint=c.origin.paint;
         card.append(node("p","","外观配色 · 未投影 "+paint.unmapped+" 面采用首色。请核对实物耗材映射。"));

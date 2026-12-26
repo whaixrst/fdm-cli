@@ -13,7 +13,7 @@ from .runtime import load_run, lock
 from .run_view import analysis_detail, plan_detail
 from .stage_transactions import pending_transactions
 from ..parts.assembly import number
-from ..slicing import preflight
+from ..slicing import preflight, experiment
 from ..validators.frozen_evidence import verify_frozen_evidence
 from ..validators.gate import report
 
@@ -84,6 +84,74 @@ def _cache(project, token):
     return safe(project, "session/diagnostics/" + token + ".json")
 
 
+def _experiment(project, token):
+    return safe(project, "session/diagnostics/" + token + ".rounds")
+
+
+def _comparison(project, token):
+    folder = _experiment(project, token)
+    if not folder.exists():
+        return None
+    record = C.load(safe(folder, "result.json"))
+    result = record["result"]
+    if (
+        record["digest"] != harness.digest(result)
+        or result["baseline"] != token
+        or len(result["rounds"]) != 2
+    ):
+        raise ValueError("切片对比与当前版本不匹配")
+    for i, row in enumerate(result["rounds"]):
+        experiment.check_archive(
+            safe(folder, f"{i}.3mf"), row["audit"]["sliced_sha256"]
+        )
+    return result
+
+
+def optimize(root, project, run_id, baseline, confirmed):
+    if confirmed is not True:
+        raise ValueError("请单独确认两轮本地试算")
+    with lock(safe(project, "session/diagnostics")):
+        value, path, presets, exe = _snapshot(root, project, run_id)
+        if not value["can_diagnose"] or baseline != value["baseline"]:
+            raise ValueError("版本、模型或预设已变化")
+        if value["comparison"]:
+            return value["comparison"]
+        target = _experiment(project, baseline)
+        with TemporaryDirectory(dir=target.parent) as tmp:
+            folder = Path(tmp) / "rounds"
+            folder.mkdir()
+            result = experiment.compare(exe, presets, path, value, folder)
+            C.dump(
+                folder / "result.json",
+                dict(result=result, digest=harness.digest(result)),
+            )
+            with lock(root):
+                if inspect(root, project, run_id)["baseline"] != baseline:
+                    raise ValueError("试算期间版本已改变，结果已丢弃")
+                folder.rename(target)
+        return result
+
+
+def toolpath(root, project, run_id, baseline, source, index, plate):
+    value = inspect(root, project, run_id)
+    if baseline != value["baseline"] or type(index) is not int or index < 0:
+        raise ValueError("请重新核对当前工程")
+    if source == "comparison" and value["comparison"] and index < 2:
+        row = value["comparison"]["rounds"][index]
+        path = safe(_experiment(project, baseline), f"{index}.3mf")
+    elif source == "production" and index < len(value["slices"]):
+        row = value["slices"][index]
+        path = safe(load_run(project, run_id)[0], row["path"])
+    else:
+        raise ValueError("没有对应的切片记录")
+    rows = experiment.preview(path, row["audit"], plate)
+    if row.get("plate_to_model"):
+        experiment.locate(rows, row["plate_to_model"])
+    if inspect(root, project, run_id)["baseline"] != baseline:
+        raise ValueError("预览期间版本已改变")
+    return dict(layers=rows, sha256=row["audit"]["sliced_sha256"])
+
+
 def _snapshot(root, project, run_id):
     state = dialogue.conversation(project, limit=None)
     if state["binding"]["run_id"] != run_id:
@@ -111,6 +179,12 @@ def _snapshot(root, project, run_id):
             screen = preflight.screen(path, profile, goal, design and design["bridge"])
         except (ValueError, RuntimeError, IndexError, TypeError) as exc:
             warnings.append("无法进行 STL 预检。" + str(exc))
+    if screen:
+        rules = safe(project, "manufacturing.json")
+        preparation = preflight.prepare(
+            screen, profile, C.load(rules) if rules.is_file() else {}
+        )
+        screen["preparation"] = preparation
     token = harness.digest(["diagnostics.v2", state["binding"], files, profile, screen])
     cache = _cache(project, token)
     diagnostic = None
@@ -150,7 +224,9 @@ def _snapshot(root, project, run_id):
             if not any(f["path"] == relative for f in files):
                 continue
             try:
-                production.append(preflight.slice_summary(safe(run, relative)))
+                production.append(
+                    dict(preflight.slice_summary(safe(run, relative)), path=relative)
+                )
             except (ValueError, OSError) as exc:
                 warnings.append("无法提取本版切片统计。" + str(exc))
     if dialogue.conversation(project)["context_id"] != state["context_id"]:
@@ -182,6 +258,7 @@ def _snapshot(root, project, run_id):
         .get("review", m["stages"].get(C.STAGES[-1], {}))
         .get("status"),
         diagnostic=diagnostic,
+        comparison=_comparison(project, token),
         can_diagnose=bool(
             screen and screen["up"] and profile and profile["executable"]
         ),
@@ -223,7 +300,7 @@ def diagnose(root, project, run_id, baseline, confirmed):
         return result
 
 
-def compare_slice(root, project, run_id, baseline, data):
+def compare_slice(root, project, run_id, baseline, data, *, preview=False):
     """Inspect an operator-supplied slice without importing it or certifying its origin."""
     from importlib.util import find_spec
 
@@ -257,6 +334,17 @@ def compare_slice(root, project, run_id, baseline, data):
             if expected != facet_slots(triangles, palette):
                 raise ValueError("切片的逐面配色与当前版本不同")
             result = preflight.slice_summary(path)
+            if len(result["plates"]) == 1:
+                result["color_cost"] = experiment.color_cost(path, result)
+                if preview:
+                    import numpy as np
+                    import trimesh
+
+                    frame = experiment.model_frame(
+                        path, trimesh.util.concatenate(list(parts.values())), np.eye(4)
+                    )
+                    result["layers"] = experiment.preview(path, result["audit"], 0)
+                    experiment.locate(result["layers"], frame)
         except (TypeError, KeyError, IndexError, ExpatError, BadZipFile) as exc:
             raise ValueError("无效的多色工程") from exc
     used = {
@@ -517,6 +605,8 @@ def command(args):
         )
     elif args.feedback:
         result = feedback(root, project, args.run, C.load(Path(args.feedback)))
+    elif args.optimize:
+        result = optimize(root, project, args.run, args.optimize, True)
     elif args.diagnose:
         result = diagnose(root, project, args.run, args.diagnose, True)
     else:
@@ -544,6 +634,11 @@ def register(sp):
         help="Compare a sliced multicolor assembly without importing it",
     )
     group.add_argument("--feedback", metavar="JSON")
+    group.add_argument(
+        "--optimize",
+        metavar="BASELINE",
+        help="Confirm two local single-material slicing trials",
+    )
     group.add_argument(
         "--diagnose",
         metavar="BASELINE",

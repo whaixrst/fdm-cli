@@ -472,6 +472,8 @@ def approve_stage(root, data):
         raise ValueError('Reviewer or note is too long')
     args = SimpleNamespace(cmd='web-approve', verbose=False, project=data['project'], run=data['run'],
                            stage=data['stage'], by=by, note=note)
+    if 'context_id' in data:
+        args.context_id=data['context_id']
     with invocation(args):
         return run_service.approve_stage(root, args, create_review=True, text=data.get('text'))
 
@@ -1047,7 +1049,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 raise ValueError('请先设置工作空间')
             if path == '/api/delivery-compare':
                 from ..core.delivery import compare_slice
-                return self.send_json(compare_slice(root, project_path(root, q['project']), q['run'], q['baseline'], body))
+                return self.send_json(compare_slice(root, project_path(root, q['project']), q['run'], q['baseline'], body, preview=q.get('preview') == '1'))
             if path == '/api/gear-paint':
                 from ..core.gear_handoff import paint
                 content, _ = paint(project_path(root, q['project']),q['run'],body)
@@ -1087,9 +1089,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/projects':
                 return self.send_json(create_web_project(root, data))
             project = project_path(root, data['project'])
-            if path in ('/api/delivery', '/api/delivery-diagnose', '/api/delivery-feedback'):
+            if path in ('/api/delivery', '/api/delivery-diagnose', '/api/delivery-feedback', '/api/delivery-optimize', '/api/delivery-toolpath'):
                 from ..core import delivery
                 args = (root, project, data['run'])
+                if path == '/api/delivery-optimize':
+                    return self.send_json(delivery.optimize(*args, data['baseline'], data.get('confirmed')))
+                if path == '/api/delivery-toolpath':
+                    return self.send_json(delivery.toolpath(*args, data['baseline'], data['source'], data['index'], data['plate']))
                 if path == '/api/delivery-diagnose':
                     return self.send_json(delivery.diagnose(*args, data['baseline'], data.get('confirmed')))
                 if path == '/api/delivery-feedback':

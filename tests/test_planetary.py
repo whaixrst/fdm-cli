@@ -71,6 +71,8 @@ class Planetary(TestCase):
             ),
             1,
         )
+        with self.assertRaisesRegex(ValueError, "同一零件"):
+            selection.resolve(meta,dict(model=meta["id"],faces=[0],protected=[1]),data)
         run, manifest, pipe = load_run(self.project, result["run_id"])
         verify_frozen_evidence(run, manifest, pipe)
         from uuid import uuid4

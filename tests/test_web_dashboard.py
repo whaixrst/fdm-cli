@@ -114,6 +114,8 @@ class WebDashboard(unittest.TestCase):
         self.assertFalse(value['manufacturing'])
         self.assertFalse(value['physical_print_verified'])
         self.assertEqual(self.post_json('/api/delivery-diagnose',dict(data,baseline=value['baseline']))[0],400)
+        self.assertEqual(self.post_json('/api/delivery-optimize',dict(data,baseline=value['baseline']))[0],400)
+        self.assertEqual(self.post_json('/api/delivery-toolpath',dict(data,baseline=value['baseline'],source='comparison',index=0,plate=0))[0],400)
         self.assertEqual(self.post_json('/api/delivery-feedback',dict(data,feedback={}))[0],400)
         self.post_json('/api/new-run', {'project':project})
         self.assertEqual(self.post_json('/api/delivery',data)[0],400)
@@ -506,13 +508,15 @@ class WebDashboard(unittest.TestCase):
         def chat():
             return json.loads(self.request('/api/session?'+urlencode(fields))[1])['dialogue']
         status, message = self.post_json('/api/dialogue',dict(project=fields['project'],context_id=chat()['context_id'],
-            request_id=uuid4().hex,text='这里改成蓝色',selection=dict(model=spatial['id'],faces=[0,1])))
+            request_id=uuid4().hex,text='这里改成蓝色',selection=dict(model=spatial['id'],faces=[0,1],protected=[2,3])))
         self.assertEqual(status,200)
         ref = message['message']['selection_id']
         self.assertEqual(json.loads(self.request('/api/selection?'+urlencode(dict(fields,id=ref)))[1])['faces'],[0,1])
         status, candidate = self.post_json('/api/spatial-preview',dict(project=fields['project'],context_id=chat()['context_id']))
         self.assertEqual(status,200)
         self.assertIn('10 面',candidate['summary'])
+        self.assertEqual(candidate['comparison']['protected'],2)
+        self.assertEqual(candidate['comparison']['painted'],2)
         path = self.root / 'color-plan.json'
         C.dump(path, dict(schema=SCHEMA, source_sha256=sha(source),
                           regions=[dict(name='正面', faces=[0, 1], slot=2)]))
@@ -1580,6 +1584,34 @@ class WebDashboard(unittest.TestCase):
         self.assertEqual(manifest['pipeline_history'][0]['changed_stages'], ['analyze'])
         self.assertEqual(manifest['pipeline_history'][0]['reason'], 'retry failed stage')
         self.assertTrue((run / 'pipeline-history/attempt-001/pipeline.snapshot.json').is_file())
+
+    def test_review_rechecks_dialogue_and_run_before_writing(self):
+        from tests.test_run_visibility import source_glb
+        from fdm.core import dialogue
+
+        run_id = self.manual_template_run()
+        fields = dict(project="panda/huahua", run=run_id, stage="generate")
+        media, payload = self.multipart_body(fields, [("source.glb", source_glb("c"))])
+        self.assertEqual(
+            self.request("/api/import", payload, content_type=media)[0], 200
+        )
+        project = C.project(self.root, fields["project"])
+        manifest = project / "runs" / run_id / "manifest.json"
+        before = manifest.read_bytes()
+        token = dialogue.conversation(project)["context_id"]
+        dialogue.send(
+            self.root, fields["project"], uuid4().hex, token, "等等，调整孔距"
+        )
+        with patch("fdm.core.run_service.approve") as approve:
+            for old in (token, "", None):
+                code, _ = self.post_json("/api/approve", dict(fields, context_id=old))
+                self.assertEqual(code, 400)
+            self.post_json("/api/new-run", {"project": fields["project"]})
+            current = dialogue.conversation(project)["context_id"]
+            code, _ = self.post_json("/api/approve", dict(fields, context_id=current))
+            self.assertEqual(code, 400)
+            approve.assert_not_called()
+        self.assertEqual(manifest.read_bytes(), before)
 
     def test_approval_continue_starts_background_execution_server_side(self):
         from tests.test_run_visibility import source_glb

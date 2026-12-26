@@ -48,6 +48,7 @@ async function loadDelivery(){
     line("模型与尺寸",design?design.size_mm.join(" × ")+" mm":gate.checks.dimensions?"已复测":"需核对",!!(design||gate.checks.dimensions));
     line("功能验证",design?.samples?design.samples+" 个角度采样通过":gate.checks.assembly?"装配已复核":"未提供专项证据",!!(design?.samples||gate.checks.assembly));
     line("工程及刀路",data.slice_verified?"切片证据已核对":"缺少完整制造证据",data.slice_verified);
+    if(gate.checks.delivery_binding)line("终审版本与工程回执","已匹配当前版本",true);
     line("最终审核",data.review==="approved"?"已记录审核":"待人工确认");
     line("实物验证",data.trials.length?data.trials.length+" 条反馈 · 未认证":"待试打");
     if(gate.issues.length){
@@ -123,23 +124,60 @@ async function loadDelivery(){
         const button=node("button","button","逐层查看 · "+file.member.split("/").pop());
         const holder=node("div","path-preview");
         prep.append(button,holder);
-        button.onclick=async()=>{
-          if(holder.childElementCount){clear(holder);return;}
+        const loadPage=async(start)=>{
+          if(button.disabled)return;
           button.disabled=true;
           holder.textContent="正在读取实际沉积路径…";
           try{
-            const out=await post("-toolpath",{baseline:data.baseline,source,index,plate});
+            const out=await post("-toolpath",{baseline:data.baseline,source,index,plate,start});
             if(!current())return;
             if(out.sha256!==result.audit.sliced_sha256)throw new Error("工程已改变，请重新核对。");
-            drawToolpath(holder,out.layers,result.plates);
+            drawToolpath(holder,out.layers,result.plates.filter(p=>p.member===file.member),out.start,out.total);
+            if(out.total>out.page_size){
+              const controls=node("div");
+              for(const [label,offset] of [["上一组",-out.page_size],["下一组",out.page_size]]){
+                const next=node("button","button",label);
+                next.disabled=start+offset<0||start+offset>=out.total;
+                next.onclick=()=>loadPage(start+offset);
+                controls.append(next);
+              }
+              holder.append(controls,node("p","","大型刀路按 20 层加载，风险跳转仅限本组。"));
+            }
           }catch(e){if(current())holder.textContent=e.message;}
           finally{button.disabled=false;}
         };
+        button.onclick=()=>holder.childElementCount?clear(holder):loadPage(0);
       }
     };
     for(const [index,slice] of data.slices.entries()){
       showPlates(prep,slice,"当前工程 · 切片预估");
       preview(slice,"production",index);
+    }
+    if(data.prepared){
+      const report=data.prepared;
+      prep.append(node("h3","","自动配置工程 · 仅供离线试算"));
+      if(report.motion)prep.append(node("p","","源模型按 "+report.gap_mm+" mm 间隙复测 "+report.motion.samples+" 个角度，碰撞 "+report.motion.collisions+" 次。层高对实物间隙的影响待验证。"));
+      for(const [index,row] of report.rounds.entries()){
+        const cost=row.color_cost;
+        showPlates(prep,row,"方案 "+(index+1)+" · 层高 "+row.layer_mm+" mm · "+(row.support?"开启支撑":"关闭支撑"));
+        if(cost)prep.append(node("p","",(index===report.lowest_changes?"优先核对 · ":"")+"工具切换 "+cost.changes+" 次 · 冲刷矩阵估值 "+(cost.matrix_mm3==null?"未知":cost.matrix_mm3+" mm³")+" · "+row.matched_faces+" 面配色已核对"));
+        const link=node("a","button","下载诊断工程 "+(index+1));
+        link.href="/api/delivery-prepared?"+params({project,run,baseline:data.baseline,index,digest:row.audit.sliced_sha256});
+        prep.append(link);
+        preview(row,"prepared",index);
+      }
+      prep.append(node("p","delivery-risk","诊断工程由本地切片器估算，未取得制造回执。请勿直接下发打印。"));
+    }else if(data.prepare_mode){
+      const colors=data.prepare_mode==="colors";
+      const button=node("button","button primary",colors?"确认生成两轮多色候选":"确认生成分盘工程");
+      prep.append(node("p","",colors?"沿用零件颜色，调整层高并复测源模型运动和逐面配色。":"按当前排盘生成工程，逐盘核对对象和沉积层。"),button);
+      button.onclick=async()=>{
+        button.disabled=true;button.textContent="正在生成工程并核对刀路…";
+        try{
+          await post("-prepare",{confirmed:true,baseline:data.baseline});
+          if(current())await loadDelivery();
+        }catch(e){if(current()){button.disabled=false;button.textContent="重新生成诊断工程";toast(e.message,true);}}
+      };
     }
     if(data.comparison){
       prep.append(node("h3","","两轮单色试算 · 不计入制造验收"),node("p","",data.comparison.reason));
@@ -281,7 +319,8 @@ function showPlates(host,result,title){
   host.append(node("h3","",title),node("p","",result.printer.printer_model+" · 约 "+Math.round(result.time_s/60)+" 分钟 · "+result.total_g.toFixed(2)+" g"));
   for(const [i,plate] of result.plates.entries()){
     const row=node("div","gear-key");
-    row.append("盘 "+(i+1));
+    const plateNumber=plate.member?.match(/plate_(\d+)\.gcode$/)?.[1]||i+1;
+    row.append("盘 "+plateNumber+(plate.objects?" · "+plate.objects.join("、"):""));
     for(const slot of plate.materials){
       const swatch=node("i");
       swatch.style.background=slot.color_hex;
@@ -293,7 +332,7 @@ function showPlates(host,result,title){
   host.append(node("p","","按切片器记录估算，实际耗材槽位仍需核对。"));
 }
 
-function drawToolpath(host,layers,plates){
+function drawToolpath(host,layers,plates,start=0,total=layers.length){
   clear(host);
   const canvas=node("canvas"),slider=node("input"),label=node("strong"),info=node("p");
   const jump=node("button","button","下一个桥接或悬垂层");
@@ -328,7 +367,7 @@ function drawToolpath(host,layers,plates){
       c.strokeStyle=colors[k]||(materials.length>1&&materials.find(m=>m.slot===t+1)?.color_hex)||"#2063ad";
       c.beginPath();c.moveTo(X(x),Y(y));c.lineTo(X(u),Y(v));c.stroke();
     }
-    label.textContent="第 "+slider.value+" / "+layers.length+" 层 · Z "+row.z+" mm";
+    label.textContent="第 "+(start+Number(slider.value))+" / "+total+" 层 · Z "+row.z+" mm";
     info.textContent="工具 "+[...tools].map(t=>"T"+t).join("、")+" · 层内切换 "+changes+" 次 · 支撑 "+support+" 段 · 桥接或悬垂 "+risk+" 段";
     if(row.region_mm)info.textContent+=" · 模型 XYZ 范围 "+row.region_mm.map(p=>p.join(", ")).join(" 至 ")+" mm";
     if(materials.length>1)legend.textContent="模型按工程槽位示色，实际 AMS 映射待核对。绿色支撑，橙色桥接或悬垂，紫色冲刷或擦拭。圆弧以弦显示。";

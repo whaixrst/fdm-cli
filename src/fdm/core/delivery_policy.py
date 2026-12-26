@@ -70,3 +70,18 @@ def check_completion(pipe, stage, record):
                 or record.get('error') or any(not isinstance(approval.get(k), str) or not approval[k].strip()
                                               for k in ('by', 'note'))):
             raise ValueError(stage + ': invalid approval provenance; create a new run')
+
+
+def review_binding(manifest):
+    """Freeze the exact reviewed artifacts and execution receipts for this Run."""
+    return {
+        'run': manifest['id'],
+        'artifacts': {
+            name: [dict(path=item['path'], sha256=item['sha256']) for item in row.get('artifacts', [])]
+            for name, row in manifest['stages'].items() if row.get('artifacts')
+        },
+        'executions': {
+            name: row['slicer_receipt'] for name, row in manifest['stages'].items()
+            if row.get('slicer_receipt')
+        },
+    }

@@ -25,7 +25,7 @@ def check_archive(path, digest):
         raise ValueError("试算工程或刀路缺失或已替换，请重新核对")
 
 
-def model_frame(archive_path, mesh, pose):
+def model_frame(archive_path, mesh, pose, *, object_id=None):
     """Only accept a single build instance with bed-plane rotation of the oriented STL."""
     import numpy as np
     from .package_receipt import _xml
@@ -33,7 +33,11 @@ def model_frame(archive_path, mesh, pose):
     with ZipFile(archive_path) as z:
         root = _xml(z, "3D/3dmodel.model")
         items = root.findall(".//{*}item")
-        components = root.findall(".//{*}component")
+        instances = root.findall(".//{*}object")
+        if object_id is not None:
+            items = [i for i in items if i.get("objectid") == object_id]
+            instances = [i for i in instances if i.get("id") == object_id]
+        components = [c for obj in instances for c in obj.findall(".//{*}component")]
         if len(items) != 1 or len(components) != 1 or root.get("unit") != "millimeter":
             raise ValueError("需要毫米单位单实例切片工程")
         item, component = items[0], components[0]
@@ -44,7 +48,6 @@ def model_frame(archive_path, mesh, pose):
             raise ValueError("缺少切片网格")
         doc = _xml(z, name)
         objects = doc.findall(".//{*}object")
-        instances = root.findall(".//{*}object")
         if (
             len(instances) != 1
             or len(objects) != 1
@@ -146,12 +149,14 @@ def compare(exe, files, path, value, folder):
     )
 
 
-def layers(stream, profile):
+def layers(stream, profile, *, heights=None):
     rows = {}
     count = 0
 
     def add(z, start, end, tool, feature, motion):
         nonlocal count
+        if heights is not None and z not in heights:
+            return
         count += 1
         if count > 250000 or len(rows) > 5000:
             raise ValueError("刀路超过交互预览上限")
@@ -173,13 +178,13 @@ def layers(stream, profile):
     return [rows[z] for z in sorted(rows)]
 
 
-def preview(path, audit, plate):
+def preview(path, audit, plate, *, heights=None):
     if type(plate) is not int or not 0 <= plate < len(audit["gcode_files"]):
         raise ValueError("未知盘号")
     check_archive(path, audit["sliced_sha256"])
     with ZipFile(path) as archive:
         with archive.open(audit["gcode_files"][plate]["member"]) as stream:
-            result = layers(stream, supports_bambu_controls(archive))
+            result = layers(stream, supports_bambu_controls(archive), heights=heights)
     check_archive(path, audit["sliced_sha256"])
     return result
 

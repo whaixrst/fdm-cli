@@ -382,7 +382,7 @@ def slice_summary(sliced):
     )
 
 
-def assembly_layout(project, run_id):
+def assembly_layout(project, run_id, *, separate=False):
     """Shelf packing of the verified, already oriented part envelopes in mm."""
     from .estimate import verified_plan
 
@@ -417,7 +417,7 @@ def assembly_layout(project, run_id):
         dx, dy, _ = part["size_mm"]
         if x + dx > width + 1e-5:
             x, y, row = 0, y + row + spacing, 0
-        if y + dy > depth + 1e-5:
+        if y + dy > depth + 1e-5 or (separate and plates[-1]):
             plates.append([])
             x = y = row = 0
         plates[-1].append(dict(part, x_mm=x, y_mm=y))

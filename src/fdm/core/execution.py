@@ -282,6 +282,14 @@ def approve(a, *, locked=False, workspace=None):
         rec.update(status='approved',approval={'by':a.by.strip(),'note':a.note.strip(),'at':now()})
         rec.pop('error',None)
         m['status']='completed' if all(v['status'] in ('done','approved','skipped') for v in m['stages'].values()) else 'paused'
+        if is_v3(pipe) and s == 'review':
+            from .delivery_policy import MANUFACTURING, review_binding
+            if pipe.get('release_grade') == MANUFACTURING:
+                from ..validators.gate import report
+                rec['approval']['delivery_binding'] = review_binding(m)
+                proof = report(r, m)
+                if not proof['ok'] or proof['validation_grade'] != MANUFACTURING:
+                    raise ValueError('制造证据复核失败，未写入终审。' + ' / '.join(proof['issues']))
         save(r,m)
         event('stage.approved',stage=s,artifact_count=len(rec['artifacts']),status=m['status'])
         print('Approved '+s)

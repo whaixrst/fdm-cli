@@ -23,6 +23,10 @@
 | [旋转间隙与导出复测](flows/mechanical.md) | `validators/mechanical.py::rotate` | `tests/test_mechanical.py::test_repair` |
 | [暂停和撤销机械计划](flows/mechanical.md) | `core/harness.py::control` | `tests/test_mechanical.py::test_control` |
 | [M4 统一交付与归档等级](flows/manufacturing-delivery.md) | `core/delivery.py::inspect` | `tests/test_delivery.py::test_archive_and_tamper` |
+| [自动生成分盘和多色候选](flows/manufacturing-delivery.md) | `core/delivery.py::prepare` | `tests/test_delivery.py::test_prepared_rejects_changed_baseline_before_publishing` |
+| [逐盘对象及漏切](flows/manufacturing-delivery.md) | `slicing/plates.py::check_objects` | `tests/test_delivery.py::test_plate_assignments_reject_missing_duplicate_and_skipped_parts` |
+| [大刀路分组](flows/manufacturing-delivery.md) | `core/delivery.py::toolpath` | `tests/test_delivery.py::test_large_toolpath_window_preserves_full_layer` |
+| [终审绑定制造证据](contracts/evidence.md) | `core/delivery_policy.py::review_binding` | `tests/test_package_receipt.py::test_final_review_rechecks_manufacturing_chain_before_save` |
 | [拆分与朝向约束](flows/manufacturing-delivery.md) | `slicing/preflight.py::prepare` | `tests/test_delivery.py::test_preparation_respects_load_finish_and_joint` |
 | [双轮试算与过期请求](flows/manufacturing-delivery.md) | `core/delivery.py::optimize` | `tests/test_delivery.py::test_two_rounds_require_confirmation_and_current_baseline` |
 | [工程网格与模型坐标](flows/manufacturing-delivery.md) | `slicing/experiment.py::model_frame` | `tests/test_delivery.py::test_model_frame_rejects_wrong_geometry_and_scale` |

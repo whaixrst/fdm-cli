@@ -385,3 +385,55 @@ class Delivery(TestCase):
             else:
                 with self.assertRaises(ValueError):
                     model_frame(path, mesh, np.eye(4))
+
+    def test_plate_assignments_reject_missing_duplicate_and_skipped_parts(self):
+        from fdm.slicing.plates import check_objects
+        from xml.etree import ElementTree as ET
+
+        expected = {1: {"a": "2"}, 2: {"b": "4"}}
+        xml = '<config><plate><metadata key="index" value="1"/><object name="a" identify_id="2" skipped="false"/></plate><plate><metadata key="index" value="2"/><object name="b" identify_id="4" skipped="false"/></plate></config>'
+        check_objects(ET.fromstring(xml), expected)
+        for bad in (
+            xml.replace("false", "true"),
+            xml.replace('value="2"', 'value="1"'),
+            xml.replace('name="a"', 'name="b"'),
+            xml.replace('identify_id="4"', 'identify_id="2"'),
+            xml.split("<plate>")[0] + "</config>",
+        ):
+            with self.assertRaises(ValueError):
+                check_objects(ET.fromstring(bad), expected)
+
+    def test_large_toolpath_window_preserves_full_layer(self):
+        from io import BytesIO
+        from fdm.slicing.experiment import layers
+
+        data = b"M83\nG1 X0 Y0 Z0.2\nG1 X1 E1\nG1 Z0.4\n; FEATURE: Support\nG1 X2 E1\nG1 X3 E1\n"
+        rows = layers(BytesIO(data), False, heights={0.4})
+        self.assertEqual([r["z"] for r in rows], [0.4])
+        self.assertEqual(len(rows[0]["segments"]), 2)
+        self.assertEqual(rows[0]["segments"][0], [1, 0, 2, 0, 0, "support"])
+
+    def test_prepared_rejects_changed_baseline_before_publishing(self):
+        from fdm.core import delivery
+
+        token = "c" * 64
+        value = dict(
+            prepare_mode="plates",
+            baseline=token,
+            prepared=None,
+            layout=dict(plates=[[]]),
+            profile={},
+        )
+        with (
+            patch.object(delivery, "_snapshot", return_value=(value, None, {}, None)),
+            patch.object(delivery, "_placed", return_value={}),
+            patch.object(delivery.plates, "build", return_value={}) as worker,
+            patch.object(delivery, "inspect", return_value=dict(baseline="d" * 64)),
+        ):
+            for baseline, okay in [(token, False), ("old", True)]:
+                with self.assertRaises(ValueError):
+                    delivery.prepare(self.root, self.project, "r", baseline, okay)
+            worker.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "已丢弃"):
+                delivery.prepare(self.root, self.project, "r", token, True)
+            self.assertFalse(delivery._prepared_dir(self.project, token).exists())

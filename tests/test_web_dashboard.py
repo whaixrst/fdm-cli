@@ -298,6 +298,9 @@ class WebDashboard(unittest.TestCase):
             self.assertEqual(cli.main(['run',payload['project'],'--run',run_id]),0)
         code,data = self.post_json('/api/delivery', payload)
         self.assertEqual(code,200,data)
+        self.assertEqual(self.post_json('/api/delivery-prepare',dict(payload,baseline=data['baseline']))[0],400)
+        self.assertEqual(self.post_json('/api/delivery-prepare',dict(payload,baseline=data['baseline'],confirmed=True))[0],400)
+        self.assertEqual(self.request('/api/delivery-prepared?'+urlencode(dict(payload,baseline=data['baseline'],index=0,digest='stale')))[0],400)
         layout=data['layout']
         self.assertEqual(len(layout['plates']),1)
         left,right=layout['plates'][0]

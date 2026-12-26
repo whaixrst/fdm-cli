@@ -9,11 +9,11 @@ from xml.parsers.expat import ExpatError
 from . import common as C, dialogue, harness, planetary
 from .artifact import checked_artifacts, safe, sha
 from .delivery_policy import MANUFACTURING
-from .runtime import load_run, lock
+from .runtime import load_run, lock, config
 from .run_view import analysis_detail, plan_detail
 from .stage_transactions import pending_transactions
 from ..parts.assembly import number
-from ..slicing import preflight, experiment
+from ..slicing import preflight, experiment, plates
 from ..validators.frozen_evidence import verify_frozen_evidence
 from ..validators.gate import report
 
@@ -132,24 +132,175 @@ def optimize(root, project, run_id, baseline, confirmed):
         return result
 
 
-def toolpath(root, project, run_id, baseline, source, index, plate):
+def _prepared_dir(project, baseline):
+    return safe(project, "session/diagnostics/" + baseline + ".prepared")
+
+
+def _prepared(project, baseline, mode):
+    folder = _prepared_dir(project, baseline)
+    if not folder.exists():
+        return None
+    saved = C.load(safe(folder, "result.json"))
+    result = saved["result"]
+    if (
+        saved["digest"] != harness.digest(result)
+        or result["baseline"] != baseline
+        or result["mode"] != mode
+        or len(result["rounds"]) != (2 if mode == "colors" else 1)
+    ):
+        raise ValueError("制造试算记录不一致")
+    for index, row in enumerate(result["rounds"]):
+        experiment.check_archive(
+            safe(folder, f"{index}.3mf"), row["audit"]["sliced_sha256"]
+        )
+    return result
+
+
+def prepare(root, project, run_id, baseline, confirmed):
+    if confirmed is not True:
+        raise ValueError("需要确认本地工程试算")
+    with lock(safe(project, "session/diagnostics")):
+        value, path, files, exe = _snapshot(root, project, run_id)
+        mode = value["prepare_mode"]
+        if value["baseline"] != baseline or not mode:
+            raise ValueError("预设不完整或版本已改变")
+        if value["prepared"]:
+            return value["prepared"]
+        target = _prepared_dir(project, baseline)
+        with TemporaryDirectory(dir=target.parent) as tmp:
+            work = Path(tmp)
+            folder = work / "output"
+            folder.mkdir()
+            if mode == "plates":
+                groups = [
+                    _placed(project, run_id, value, i + 1)
+                    for i in range(len(value["layout"]["plates"]))
+                ]
+                rows = [
+                    plates.build(
+                        exe, files, value["profile"], groups, work, folder / "0.3mf"
+                    )
+                ]
+            else:
+                from .gear_handoff import paint
+                from ..validators.motion import read_parts, measure, validate_report
+
+                design, _ = harness.evidence(project, run_id)
+                goal = value["design"]["goal"]
+                motion = measure(design, goal)
+                validate_report(goal, motion)
+                if not all(motion["checks"].values()):
+                    raise ValueError("装配间隙或运动复测未通过")
+                _, colors = read_parts(design)
+                rows = plates.color_trials(
+                    exe,
+                    files,
+                    value["profile"],
+                    path.read_bytes(),
+                    sorted(set(colors.values())),
+                    work,
+                    lambda blank: paint(project, run_id, blank)[0],
+                    lambda data: compare_slice(
+                        root, project, run_id, baseline, data, frame_only=True
+                    ),
+                )
+                for i in range(len(rows)):
+                    (work / f"{i}.3mf").rename(folder / f"{i}.3mf")
+            result = dict(
+                baseline=baseline,
+                mode=mode,
+                rounds=rows,
+                manufacturing=False,
+                physical_print_verified=False,
+            )
+            if mode == "colors":
+                result["lowest_changes"] = min(
+                    range(2),
+                    key=lambda i: (
+                        len(rows[i]["warning"]),
+                        rows[i]["color_cost"]["changes"],
+                        rows[i]["time_s"],
+                    ),
+                )
+                result["motion"] = {
+                    k: motion[k]
+                    for k in ("samples", "collisions", "under_gap", "bearings")
+                }
+                result["gap_mm"] = value["design"]["goal"]["gap"]
+            C.dump(
+                folder / "result.json",
+                dict(result=result, digest=harness.digest(result)),
+            )
+            with lock(root):
+                if inspect(root, project, run_id)["baseline"] != baseline:
+                    raise ValueError("试算期间版本已改变，结果已丢弃")
+                folder.rename(target)
+        return result
+
+
+def prepared_bytes(root, project, run_id, baseline, index, digest):
+    value = inspect(root, project, run_id)
+    result = value["prepared"]
+    if (
+        not result
+        or value["baseline"] != baseline
+        or type(index) is not int
+        or not 0 <= index < len(result["rounds"])
+    ):
+        raise ValueError("试算版本已变化")
+    path = safe(_prepared_dir(project, baseline), f"{index}.3mf")
+    from hashlib import sha256
+
+    data = path.read_bytes()
+    if (
+        digest != result["rounds"][index]["audit"]["sliced_sha256"]
+        or sha256(data).hexdigest() != digest
+    ):
+        raise ValueError("下载工程与试算记录不一致")
+    return data
+
+
+def toolpath(root, project, run_id, baseline, source, index, plate, start=0):
     value = inspect(root, project, run_id)
     if baseline != value["baseline"] or type(index) is not int or index < 0:
         raise ValueError("请重新核对当前工程")
     if source == "comparison" and value["comparison"] and index < 2:
         row = value["comparison"]["rounds"][index]
         path = safe(_experiment(project, baseline), f"{index}.3mf")
+    elif (
+        source == "prepared"
+        and value["prepared"]
+        and index < len(value["prepared"]["rounds"])
+    ):
+        row = value["prepared"]["rounds"][index]
+        path = safe(_prepared_dir(project, baseline), f"{index}.3mf")
     elif source == "production" and index < len(value["slices"]):
         row = value["slices"][index]
         path = safe(load_run(project, run_id)[0], row["path"])
     else:
         raise ValueError("没有对应的切片记录")
-    rows = experiment.preview(path, row["audit"], plate)
+    files = row["audit"]["gcode_files"]
+    if type(plate) is not int or not 0 <= plate < len(files):
+        raise ValueError("未知盘号")
+    file = files[plate]
+    heights = file["printing_z_mm"]
+    if type(start) is not int or not 0 <= start < len(heights):
+        raise ValueError("未知沉积层")
+    page_size = 20 if file["positive_extrusion_moves"] > 250000 else len(heights)
+    rows = experiment.preview(
+        path, row["audit"], plate, heights=set(heights[start : start + page_size])
+    )
     if row.get("plate_to_model"):
         experiment.locate(rows, row["plate_to_model"])
     if inspect(root, project, run_id)["baseline"] != baseline:
         raise ValueError("预览期间版本已改变")
-    return dict(layers=rows, sha256=row["audit"]["sliced_sha256"])
+    return dict(
+        layers=rows,
+        start=start,
+        page_size=page_size,
+        total=len(heights),
+        sha256=row["audit"]["sliced_sha256"],
+    )
 
 
 def _snapshot(root, project, run_id):
@@ -162,9 +313,41 @@ def _snapshot(root, project, run_id):
     profile = screen = exe = None
     presets = {}
     warnings = []
+    mode = None
+    layout = None
+    assembly = (
+        pipe["stages"].get("orient", {}).get("kind") == "assembly"
+        and m["stages"]["orient"]["status"] == "done"
+    )
+    if assembly:
+        layout = preflight.assembly_layout(
+            project,
+            run_id,
+            separate=config(root).get("delivery_separate_plates") is True,
+        )
     try:
-        if path:
+        if path or layout:
             profile, presets, exe = preflight.settings(root)
+            if (
+                profile
+                and profile["executable"]
+                and (layout or (design and design["samples"]))
+            ):
+                if plates.templates(root, profile, presets):
+                    if layout:
+                        if (
+                            len(layout["plates"]) <= 2
+                            and layout["material"] == profile["material"]
+                        ):
+                            mode = "plates"
+                        else:
+                            warnings.append("分盘试算需相同耗材且不超过两盘。")
+                    else:
+                        mode = "colors"
+                else:
+                    warnings.append(
+                        "自动生成工程需要 template_machine.json 和 template_process.json。"
+                    )
     except (
         OSError,
         ValueError,
@@ -186,6 +369,8 @@ def _snapshot(root, project, run_id):
         )
         screen["preparation"] = preparation
     token = harness.digest(["diagnostics.v2", state["binding"], files, profile, screen])
+    if layout or mode:
+        token = harness.digest(["prepared.v1", token, layout, mode])
     cache = _cache(project, token)
     diagnostic = None
     if cache.is_file():
@@ -207,12 +392,6 @@ def _snapshot(root, project, run_id):
         for row in state["messages"]
         if row.get("print_feedback") and row["binding"]["run_id"] == run_id
     ]
-    layout = None
-    if (
-        pipe["stages"].get("orient", {}).get("kind") == "assembly"
-        and m["stages"]["orient"]["status"] == "done"
-    ):
-        layout = preflight.assembly_layout(project, run_id)
     production = []
     for name, cfg in pipe["stages"].items():
         if cfg.get("kind") != "bambu" or m["stages"][name]["status"] != "done":
@@ -259,6 +438,8 @@ def _snapshot(root, project, run_id):
         .get("status"),
         diagnostic=diagnostic,
         comparison=_comparison(project, token),
+        prepare_mode=mode,
+        prepared=_prepared(project, token, mode),
         can_diagnose=bool(
             screen and screen["up"] and profile and profile["executable"]
         ),
@@ -300,7 +481,9 @@ def diagnose(root, project, run_id, baseline, confirmed):
         return result
 
 
-def compare_slice(root, project, run_id, baseline, data, *, preview=False):
+def compare_slice(
+    root, project, run_id, baseline, data, *, preview=False, frame_only=False
+):
     """Inspect an operator-supplied slice without importing it or certifying its origin."""
     from importlib.util import find_spec
 
@@ -336,13 +519,15 @@ def compare_slice(root, project, run_id, baseline, data, *, preview=False):
             result = preflight.slice_summary(path)
             if len(result["plates"]) == 1:
                 result["color_cost"] = experiment.color_cost(path, result)
-                if preview:
+                if preview or frame_only:
                     import numpy as np
                     import trimesh
 
                     frame = experiment.model_frame(
                         path, trimesh.util.concatenate(list(parts.values())), np.eye(4)
                     )
+                    result["plate_to_model"] = frame
+                if preview:
                     result["layers"] = experiment.preview(path, result["audit"], 0)
                     experiment.locate(result["layers"], frame)
         except (TypeError, KeyError, IndexError, ExpatError, BadZipFile) as exc:
@@ -545,26 +730,16 @@ def trial_plan(root, project, state, token):
     )
 
 
-def plate_bytes(root, project, run_id, baseline, index):
-    from io import BytesIO
+def _placed(project, run_id, snapshot, index):
     from hashlib import sha256
+    from io import BytesIO
     from ..parts.assembly import libraries, solid
-    from ..parts.package import write_3mf
 
-    snapshot = inspect(root, project, run_id)
-    layout = snapshot["layout"]
-    if (
-        snapshot["baseline"] != baseline
-        or not layout
-        or type(index) is not int
-        or not 1 <= index <= len(layout["plates"])
-    ):
-        raise ValueError("排盘版本或盘号已变化")
     _, np, tm = libraries()
     hashes = {i["path"]: i["sha256"] for i in snapshot["files"]}
     run, _, _ = load_run(project, run_id)
     parts = {}
-    for i, part in enumerate(layout["plates"][index - 1], 1):
+    for i, part in enumerate(snapshot["layout"]["plates"][index - 1], 1):
         data = safe(run, part["path"]).read_bytes()
         if sha256(data).hexdigest() != hashes[part["path"]]:
             raise ValueError("排盘期间零件已变化")
@@ -577,6 +752,23 @@ def plate_bytes(root, project, run_id, baseline, index):
         ):
             raise ValueError("零件位置或尺寸与排盘计划不一致")
         parts[f"{i:02} {part['name']}"] = mesh
+    return parts
+
+
+def plate_bytes(root, project, run_id, baseline, index):
+    from io import BytesIO
+    from ..parts.package import write_3mf
+
+    snapshot = inspect(root, project, run_id)
+    layout = snapshot["layout"]
+    if (
+        snapshot["baseline"] != baseline
+        or not layout
+        or type(index) is not int
+        or not 1 <= index <= len(layout["plates"])
+    ):
+        raise ValueError("排盘版本或盘号已变化")
+    parts = _placed(project, run_id, snapshot, index)
     output = BytesIO()
     write_3mf(output, parts)
     if dialogue.conversation(project)["context_id"] != snapshot["context_id"]:
@@ -605,6 +797,8 @@ def command(args):
         )
     elif args.feedback:
         result = feedback(root, project, args.run, C.load(Path(args.feedback)))
+    elif args.prepare:
+        result = prepare(root, project, args.run, args.prepare, True)
     elif args.optimize:
         result = optimize(root, project, args.run, args.optimize, True)
     elif args.diagnose:
@@ -634,6 +828,11 @@ def register(sp):
         help="Compare a sliced multicolor assembly without importing it",
     )
     group.add_argument("--feedback", metavar="JSON")
+    group.add_argument(
+        "--prepare",
+        metavar="BASELINE",
+        help="Confirm a local plate or color slicing trial",
+    )
     group.add_argument(
         "--optimize",
         metavar="BASELINE",

@@ -108,6 +108,15 @@ def report(r,m):
     if grade == MANUFACTURING and not (checks.get('bambu_execution') and
             (checks.get('recolor_evidence') or (packages and checks.get('slice_evidence')))):
         issues.append('Manufacturing evidence is incomplete')
+    if grade == MANUFACTURING and not issues:
+        from ..core.delivery_policy import review_binding
+        approval = m['stages']['review']['approval']
+        # Older approvals remain subject to all existing provenance checks.
+        if 'delivery_binding' in approval:
+            if approval['delivery_binding'] != review_binding(m):
+                issues.append('Reviewed manufacturing artifacts or slice receipts changed')
+            else:
+                checks['delivery_binding'] = approval['delivery_binding']
     if not issues and m.get('status') != 'completed':
         issues.append('Run completion not committed; resume the Run before release')
     return result(grade)

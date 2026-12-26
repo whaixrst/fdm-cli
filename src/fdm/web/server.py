@@ -798,6 +798,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/design-external':
                 from ..core.harness import external
                 return self.send_json(external(project_path(root,q['project'])))
+            if path == '/api/delivery-prepared':
+                from ..core.delivery import prepared_bytes
+                index = int(q['index'])
+                data = prepared_bytes(root, project_path(root,q['project']), q['run'], q['baseline'], index, q['digest'])
+                return self.send_bytes(data, 'application/octet-stream', filename=f'diagnostic-{index+1}.3mf')
             if path == '/api/delivery-plate':
                 from ..core.delivery import plate_bytes
                 index = int(q['plate'])
@@ -1089,13 +1094,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/projects':
                 return self.send_json(create_web_project(root, data))
             project = project_path(root, data['project'])
-            if path in ('/api/delivery', '/api/delivery-diagnose', '/api/delivery-feedback', '/api/delivery-optimize', '/api/delivery-toolpath'):
+            if path in ('/api/delivery', '/api/delivery-diagnose', '/api/delivery-feedback', '/api/delivery-optimize', '/api/delivery-toolpath', '/api/delivery-prepare'):
                 from ..core import delivery
                 args = (root, project, data['run'])
+                if path == '/api/delivery-prepare':
+                    return self.send_json(delivery.prepare(*args, data['baseline'], data.get('confirmed')))
                 if path == '/api/delivery-optimize':
                     return self.send_json(delivery.optimize(*args, data['baseline'], data.get('confirmed')))
                 if path == '/api/delivery-toolpath':
-                    return self.send_json(delivery.toolpath(*args, data['baseline'], data['source'], data['index'], data['plate']))
+                    return self.send_json(delivery.toolpath(*args, data['baseline'], data['source'], data['index'], data['plate'], data.get('start',0)))
                 if path == '/api/delivery-diagnose':
                     return self.send_json(delivery.diagnose(*args, data['baseline'], data.get('confirmed')))
                 if path == '/api/delivery-feedback':

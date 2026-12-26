@@ -1641,7 +1641,17 @@ function setupCandidates(){
         (c.origin.base?"装配前外形投影":c.registered?"按原画幅投影":"居中按最长轴缩放")),host);
       if(c.origin.trace)card.append(node("p","hint",steps(c.origin.trace)));
       if(c.origin.base)card.append(node("p","","双孔底座 · 孔距 "+c.origin.base.pitch_mm+" mm · 孔径 "+c.origin.base.diameter_mm+" mm"));
-      if(c.origin.paint)card.append(node("p","","外观配色 · 未投影 "+c.origin.paint.unmapped+" 面采用首色。请核对实物耗材映射。"));
+      if(c.origin.paint){
+        const paint=c.origin.paint;
+        card.append(node("p","","外观配色 · 未投影 "+paint.unmapped+" 面采用首色。请核对实物耗材映射。"));
+        if(paint.missing_views?.length)card.append(node("p","hint","缺少视图 "+paint.missing_views.map(v=>SIDES[v]).join("、")));
+        for(const [view,r] of Object.entries(paint.views||{})){
+          card.append(node("p","hint",SIDES[view]+" · 偏色或缺失 "+r.mismatch_pixels+"/"+r.reference_pixels+" 像素，遮挡 "+r.occluded_faces+" 面"+
+            (r.mismatch_box?"，偏差框 "+r.mismatch_box.join(", "):"")));
+          for(const area of r.regions||[])card.append(node("p","hint",area.name+" · 色号 "+area.slot+" 覆盖 "+area.matched+"/"+area.total));
+        }
+      }
+      for(const r of c.origin.region_results||[])card.append(node("p","hint",SIDES[r.view]+" "+r.name+" · 重涂后覆盖 "+r.matched+"/"+r.total));
       if(c.origin.color_parent)card.append(node("p","",c.origin.summary));
       if(c.origin.parent)card.append(node("p","hint","基于 "+c.origin.parent.slice(0,8)+" 平滑顶部 "+c.origin.top_percent+
         "%，移动 "+c.origin.moved_vertices+" 个顶点，保护 "+c.origin.protected_triangles+" 个三角面。"));
@@ -1689,14 +1699,18 @@ function setupCandidates(){
     if(library!==self)return;
     if(plan.schema!=="fdm.visual.v1"||plan.context_id!==state.dialogue.context_id)throw new Error("请先刷新并重新规划。");
     const g=plan.goal;
-    const extra=g.palette?"外观色板 "+g.palette.join("、"):g.base?"底座（毫米） "+JSON.stringify(g.base):"仅生成几何";
+    const regions=(g.regions||[]).map(r=>SIDES[r.view]+"「"+r.name+"」范围 "+r.box.join(", ")+"，色号 "+r.slot+" 覆盖至少 "+(100*r.minimum)+"%");
+    const extra=g.palette?["外观色板 "+g.palette.join("、"),...regions].join("\n"):g.base?"底座（毫米） "+JSON.stringify(g.base):"仅生成几何";
     if(!window.confirm([g.views.map(v=>SIDES[v]).join("、")+" · 厚度 "+(g.depth*100).toFixed(1)+"%",
         "每个方向最低轮廓重合率 "+(100*g.min_iou).toFixed(1)+"%，未通过则按多视图重建一次。",
         extra,"只生成待选候选，保留当前版本。确认执行？"].join("\n"))){status.textContent="已取消";return;}
     const result=await post("/api/design-execute",{plan,confirmed:true});
     if(library!==self)return;
     if(result.status==="blocked"){
-      status.textContent=steps(result.trace)+"。"+(result.trace.at(-1).mount_failure||"仍未通过，请核对视图方向、缩放和对齐。");
+      const last=result.trace.at(-1);
+      const issues=last.paint?.failed_regions?.map(r=>SIDES[r.view]+"「"+r.name+"」"+
+        (r.total?"色号 "+r.slot+" 覆盖不足（"+r.matched+"/"+r.total+"）":"参考图中没有色号 "+r.slot+"，请核对选区和色板"));
+      status.textContent=steps(result.trace)+"。"+(last.mount_failure||issues?.join("、")||"仍未通过，请核对视图方向、缩放和对齐。");
       return;
     }
     await load([result.id]);

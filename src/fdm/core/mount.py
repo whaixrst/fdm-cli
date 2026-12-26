@@ -125,11 +125,14 @@ def modify(data, selected, text):
     if (
         not original.is_volume
         or original.body_count != 1
-        or not original.is_convex
-        or abs(original.volume - original.extents.prod()) > 0.001
+        or not original.is_watertight
+        or not np.all(
+            np.isclose(np.abs(original.face_normals[:, 1]), 0, atol=1e-6)
+            | np.isclose(np.abs(original.face_normals[:, 1]), 1, rtol=0, atol=1e-6)
+        )
         or np.abs(original.bounds).max() > 1000
     ):
-        raise ValueError("当前仅支持无材质、轴对齐的实心长方体")
+        raise ValueError("请使用单个封闭、沿 Y 轴直拉伸的无材质板件")
     top = np.where(original.face_normals[:, 1] > 0.99999)[0].tolist()
     if selected != top:
         raise ValueError("请只选择完整顶面，保留侧面与孔外底面")
@@ -145,9 +148,33 @@ def modify(data, selected, text):
     validate(spec)
     low, high = original.bounds[:, 1]
     center = original.bounds.mean(0)
-    thick = trimesh.creation.box([width, height + amount, depth]).apply_translation(
-        center + [0, amount / 2, 0]
+    ys = original.vertices[:, 1]
+    upper = np.isclose(ys, high, atol=1e-5, rtol=0)
+    if not np.all(upper | np.isclose(ys, low, atol=1e-5, rtol=0)):
+        raise ValueError("板件必须等厚，不能包含台阶或倒角")
+    thick = original.copy()
+    thick.vertices[upper, 1] += amount
+    added = original.area_faces[top].sum() * amount
+    if not thick.is_volume or not np.isclose(
+        thick.volume - original.volume, added, rtol=1e-5
+    ):
+        raise ValueError("顶面拉伸量或实体检查失败")
+    # Check the actual top perimeter, including inner loops, independently of hole spacing.
+    edges, counts = np.unique(
+        original.edges_sorted.reshape(-1, 3, 2)[top].reshape(-1, 2),
+        axis=0,
+        return_counts=True,
     )
+    a, b = original.vertices[edges[counts == 1]][:, :, [0, 2]].transpose(1, 0, 2)
+    line = b - a
+    for side in (-1, 1):
+        diff = center[[0, 2]] + [side * pitch / 2, 0] - a
+        t = np.clip((diff * line).sum(1) / (line * line).sum(1), 0, 1)
+        if (
+            np.linalg.norm(diff - line * t[:, None], axis=1).min()
+            < diameter / 2 + 1 - 1e-5
+        ):
+            raise ValueError("孔边与板件轮廓的间距不足 1 毫米")
     result, tools = drill(thick, spec, center, low, high + amount)
     with TemporaryDirectory() as tmp:
         v, f, actual = reread(Path(tmp), result, tools)

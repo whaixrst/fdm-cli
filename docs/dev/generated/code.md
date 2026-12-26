@@ -180,6 +180,8 @@
 - [src/fdm/core/log_policy.py](../../../src/fdm/core/log_policy.py) · `LogPolicy, LogPolicy.from_config, active_marker, mark_active, prune_directory, append_segment, rotate_process, log_directories, prune_command`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.diagnostics, fdm.core.locations, fdm.core.runtime`
 - [src/fdm/core/mechanical.py](../../../src/fdm/core/mechanical.py) · `vector, validate, contract, build, validate_report`
+- [src/fdm/core/mesh_edit.py](../../../src/fdm/core/mesh_edit.py) · `unpack, replace_geometry, verify_resources, displace`
+  - 导入 `fdm.validators.appearance`
 - [src/fdm/core/metrics.py](../../../src/fdm/core/metrics.py) · `_events, _label, summarize, metrics_command`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.log_policy`
 - [src/fdm/core/mount.py](../../../src/fdm/core/mount.py) · `validate, drill, reread, combine, modify, modified_size`
@@ -219,7 +221,7 @@
 - [src/fdm/core/solid_worker.py](../../../src/fdm/core/solid_worker.py) · `validate, build, main`
   - 导入 `fdm.core.capabilities, fdm.core.mechanical, fdm.core.planetary, fdm.validators.mechanical, fdm.validators.motion, fdm.validators.organizer`
 - [src/fdm/core/spatial.py](../../../src/fdm/core/spatial.py) · `model, diameter_change, paint_change, smooth_change, _candidate, preview, stage_mesh, apply`
-  - 导入 `fdm.adapters.recolor, fdm.adapters.silhouette, fdm.core.artifact, fdm.core.cad, fdm.core.capabilities, fdm.core.common, fdm.core.dialogue, fdm.core.execution, fdm.core.mount, fdm.core.project, fdm.core.runtime, fdm.core.selection, fdm.core.session, fdm.core.surface, fdm.core.visual_color, fdm.regions, fdm.validators.appearance`
+  - 导入 `fdm.adapters.recolor, fdm.core.artifact, fdm.core.cad, fdm.core.capabilities, fdm.core.common, fdm.core.dialogue, fdm.core.execution, fdm.core.mesh_edit, fdm.core.mount, fdm.core.project, fdm.core.runtime, fdm.core.selection, fdm.core.session, fdm.core.surface, fdm.core.visual_color, fdm.regions, fdm.validators.appearance`
 - [src/fdm/core/stage_transactions.py](../../../src/fdm/core/stage_transactions.py) · `_clear_outputs, _recover, _stage_entries, recover_transactions, pending_transactions, commit_stage`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.diagnostics, fdm.core.runtime`
 - [src/fdm/core/surface.py](../../../src/fdm/core/surface.py) · `surface_glb, paint_points`
@@ -229,10 +231,10 @@
   - 导入 `fdm.adapters.base, fdm.adapters.registry, fdm.core.artifact, fdm.core.common, fdm.core.delivery_policy, fdm.core.templates, fdm.slicing.package_receipt, fdm.slicing.provenance, fdm.validators.quality, fdm.validators.structure`
 - [src/fdm/core/versions.py](../../../src/fdm/core/versions.py) · `_directory, _inventory, _read, read_version, summary, save_version, list_versions, restore_version, fork_version, command, register`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.delivery_policy, fdm.core.project, fdm.core.runtime, fdm.core.session, fdm.core.stage_transactions, fdm.core.v3, fdm.validators.frozen_evidence, fdm.validators.structure`
-- [src/fdm/core/visual_color.py](../../../src/fdm/core/visual_color.py) · `validate, decode, project, revise`
-  - 导入 `fdm.adapters.silhouette, fdm.core.artifact, fdm.core.candidates, fdm.core.common, fdm.core.runtime, fdm.core.surface`
+- [src/fdm/core/visual_color.py](../../../src/fdm/core/visual_color.py) · `validate, decode, project, review_revision, revise`
+  - 导入 `fdm.adapters.silhouette, fdm.core.artifact, fdm.core.candidates, fdm.core.common, fdm.core.runtime, fdm.core.surface, fdm.validators.projection`
 - [src/fdm/core/visual_plan.py](../../../src/fdm/core/visual_plan.py) · `proposal, verify, failure, execute`
-  - 导入 `fdm.adapters.base, fdm.adapters.registry, fdm.adapters.silhouette, fdm.core.artifact, fdm.core.candidates, fdm.core.capabilities, fdm.core.common, fdm.core.dialogue, fdm.core.harness, fdm.core.mount, fdm.core.runtime, fdm.core.visual_color, fdm.validators.appearance`
+  - 导入 `fdm.adapters.base, fdm.adapters.registry, fdm.adapters.silhouette, fdm.core.artifact, fdm.core.candidates, fdm.core.capabilities, fdm.core.common, fdm.core.dialogue, fdm.core.harness, fdm.core.mount, fdm.core.runtime, fdm.core.visual_color, fdm.validators.appearance, fdm.validators.projection`
 - [src/fdm/core/workflow_commands.py](../../../src/fdm/core/workflow_commands.py) · `output, inspect, register, list_workflows, show, check, bind, add_commands`
   - 导入 `fdm.adapters.comfyui.compatibility, fdm.adapters.comfyui.registry, fdm.core.artifact, fdm.core.common, fdm.core.diagnostics, fdm.core.pipeline, fdm.core.runtime, fdm.core.v3`
 - [src/fdm/core/workspace.py](../../../src/fdm/core/workspace.py) · `init, doctor`
@@ -296,6 +298,8 @@
 - [src/fdm/validators/motion.py](../../../src/fdm/validators/motion.py) · `read_parts, measure, validate_report`
   - 导入 `fdm.core.carrier, fdm.core.planetary`
 - [src/fdm/validators/organizer.py](../../../src/fdm/validators/organizer.py) · `measure`
+- [src/fdm/validators/projection.py](../../../src/fdm/validators/projection.py) · `frontmost, validate_regions, evaluate`
+  - 导入 `fdm.adapters.silhouette`
 - [src/fdm/validators/quality.py](../../../src/fdm/validators/quality.py) · `QualityGate, QualityGate.validate, QualityGate.evaluate, MinBytesGate, MinBytesGate.validate, MinBytesGate.evaluate, StructureGate, StructureGate.validate, StructureGate.evaluate, JsonEqualsGate, JsonEqualsGate.validate, JsonEqualsGate.evaluate, PartsManifestGate, PartsManifestGate.validate, PartsManifestGate.evaluate, validate_gate, evaluate_gate`
   - 导入 `fdm.parts.contracts, fdm.validators.structure`
 - [src/fdm/validators/structure.py](../../../src/fdm/validators/structure.py) · `check_file, check_stage`
@@ -558,6 +562,8 @@
   - `Spatial.test_spatial_paint`
   - `Spatial.test_spatial_smoothing`
   - `Spatial.test_plate_holes`
+  - `Spatial.test_textured_curve_preserves_uv`
+  - `Spatial.test_round_plate_and_curve`
 - [tests/test_stage_transactions.py](../../../tests/test_stage_transactions.py)
   - `StageTransactions.test_failed_second_copy_has_no_visible_files_and_can_retry`
   - `StageTransactions.test_retry_after_directory_rename_before_manifest_is_idempotent`
@@ -581,11 +587,13 @@
   - `Versions.test_tampered_snapshot_never_selected_or_overwritten`
   - `Versions.test_v2_checkpoint`
 - [tests/test_visual_plan.py](../../../tests/test_visual_plan.py)
+  - `VisualPlan.test_named_color_gate`
   - `VisualPlan.test_visual_stale`
   - `VisualPlan.test_visual_retry`
   - `VisualPlan.test_visual_blocked`
   - `VisualPlan.test_visual_paint_and_selected_revision`
   - `VisualPlan.test_hybrid_base`
+  - `VisualPlan.test_hidden_face_not_painted`
 - [tests/test_web_dashboard.py](../../../tests/test_web_dashboard.py)
   - `PNGValidation.test_valid_png_dimensions`
   - `PNGValidation.test_bad_signature_size_crc_and_trailing_data`

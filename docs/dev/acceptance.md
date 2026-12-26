@@ -70,3 +70,11 @@ S0 基线 c3b36ec 上的 S1 工作区，macOS、CadQuery 2.6.1、独立临时工
 ### R006 C5 混合外形与安装底座
 
 同 R003 工作区和合成外形。外部 Agent 指定画幅 100 mm、底座 92 × 57 × 5 mm、孔径 4 mm。孔距 40 mm 时因两孔与外观投影冲突而阻断，重提 78 mm 孔距并重新确认后得到候选 057d41305c19。连接交集约 208.917 mm³，双孔通畅、实体连通、外观未被切除。Chrome 查看了底座及候选。复现见 `tests/test_visual_plan.py::test_hybrid_base`。此范围只覆盖几何连接，实际安装和强度未验。
+
+### R007 C1 指定区域配色和 C4 贴图保护
+
+基线 0adffb4。使用合成双视图、真实 Chrome 和本地 Web，未批准版本或下发打印。`tests/test_visual_plan.py::test_hidden_face_not_painted` 用重叠面验证仅前层取色。`tests/test_visual_plan.py::test_named_color_gate` 验证无目标像素时两轮失败且无候选，改色破坏原要求时拒绝。
+
+Chrome 加载 Agent 计划，正面顶部框 [39,15,56,28]，最低覆盖率 80%。全白参考指定黑色被拦截，另提白色计划验证正常路径。正面拉伸左侧 IoU 47.0%，重建后正面 98.9%、左侧 96.5%，目标白色覆盖 221/221。候选 79d81681 共 33716 面，其中 18876 面无投影采用首色，缺背面和右侧参考。变更目标仅用于测试另一条路径，不能计作原目标错色修复。花花真实图、关键语义、用户外观验收、打印槽位与多色工程均未验。
+
+`tests/test_spatial.py::test_textured_curve_preserves_uv` 手动导入内嵌贴图球体，预览法线外移 1%，另做平滑子版本。回读面序、保护顶点、UV 与贴图像素一致。`tests/test_spatial.py::test_round_plate_and_curve` 拒绝缺面选区，直径 100 mm 圆板厚度由 6 增至 7 mm，开孔直径 4 mm、孔距 60 mm。仅覆盖同拓扑贴图保护与无材质等厚板改造，未验证带贴图开孔或任意曲面自交。

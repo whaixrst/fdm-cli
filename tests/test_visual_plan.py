@@ -20,6 +20,43 @@ class VisualPlan(TestCase):
     def execute(self, p, confirmed=True):
         return harness.execute(self.root, self.ident, p, confirmed)
 
+    def test_named_color_gate(self):
+        region = dict(
+            view="front", name="顶部", box=[39, 15, 56, 28], slot=2, minimum=0.8
+        )
+        options = dict(palette=["#FFFFFF", "#000000"], regions=[region], min_iou=0.01)
+        with self.assertRaises(ValueError):
+            self.plan(**dict(options, regions=[dict(region, view="back")]))
+        result = self.execute(self.plan(**options))
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(len(result["trace"]), 2)
+        for step in result["trace"]:
+            self.assertEqual(step["paint"]["failed_regions"][0]["total"], 0)
+        self.assertEqual(candidates.inventory(self.project), [])
+        region["slot"] = 1
+        result = self.execute(self.plan(**options))
+        self.assertEqual(result["status"], "candidate")
+        self.assertTrue(result["paint"]["views"]["front"]["regions"][0]["passed"])
+        self.assertEqual(result["paint"]["missing_views"], ["back", "right"])
+        from fdm.core.visual_color import review_revision
+        from fdm.core.surface import surface_glb
+
+        run = create_run(self.root, self.ident, candidate_id=result["id"])
+        _, _, source, data = load_surface(self.project, run.name)
+        self.assertTrue(
+            review_revision(self.project, run.name, data, source.read_bytes())[
+                "region_results"
+            ][0]["passed"]
+        )
+        points = data["vertices"][data["faces"]].reshape(-1, 3)
+        with self.assertRaisesRegex(ValueError, "覆盖率不足"):
+            review_revision(
+                self.project,
+                run.name,
+                data,
+                surface_glb(points, options["palette"], [1] * len(data["faces"])),
+            )
+
     def test_visual_stale(self):
         p = self.plan()
         with self.assertRaises(ValueError):
@@ -137,3 +174,28 @@ class VisualPlan(TestCase):
             pipe["stages"]["analyze"]["manufacturability"]["target_max_dimension_mm"],
             result["base"]["size_mm"],
         )
+
+    def test_hidden_face_not_painted(self):
+        import numpy as np
+        from PIL import Image
+        from fdm.core import visual_color
+        from fdm.validators.appearance import read_mesh
+
+        folder = self.root / "trial"
+        (folder / "inputs/original").mkdir(parents=True)
+        Image.new("RGBA", (96, 96), "black").save(folder / "inputs/original/front.png")
+        front = np.array(
+            [[-0.2, -0.2, 0.1], [0.2, -0.2, 0.1], [0, 0.2, 0.1]], dtype="<f4"
+        )
+        vertices = np.vstack((front, front - [0, 0, 0.2])).astype("<f4")
+        faces = np.arange(6).reshape(2, 3)
+        palette = ["#FFFFFF", "#000000"]
+        info = visual_color.project(folder, ["front"], vertices, faces, palette)
+        v, f = read_mesh(folder / "source.glb")
+        slots = visual_color.decode(
+            (folder / "source.glb").read_bytes(), v[f].reshape(-1, 3), palette
+        )
+        self.assertEqual(slots.tolist(), [1, 0])
+        self.assertEqual(info["unmapped"], 1)
+        self.assertEqual(info["views"]["front"]["occluded_faces"], 1)
+        self.assertIn("back", info["missing_views"])

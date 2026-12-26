@@ -145,23 +145,31 @@ def paint_change(source, meta, data, faces, text):
 
 def smooth_change(source, data, faces, text):
     from ..validators.appearance import smooth_vertices, read_mesh
-    from ..adapters.silhouette import save_mesh
+    from .mesh_edit import replace_geometry, verify_resources, displace
     import numpy as np
 
-    if not text.startswith("每单位") and not re.fullmatch(
-        r"(?:请)?(?:把|将)?(?:这里|选区|这部分)?(?:再|局部)?平滑(?:一下|一点)?", text
+    offset = re.fullmatch(
+        r"(?:这里|选区)?沿法线(外移|内移)([0-9]+(?:\.[0-9]+)?)%", text
+    )
+    if (
+        not offset
+        and not text.startswith("每单位")
+        and not re.fullmatch(
+            r"(?:请)?(?:把|将)?(?:这里|选区|这部分)?(?:再|局部)?平滑(?:一下|一点)?",
+            text,
+        )
     ):
         raise ValueError("当前网格支持「这里平滑一点」。请圈选包含内部顶点的区域。")
     raw = source.read_bytes()
     doc = json.loads(raw[20 : 20 + int.from_bytes(raw[12:16], "little")])
-    if (
+    if text.startswith("每单位") and (
         len(doc["meshes"]) != 1
         or len(doc["meshes"][0]["primitives"]) != 1
         or doc.get("materials")
         or sum("mesh" in n for n in doc["nodes"]) != 1
         or set(doc["meshes"][0]["primitives"][0]["attributes"]) - {"POSITION", "NORMAL"}
     ):
-        raise ValueError("为保护材质与装配，目前仅支持无材质的单网格 GLB 平滑")
+        raise ValueError("加厚开孔会改变拓扑，仅支持无材质单网格")
     if text.startswith("每单位"):
         from .mount import modify
         from .capabilities import invoke
@@ -176,10 +184,16 @@ def smooth_change(source, data, faces, text):
     edges = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)
     edges, counts = np.unique(edges, axis=0, return_counts=True)
     movable[edges[counts != 2].ravel()] = False
-    updated, _, report = smooth_vertices(v, f, movable, f[keep])
+    if offset:
+        amount = float(offset[2]) / 100 * (1 if offset[1] == "外移" else -1)
+        updated = displace(v, f, movable, amount)
+        detail = f"沿法线{offset[1]}最长边的 {offset[2]}%"
+    else:
+        updated, _, report = smooth_vertices(v, f, movable, f[keep])
+        detail = f"平滑 {report['moved_vertices']} 个内部顶点"
     with TemporaryDirectory() as folder:
         path = Path(folder) / "source.glb"
-        save_mesh(path, updated, f)
+        path.write_bytes(replace_geometry(raw, v, f, updated))
         actual, indices = read_mesh(path)
         if (
             not np.array_equal(f, indices)
@@ -188,7 +202,8 @@ def smooth_change(source, data, faces, text):
         ):
             raise ValueError("输出网格或保护区复测未通过")
         mesh = path.read_bytes()
-    summary = f"平滑 {report['moved_vertices']} 个内部顶点 · {len(f[keep])} 个保护面位置复测不变"
+        verify_resources(raw, mesh)
+    summary = f"{detail} · {int(keep.sum())} 个保护面位置不变，保留原材质与纹理资源"
     return mesh, summary, geometry_surface(updated, f)
 
 
@@ -266,7 +281,10 @@ def _candidate(project, token):
             raise ValueError("修改后的最长边与打印尺寸设置不符，请先核对缩放")
         receipt["topology_changed"] = True
     if meta["kind"] == "mesh" and "slots" in data:
+        from .visual_color import review_revision
+
         receipt["face_color"] = True
+        receipt["review"] = review_revision(project, meta["run"], data, change)
     if dialogue.conversation(project)["context_id"] != token:
         raise ValueError("生成候选时设计发生变化，请重新选择")
     return receipt, change, glb
@@ -370,6 +388,7 @@ def apply(workspace, ident, request):
                     receipt["source"],
                     change,
                     receipt["summary"],
+                    receipt["review"],
                 )
             )
         else:

@@ -8,6 +8,10 @@
 | --- | --- | --- |
 | [多视图失败重建与复测](flows/visual-design.md) | `core/visual_plan.py::execute` | `tests/test_visual_plan.py::test_visual_retry` |
 | [参考变化与计划失效](flows/visual-design.md) | `core/visual_plan.py::verify` | `tests/test_visual_plan.py::test_visual_stale` |
+| [投影遮挡](flows/visual-design.md) | `validators/projection.py::frontmost` | `tests/test_visual_plan.py::test_hidden_face_not_painted` |
+| [指定区域配色验收](flows/visual-design.md) | `validators/projection.py::evaluate` | `tests/test_visual_plan.py::test_named_color_gate` |
+| [保留贴图的曲面修改](flows/visual-design.md) | `core/mesh_edit.py::replace_geometry` | `tests/test_spatial.py::test_textured_curve_preserves_uv` |
+| [等厚板轮廓和曲面偏移](flows/visual-design.md) | `core/mesh_edit.py::displace` | `tests/test_spatial.py::test_round_plate_and_curve` |
 | [候选面色和选区重涂](flows/visual-design.md) | `core/visual_color.py::project` | `tests/test_visual_plan.py::test_visual_paint_and_selected_revision` |
 | [外观与安装底座合并](flows/visual-design.md) | `core/mount.py::combine` | `tests/test_visual_plan.py::test_hybrid_base` |
 | [选平板顶面加厚开孔](flows/visual-design.md) | `core/mount.py::modify` | `tests/test_spatial.py::test_plate_holes` |

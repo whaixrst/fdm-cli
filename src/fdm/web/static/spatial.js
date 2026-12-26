@@ -154,7 +154,7 @@ const studio = (() => {
       bar.append(s.compareParent);
     }
     $("#messageText").placeholder=s.meta.colors?"圈选后选择色块或输入改色要求":s.meta.parts?"选择零件后，输入改色要求":{cad:"选中内壁后，输入「直径增加0.3毫米」",
-      mesh:"圈选区域后，输入「这里平滑一点」",paint:"圈选后，输入「这里改成蓝色」"}[s.meta.kind];
+      mesh:"圈选后，输入「这里平滑一点」或「这里沿法线外移1%」",paint:"圈选后，输入「这里改成蓝色」"}[s.meta.kind];
     const ink=node("canvas","studio-ink");stage.append(ink);
     const pen=ink.getContext("2d",{willReadFrequently:true});
     let points=[],pointer=null;

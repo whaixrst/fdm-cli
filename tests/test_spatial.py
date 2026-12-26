@@ -271,3 +271,85 @@ class Spatial(TestCase):
         self.assertTrue(actual.is_volume)
         self.assertEqual(actual.euler_number,-2)
         self.assertAlmostEqual(actual.extents[1],7)
+
+    @skipUnless(
+        all(find_spec(x) for x in ("trimesh", "skimage", "PIL")), "needs reference"
+    )
+    def test_textured_curve_preserves_uv(self):
+        import trimesh
+        import numpy as np
+        from PIL import Image
+        from fdm.validators.appearance import read_mesh
+
+        mesh = trimesh.creation.icosphere(subdivisions=2, radius=20)
+        mesh.visual = trimesh.visual.TextureVisuals(
+            uv=mesh.vertices[:, :2] / 42 + 0.5, image=Image.new("RGB", (8, 8), "red")
+        )
+        source = Path("source.glb")
+        mesh.export(source, include_normals=True)
+        self.cmd("new", "curve", "--text-kind", "art", "--brief", "保留贴图")
+        self.ident = "misc/curve"
+        self.runs = self.runs.parents[1] / "curve/runs"
+        self.cmd("new-run", self.ident)
+        parent = next(self.runs.iterdir())
+        self.cmd("import", self.ident, "--run", parent.name, "generate", str(source))
+        v, f = read_mesh(source)
+        mask = (v[f, 1] > 2).all(axis=1)
+        ids = np.where(mask)[0].tolist()
+        model = spatial.model(self.runs.parent, parent.name)
+        token = self.attach(model, ids, "这里沿法线外移1%")
+        self.assertIn("外移", spatial.preview(self.runs.parent, token)["summary"])
+        token = self.attach(model, ids, "这里平滑一点")
+        preview = spatial.preview(self.runs.parent, token)
+        child = spatial.apply(
+            Path.cwd(),
+            self.ident,
+            dict(
+                context_id=token,
+                confirmed=True,
+                proposal=preview["id"],
+                request_id=uuid4().hex,
+            ),
+        )
+        path = self.runs / child / "generate/source.glb"
+        updated, indices = read_mesh(path)
+        np.testing.assert_array_equal(f, indices)
+        np.testing.assert_array_equal(v[f[~mask]], updated[f[~mask]])
+        self.assertTrue((v != updated).any())
+        a, b = [trimesh.load(p, force="mesh", process=False) for p in (source, path)]
+        np.testing.assert_array_equal(a.visual.uv, b.visual.uv)
+        np.testing.assert_array_equal(
+            np.array(a.visual.material.baseColorTexture),
+            np.array(b.visual.material.baseColorTexture),
+        )
+
+    @skipUnless(
+        all(find_spec(x) for x in ("manifold3d", "trimesh", "skimage", "PIL")),
+        "needs assembly",
+    )
+    def test_round_plate_and_curve(self):
+        import numpy as np
+        import trimesh
+        from fdm.core.mount import modify
+        from fdm.core.mesh_edit import displace
+
+        disk = trimesh.creation.cylinder(radius=50, height=6, sections=64)
+        disk.apply_transform(
+            trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0])
+        )
+        top = np.where(disk.face_normals[:, 1] > 0.99999)[0].tolist()
+        data = dict(vertices=disk.vertices.astype("<f4"), faces=disk.faces)
+        instruction = "每单位1毫米，顶部加厚1毫米，开两个直径4毫米的通孔，孔距60毫米"
+        with self.assertRaises(ValueError):
+            modify(data, top[:-1], instruction)
+        result, _, _ = modify(data, top, instruction)
+        import io
+
+        new = trimesh.load(io.BytesIO(result), file_type="glb", force="mesh")
+        self.assertEqual(new.euler_number, -2)
+        np.testing.assert_allclose(new.extents, [100, 7, 100], atol=1e-4)
+        sphere = trimesh.creation.icosphere(subdivisions=2)
+        movable = sphere.vertices[:, 1] > 0.7
+        updated = displace(sphere.vertices, sphere.faces, movable, 0.01)
+        np.testing.assert_array_equal(updated[~movable], sphere.vertices[~movable])
+        self.assertTrue((np.linalg.norm(updated[movable], axis=1) > 1).all())

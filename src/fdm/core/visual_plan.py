@@ -28,13 +28,16 @@ def proposal(project, params):
         from .visual_color import validate
 
         validate(params["palette"])
-    if set(params) - {"palette", "base"} != {"views", "depth", "min_iou"}:
+    if set(params) - {"palette", "base", "regions"} != {"views", "depth", "min_iou"}:
         raise ValueError("请指定参考方向、初稿厚度比例和各视图最低轮廓重合率")
     if not isinstance(params["views"], list) or not all(
         isinstance(v, str) for v in params["views"]
     ):
         raise ValueError("参考方向无效")
     views = sorted(check_views(params["views"]))
+    from ..validators.projection import validate_regions
+
+    validate_regions(params.get("regions", []), views, params.get("palette"))
     design = C.load(safe(project, "design.json"))
     if (
         design["route"] != "reconstruction"
@@ -67,6 +70,7 @@ def proposal(project, params):
             else []
         ),
         checks=["per_view_iou", "human_review"]
+        + (["region_coverage"] if params.get("regions") else [])
         + (
             ["face_colors"]
             if "palette" in params
@@ -149,6 +153,7 @@ def execute(root, project, plan):
                 raise ValueError("参考图内容已变化")
         refs = masks(inputs, views)
         trace = []
+        paint = None
         for engine in ("extrude", "hull"):
             options = dict(operation=engine, views=views)
             if engine == "extrude":
@@ -174,6 +179,25 @@ def execute(root, project, plan):
                     source_sha256=sha(folder / "source.glb"),
                 )
             )
+            if not failed and "palette" in goal:
+                from .visual_color import project as color
+
+                paint = capabilities.invoke(
+                    "visual.color",
+                    "design",
+                    lambda: color(
+                        folder,
+                        views,
+                        vertices,
+                        faces,
+                        goal["palette"],
+                        goal.get("regions", []),
+                    ),
+                )
+                read_mesh(folder / "source.glb")
+                trace[-1]["paint"] = paint
+                if paint["failed_regions"]:
+                    failed = True
             if not failed:
                 break
         mount = None
@@ -192,16 +216,6 @@ def execute(root, project, plan):
             if mount:
                 quality["triangles"] = len(read_mesh(folder / "source.glb")[1])
                 quality["projection"] = "appearance_before_mount"
-        paint = None
-        if not failed and "palette" in goal:
-            from .visual_color import project as color
-
-            paint = capabilities.invoke(
-                "visual.color",
-                "design",
-                lambda: color(folder, views, vertices, faces, goal["palette"]),
-            )
-            read_mesh(folder / "source.glb")
         with lock(root):
             verify_plan(project, plan)
             if time.monotonic() > deadline:

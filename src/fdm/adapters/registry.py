@@ -13,6 +13,7 @@ from .dfam import DFAMAdapter
 from .parts import PartsAdapter
 from .slicer_audit import SlicerAuditAdapter
 from .recolor import RecolorAdapter
+from ..core.capabilities import invoke
 from ..core.runtime import config, ctx, expand
 from ..core.diagnostics import event, stage_scope
 
@@ -34,10 +35,8 @@ def run_adapter(w,p,r,m,s,c):
         started = time.monotonic()
         outcome = 'interrupted'
         try:
-            if resume:
-                adapter.resume(context)
-            else:
-                adapter.execute(context)
+            method = adapter.resume if resume else adapter.execute
+            invoke(options['kind'], 'pipeline', lambda: method(context))
             outcome = 'completed'
         except Exception:
             outcome = 'failed'

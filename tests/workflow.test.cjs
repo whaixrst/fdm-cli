@@ -174,3 +174,15 @@ test('trial report preserves signed gaps and server totals for mixed orientation
   assert.equal(gaps[0][2].measured,-0.1);
   assert.equal(gaps[1][2].measured,0);
 });
+
+test("gear comparisons report measured gaps and refuse incomplete evidence",()=>{
+  const record=gap=>({plan:{schema:"fdm.planetary.v1",goal:{gap:0.3,carrier:true}},
+    trace:[{failed:[],samples:360,collisions:0,under_gap:0,bearings:{
+      ring:{gap_mm:gap},sun:{gap_mm:0.42},planet0:{gap_mm:0.41},planet1:{gap_mm:0.43},planet2:{gap_mm:0.44}}}]});
+  assert.match(context.gearComparison(record(.34),record(.38)),/0.340 → 0.380 mm/);
+  const missing=record(.34);
+  delete missing.trace[0].bearings.sun;
+  assert.throws(()=>context.gearComparison(missing,record(.38)),/间隙/);
+  assert.throws(()=>context.gearComparison(record(.34),record(null)),/间隙/);
+  assert.throws(()=>context.gearComparison({},record(.34)),/证据/);
+});

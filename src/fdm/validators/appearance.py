@@ -73,6 +73,10 @@ def compare(folder, vertices, faces, refs, *, registered):
         result[name] = {'iou': round(float(overlap.sum()/(projected | ref).sum()), 5),
                         'missing_pixels': int((ref & ~projected).sum()),
                         'extra_pixels': int((projected & ~ref).sum())}
+        for kind, pixels in (("missing", ref & ~projected), ("extra", projected & ~ref)):
+            y, x = np.where(pixels)
+            if len(x):
+                result[name][kind+"_box"] = [int(x.min()), int(y.min()), int(x.max()+1), int(y.max()+1)]
         diff = np.full((SIZE, SIZE, 3), 242, dtype=np.uint8)
         diff[ref] = [215, 76, 58]
         diff[projected] = [18, 145, 158]
@@ -93,6 +97,11 @@ def smooth(vertices, faces, percent):
     protected = faces[(y[faces] < cut).any(axis=1)]
     movable = y >= cut
     movable[protected.ravel()] = False
+    return smooth_vertices(vertices, faces, movable, protected, top_percent=percent)
+
+
+def smooth_vertices(vertices, faces, movable, protected, **details):
+    import numpy as np
     if not len(protected) or not movable.any():
         raise ValueError('选区没有可安全调整的内部顶点')
     edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
@@ -114,5 +123,5 @@ def smooth(vertices, faces, percent):
     changed = int((updated != vertices).any(axis=1).sum())
     if not changed:
         raise ValueError('选区未发生变化')
-    return updated, protected, dict(top_percent=percent, moved_vertices=changed,
+    return updated, protected, dict(**details, moved_vertices=changed,
                                     protected_triangles=len(protected))

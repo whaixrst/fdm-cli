@@ -122,6 +122,8 @@ def project_update(fn, *args, **kwargs):
 def select_run(project, run_id):
     read_run(project, run_id)
     state = ensure(project, persist=False)
+    if state['active_run'] != run_id:
+        state['run_revision'] = state.get('run_revision', 0) + 1
     state['active_run'] = run_id
     state['updated_at'] = now()
     C.dump(paths(project)[1], state)
@@ -171,12 +173,24 @@ def view(project, *, root=None, summary=False):
     result['notes'] = [{'at': h['at'], 'text': h['text']}
                        for h in history if h.get('type') == 'note' and 'text' in h and 'at' in h][-20:]
     result['history_count'] = len(history)
+    manifest, pipe = {}, {}
+    design = C.load(safe(project, 'design.json'))
     if state['active_run']:
         # Explicit selection can point outside the recent Web window.
         try:
             run, manifest, pipe = load_run(project, state['active_run'], verify_inputs=not summary)
+            design = C.load(safe(run, 'design.snapshot.json'))
+            if manifest.get('spatial_edit'):
+                edit = manifest['spatial_edit']
+                result['spatial_edit'] = {k: edit[k] for k in ('parent', 'summary', 'kind', 'source')}
+                for key in ('comparison', 'topology_changed', 'tool'):
+                    if key in edit:
+                        result['spatial_edit'][key] = edit[key]
+                result['spatial_edit']['verified'] = manifest.get('edit_verified') is True
             if manifest.get('assembly_base'):
                 result['assembly'] = C.load(run / 'design.snapshot.json')['assembly']
+            if manifest.get('agent_design'):
+                result['agent_design'] = manifest['agent_design']['id']
             if manifest.get('candidate_id'):
                 result['candidate_id'] = manifest['candidate_id']
             if (manifest.get('change_set') or {}).get('operation') == 'cad':
@@ -200,6 +214,8 @@ def view(project, *, root=None, summary=False):
                                   'current_stage': None, 'stages': [], 'analysis': None, 'plan': None}
             result['next'] = {'action': 'cad_unavailable', 'requires_human': True,
                               'reason': '请核对变径转接头六项毫米尺寸与 CadQuery 安装情况，可用 fdm cad 预览。'}
+            from .capabilities import guidance
+            result['guidance'] = guidance(design, result, manifest, pipe)
             return result
         try:
             pipe = pipeline(root if root is not None else C.workspace(), project, design['route'])
@@ -218,6 +234,9 @@ def view(project, *, root=None, summary=False):
                               'run_dir': '(not created)', 'log_dir': '(not created)'}
         result['next'] = {'action': 'create_run', 'requires_human': False,
                           'reason': 'fdm session ' + state['project'] + ' --new-run'}
+        if design.get('text_kind') in ('organizer','planetary','mechanical'):
+            result['next'] = {'action': 'plan_design', 'requires_human': True,
+                              'reason': 'fdm harness ' + state['project'] + ' --plan params.json'}
         if design.get('text_kind') == 'engineering':
             result['next'] = {'action': 'configure_cad', 'requires_human': True,
                               'reason': 'fdm cad ' + state['project'] + ' --create'}
@@ -226,6 +245,8 @@ def view(project, *, root=None, summary=False):
                               'current_stage': None, 'stages': [], 'analysis': None, 'plan': None}
         result['next'] = {'action': 'inspect_invalid_evidence', 'requires_human': True,
                           'reason': problems[-1]}
+    from .capabilities import guidance
+    result['guidance'] = guidance(design, result, manifest, pipe)
     if problems:
         result['warnings'] = problems
     return result

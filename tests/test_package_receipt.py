@@ -112,9 +112,40 @@ class PackageReceipt(TestCase):
         self.fixture.cmd('release', *self.flags, '--version', 'v1.0', '--include-evidence')
         dest = self.fixture.project/'releases/v1.0'
         self.assertEqual(json.loads(self.fixture.cmd('verify-release', str(dest)))['validation_grade'], 'manufacturing_evidence')
+        saved = C.load(dest/'manifest.json')
+        binding = saved['stages']['review']['approval']['delivery_binding']
+        self.assertEqual(binding, result['checks']['delivery_binding'])
+        self.assertIn('manufacture', binding['artifacts'])
+        self.assertIn('package', binding['artifacts'])
+        self.assertTrue(binding['executions'])
+        binding['run'] = 'wrong'
+        C.dump(dest/'manifest.json', saved)
+        self.assertFalse(report(dest, saved)['ok'])
+        self.fixture.cmd('verify-release', str(dest), fail=True)
+        binding['run'] = saved['id']
+        C.dump(dest/'manifest.json', saved)
         original = C.load(dest/'release.json')
         C.dump(dest/'release.json', {**original, 'physical_print_verified': True})
         self.fixture.cmd('verify-release', str(dest), fail=True)
+
+    def test_final_review_rechecks_manufacturing_chain_before_save(self):
+        self.approve_package(self.draft())
+        def fake_engine(argv, *_):
+            make_3mf(Path(argv[-2]))
+        with patch('fdm.adapters.bambu.adapter.log_command', side_effect=fake_engine):
+            self.fixture.cmd('resume', *self.flags, '--until', 'slice-audit')
+        review = self.fixture.root/'review.md'
+        review.write_text('Synthetic fixture only')
+        self.fixture.cmd('import', *self.flags, 'review', str(review))
+        path = self.run/'manifest.json'
+        manifest = C.load(path)
+        stage = next(r for r in manifest['stages'].values() if r.get('slicer_receipt'))
+        stage['slicer_receipt']['input']['sha256'] = '0'*64
+        C.dump(path, manifest)
+        before = sha(path)
+        self.fixture.cmd('approve', *self.flags, 'review', '--by', 'fixture', '--note', 'test only', fail=True)
+        self.assertEqual(sha(path), before)
+        self.assertEqual(C.load(path)['stages']['review']['status'], 'awaiting_review')
 
     def test_changed_project_rejected_before_approval(self):
         receipt = self.draft()

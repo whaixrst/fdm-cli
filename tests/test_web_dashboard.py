@@ -102,6 +102,58 @@ class WebDashboard(unittest.TestCase):
                                      content_type='application/json', **kwargs)
         return code, json.loads(body)
 
+    def test_delivery_requires_current_run_and_confirmation(self):
+        project='panda/huahua'
+        self.post_json('/api/new-run', {'project':project})
+        active=json.loads(self.request('/api/session?project=panda%2Fhuahua')[1])['session']['active_run']
+        data=dict(project=project,run=active)
+        self.assertEqual(self.request('/delivery.js')[0],200)
+        self.assertEqual(self.post_json('/api/delivery',data,token=False)[0],403)
+        code,value=self.post_json('/api/delivery',data)
+        self.assertEqual(code,200,value)
+        self.assertFalse(value['manufacturing'])
+        self.assertFalse(value['physical_print_verified'])
+        self.assertEqual(self.post_json('/api/delivery-diagnose',dict(data,baseline=value['baseline']))[0],400)
+        self.assertEqual(self.post_json('/api/delivery-optimize',dict(data,baseline=value['baseline']))[0],400)
+        self.assertEqual(self.post_json('/api/delivery-toolpath',dict(data,baseline=value['baseline'],source='comparison',index=0,plate=0))[0],400)
+        self.assertEqual(self.post_json('/api/delivery-production-draft',dict(data,baseline=value['baseline']))[0],400)
+        self.assertEqual(self.post_json('/api/delivery-production-draft',dict(data,baseline=value['baseline'],confirmed=True))[0],400)
+        self.assertEqual(self.post_json('/api/delivery-risk',data,token=False)[0],403)
+        self.assertEqual(self.post_json('/api/delivery-risk',dict(data,risk={}))[0],400)
+        self.assertEqual(self.post_json('/api/delivery-feedback',dict(data,feedback={}))[0],400)
+        self.post_json('/api/new-run', {'project':project})
+        self.assertEqual(self.post_json('/api/delivery',data)[0],400)
+
+    def test_mechanical_plan_confirmation(self):
+        from test_mechanical import sample
+        code, created = self.post_json('/api/projects', dict(route='text', title='Test', name='joint',
+            text_kind='mechanical', brief='旋转零件'))
+        self.assertEqual(code, 200)
+        ident = created['project']
+        code, plan = self.post_json('/api/design-plan', dict(project=ident, params=sample()))
+        self.assertEqual(code, 200)
+        self.assertEqual(plan['actions'], ['csg.build', 'csg.measure', 'csg.rotate'])
+        self.assertEqual(json.loads(self.request('/api/design-external?project=misc/joint')[1]), plan)
+        for payload in [dict(plan=plan), dict(plan=dict(plan, checks=[]), confirmed=True)]:
+            self.assertEqual(self.post_json('/api/design-execute', dict(project=ident, **payload))[0], 400)
+        self.assertFalse(list((C.project(self.root, ident) / 'runs').iterdir()))
+
+    def test_design_plan_requires_separate_confirmation(self):
+        code, created = self.post_json('/api/projects', dict(route='text', title='Desk', name='desk',
+            text_kind='organizer', brief='宽180毫米两个隔层'))
+        self.assertEqual(code, 200)
+        ident = created['project']
+        payload = dict(project=ident, params=dict(bed=[220]*3, program=[['box',0,0,0,180,100,60]]))
+        self.assertEqual(self.post_json('/api/design-plan', payload, token=False)[0], 403)
+        code, plan = self.post_json('/api/design-plan', payload)
+        self.assertEqual(code, 200)
+        self.assertEqual(plan['goal']['width'], 180)
+        self.assertEqual(json.loads(self.request('/api/design-external?project=misc/desk')[1]), plan)
+        self.assertEqual(self.request('/api/capabilities?action=check&name=solid.build')[0], 200)
+        for body in (dict(plan=plan), dict(plan=dict(plan, seconds=1000), confirmed=True)):
+            self.assertEqual(self.post_json('/api/design-execute', dict(project=ident, **body))[0], 400)
+        self.assertFalse(list((C.project(self.root, ident) / 'runs').iterdir()))
+
     def test_web_setup_outside_workspace_and_switch(self):
         from fdm.core import locations
         from tests.test_run_visibility import source_glb
@@ -175,6 +227,22 @@ class WebDashboard(unittest.TestCase):
                 self.assertEqual(pipe['stages']['generate']['kind'], 'comfy')
         self.assertEqual((self.project/'pipeline.json').read_bytes(), original)
 
+    def test_visual_plan_http(self):
+        from test_candidates import EXTRAS, reference_fixture
+        if not EXTRAS:
+            self.skipTest('Requires reference extras')
+        reference_fixture(self.project / 'references/original')
+        fields = dict(project='panda/huahua', params=dict(views=['front','left'],depth=.15,min_iou=.9))
+        code, plan = self.post_json('/api/design-plan',fields)
+        self.assertEqual(code,200)
+        payload = dict(project=fields["project"],plan=plan,confirmed=True)
+        self.assertEqual(self.post_json('/api/design-execute',payload,token=False)[0],403)
+        self.assertEqual(self.post_json('/api/design-execute',dict(payload,confirmed=False))[0],400)
+        code,result=self.post_json('/api/design-execute',payload)
+        self.assertEqual(code,200)
+        self.assertEqual(result["status"],"candidate")
+        self.assertEqual(len(result["trace"]),2)
+
     def test_reference_candidate_creation_preview_and_selection(self):
         from test_candidates import EXTRAS, reference_fixture
         if not EXTRAS:
@@ -226,6 +294,44 @@ class WebDashboard(unittest.TestCase):
 
     def test_assembly_inspect_and_fork(self):
         self.create_assembly_child()
+
+    def test_delivery_assembly_layout_uses_verified_parts(self):
+        run_id = self.create_assembly_child()
+        payload = dict(project='panda/huahua',run=run_id)
+        with contextlib.redirect_stdout(__import__('io').StringIO()):
+            self.assertEqual(cli.main(['run',payload['project'],'--run',run_id]),0)
+        code,data = self.post_json('/api/delivery', payload)
+        self.assertEqual(code,200,data)
+        self.assertEqual(self.post_json('/api/delivery-prepare',dict(payload,baseline=data['baseline']))[0],400)
+        self.assertEqual(self.post_json('/api/delivery-prepare',dict(payload,baseline=data['baseline'],confirmed=True))[0],400)
+        self.assertEqual(self.request('/api/delivery-prepared?'+urlencode(dict(payload,baseline=data['baseline'],index=0,digest='stale')))[0],400)
+        layout=data['layout']
+        self.assertEqual(len(layout['plates']),1)
+        left,right=layout['plates'][0]
+        self.assertGreaterEqual(right['x_mm'],left['x_mm']+left['size_mm'][0]+layout['spacing_mm'])
+        self.assertFalse(data['manufacturing'])
+        self.assertFalse(layout['profile_verified'])
+        from zipfile import ZipFile
+        from xml.etree import ElementTree as ET
+        from io import BytesIO
+        url='/api/delivery-plate?'+urlencode(dict(payload,baseline=data['baseline'],plate=1))
+        self.assertEqual(self.request(url.replace(data['baseline'],'bad'))[0],400)
+        self.assertEqual(self.request(url.replace('plate=1','plate=0'))[0],400)
+        status,body,_=self.request(url)
+        self.assertEqual(status,200,body[:120])
+        with ZipFile(BytesIO(body)) as z:
+            doc=ET.fromstring(z.read('3D/3dmodel.model'))
+            self.assertEqual(doc.get('unit'),'millimeter')
+            self.assertEqual(len(doc.findall('.//{*}item')),2)
+            for obj,part in zip(doc.findall('.//{*}object'),layout['plates'][0],strict=True):
+                points=obj.findall('.//{*}vertex')
+                for axis,lo,extent in zip('xyz',[part['x_mm'],part['y_mm'],0],part['size_mm']):
+                    values=[float(v.get(axis)) for v in points]
+                    self.assertAlmostEqual(min(values),lo)
+                    self.assertAlmostEqual(max(values),lo+extent)
+        (self.project/'runs'/run_id/'orient/part-01.stl').write_bytes(b'changed')
+        self.assertEqual(self.request(url)[0],400)
+        self.assertEqual(self.post_json('/api/delivery',payload)[0],400)
 
     def test_trial_matches_cli_and_rechecks_artifacts(self):
         import sys
@@ -404,6 +510,20 @@ class WebDashboard(unittest.TestCase):
         query = urlencode(dict(fields, source=sha(source)))
         self.assertEqual(self.request('/api/region-component?' + urlencode(fields) + '&face=0')[0], 400)
         self.assertEqual(json.loads(self.request('/api/region-component?' + query + '&face=0')[1])['faces'], [0, 1])
+        spatial = json.loads(self.request('/api/spatial-model?'+urlencode(fields))[1])
+        self.assertEqual(spatial['count'], 12)
+        def chat():
+            return json.loads(self.request('/api/session?'+urlencode(fields))[1])['dialogue']
+        status, message = self.post_json('/api/dialogue',dict(project=fields['project'],context_id=chat()['context_id'],
+            request_id=uuid4().hex,text='这里改成蓝色',selection=dict(model=spatial['id'],faces=[0,1],protected=[2,3])))
+        self.assertEqual(status,200)
+        ref = message['message']['selection_id']
+        self.assertEqual(json.loads(self.request('/api/selection?'+urlencode(dict(fields,id=ref)))[1])['faces'],[0,1])
+        status, candidate = self.post_json('/api/spatial-preview',dict(project=fields['project'],context_id=chat()['context_id']))
+        self.assertEqual(status,200)
+        self.assertIn('10 面',candidate['summary'])
+        self.assertEqual(candidate['comparison']['protected'],2)
+        self.assertEqual(candidate['comparison']['painted'],2)
         path = self.root / 'color-plan.json'
         C.dump(path, dict(schema=SCHEMA, source_sha256=sha(source),
                           regions=[dict(name='正面', faces=[0, 1], slot=2)]))
@@ -1471,6 +1591,34 @@ class WebDashboard(unittest.TestCase):
         self.assertEqual(manifest['pipeline_history'][0]['changed_stages'], ['analyze'])
         self.assertEqual(manifest['pipeline_history'][0]['reason'], 'retry failed stage')
         self.assertTrue((run / 'pipeline-history/attempt-001/pipeline.snapshot.json').is_file())
+
+    def test_review_rechecks_dialogue_and_run_before_writing(self):
+        from tests.test_run_visibility import source_glb
+        from fdm.core import dialogue
+
+        run_id = self.manual_template_run()
+        fields = dict(project="panda/huahua", run=run_id, stage="generate")
+        media, payload = self.multipart_body(fields, [("source.glb", source_glb("c"))])
+        self.assertEqual(
+            self.request("/api/import", payload, content_type=media)[0], 200
+        )
+        project = C.project(self.root, fields["project"])
+        manifest = project / "runs" / run_id / "manifest.json"
+        before = manifest.read_bytes()
+        token = dialogue.conversation(project)["context_id"]
+        dialogue.send(
+            self.root, fields["project"], uuid4().hex, token, "等等，调整孔距"
+        )
+        with patch("fdm.core.run_service.approve") as approve:
+            for old in (token, "", None):
+                code, _ = self.post_json("/api/approve", dict(fields, context_id=old))
+                self.assertEqual(code, 400)
+            self.post_json("/api/new-run", {"project": fields["project"]})
+            current = dialogue.conversation(project)["context_id"]
+            code, _ = self.post_json("/api/approve", dict(fields, context_id=current))
+            self.assertEqual(code, 400)
+            approve.assert_not_called()
+        self.assertEqual(manifest.read_bytes(), before)
 
     def test_approval_continue_starts_background_execution_server_side(self):
         from tests.test_run_visibility import source_glb

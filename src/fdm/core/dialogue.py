@@ -70,6 +70,8 @@ def _baseline(project, rows):
                'selected_version': state.get('selected_version'),
                'version_revision': state.get('version_revision', 0),
                'design_sha256': sha(safe(project, 'design.json'))}
+    if state.get('run_revision'):
+        binding['run_revision'] = state['run_revision']
     if run_id:
         run, _ = read_run(project, run_id)
         binding['manifest_sha256'] = sha(safe(run, 'manifest.json'))
@@ -92,23 +94,32 @@ def conversation(project, *, limit=50):
             'pending_id': pending['id'] if pending else None}
 
 
-def _append(project, request_id, token, text, role, kind, reply_to=None, target=None, *, local_model=None):
+def _append(project, request_id, token, text, role, kind, reply_to=None, target=None, *, local_model=None, selection=None, print_feedback=None, slice_risk=None):
     if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
         raise ValueError('Request ID must be 32 lowercase hexadecimal characters')
     text = clean_text(text)
     rows = _messages(project)
     request = {'id': request_id, 'role': role, 'kind': kind, 'text': text,
                'reply_to': reply_to, 'target': target, 'context_id': token}
+    if selection is not None:
+        request["selection_id"] = _hash(selection)
+    if slice_risk is not None:
+        request["slice_risk"] = slice_risk
+    if print_feedback is not None:
+        request["print_feedback"] = print_feedback
     if local_model:
         request['local_model'] = local_model
     for row in rows:
         if row['id'] == request_id:
-            if any(row.get(key) != value for key, value in request.items()):
+            if row.get("selection_id") != request.get("selection_id") or any(row.get(key) != value for key, value in request.items()):
                 raise ValueError('Request ID already used with different content')
             return row
     binding, current = _baseline(project, rows)
     if token != current:
         raise ValueError('项目或对话已更新，请刷新后重新确认内容')
+    if selection is not None:
+        from .selection import save_selection
+        request['selection'] = save_selection(project, binding['run_id'], selection, request['selection_id'])
     if role == 'agent':
         if (kind not in KINDS or not rows or rows[-1]['role'] != 'user'
                 or rows[-1]['id'] != reply_to):
@@ -133,10 +144,10 @@ def seed(project, brief):
     _append(project, uuid4().hex, token, brief, 'user', 'requirement')
 
 
-def send(workspace, ident, request_id, token, text):
+def send(workspace, ident, request_id, token, text, selection=None):
     with lock(workspace):
         project = C.project(workspace, ident)
-        return _append(project, request_id, token, text, 'user', 'requirement')
+        return _append(project, request_id, token, text, 'user', 'requirement', selection=selection)
 
 
 def context(workspace, project):
@@ -147,6 +158,8 @@ def context(workspace, project):
                   next=state['next'], notes=state['notes'], cad=state.get('cad'), change_set=state.get('change_set'),
                   reply_kinds=list(KINDS), execution_authorized=False)
     if design['route'] == 'reconstruction' and not design.get('text_kind'):
+        from .visual_plan import failure
+        result['visual_failure'] = failure(project, result['context_id'])
         result['candidate_id'] = state.get('candidate_id')
         from .candidates import inventory
         result['candidates'] = [{'id': row['id'], 'origin': row['origin'], 'quality': row['quality']}
@@ -154,6 +167,27 @@ def context(workspace, project):
     from .cad import available
     result['capabilities'] = {'automatic_model_reply': False, 'parametric_cad': available(),
                               'stage_proposal': False, 'local_messages': True}
+    from .capabilities import check, workflows, DELIVERY
+    result['delivery_tools'] = [check(name) for name in DELIVERY]
+    if design['route'] == 'reconstruction' and not design.get('text_kind'):
+        result['design_tools'] = [check(name) for name in ('visual.build','visual.compare','visual.color','visual.mount')]
+    result['guidance'] = state['guidance']
+    result['design_workflow'] = workflows()[state['guidance']['workflow']]
+    if design.get('text_kind') in ('organizer','planetary','mechanical'):
+        result['design_tools'] = [check(name) for name in (('gear.envelope','gear.carrier','gear.color','gear.motion') if design['text_kind']=='planetary' else ('solid.build', 'solid.measure'))]
+        if design['text_kind'] == 'mechanical':
+            from .mechanical import TOOLS
+            from .harness import design_inputs
+            if result['binding']['run_id']:
+                result['design_inputs'] = design_inputs(project, result['binding']['run_id'])
+            result['design_tools'] = [check(name) for name in TOOLS]
+        result['design_id'] = state.get('agent_design')
+        failure=safe(project,'harness/latest-failure.json')
+        if failure.is_file():
+            latest=C.load(failure)
+            if latest['context_id']==result['context_id']:
+                from .harness import diagnosis
+                result['design_failure']=dict(diagnosis(project,latest['id']),diagnosis_id=latest['id'])
     from .assistant import settings
     try:
         options = settings(workspace)
@@ -164,7 +198,22 @@ def context(workspace, project):
     if result['binding']['run_id']:
         from .runtime import load_run
         from .v3 import stage_order, is_v3
-        _, _, pipe = load_run(project, result['binding']['run_id'])
+        run, _, pipe = load_run(project, result['binding']['run_id'])
+        if result['cad']:
+            from .cad import validate
+            spec = C.load(safe(run, 'design.snapshot.json'))['cad']
+            result['current_parameters_mm'] = validate(spec['parameters'])
+        last = result['messages'][-1] if result['messages'] else {}
+        if last.get('print_feedback') and last['binding']==result['binding']:
+            result['print_feedback']=last['print_feedback']
+        if last.get('selection') and last['binding'] == result['binding']:
+            from .selection import read_selection, load_surface, resolve
+            meta, _, _, data = load_surface(project, run.name)
+            result['current_selection'] = resolve(meta, read_selection(project, last['selection_id']), data)
+            if (meta['kind']=='mesh' and not meta.get('parts') and not meta.get('colors') and not meta.get('mount')
+                    and pipe['stages']['generate']['kind']=='manual' and not state.get('agent_design')):
+                from .capabilities import TOOLS as available_tools
+                result['selection_tools'] = [check(key) for key in available_tools if key.startswith('mesh.')]
         result['capabilities']['stage_proposal'] = True
         for key in stage_order(pipe):
             config = pipe['stages'][key]

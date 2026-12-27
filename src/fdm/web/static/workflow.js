@@ -132,6 +132,7 @@ function bindWorkflow(){
   $("#home").onclick=()=>{
     if(state.busy)return;
     clearJobWatch();
+    studio.close();
     state.project=null;
     state.refreshSequence++;
     pruneViewers(new Set());
@@ -152,7 +153,10 @@ function bindWorkflow(){
     $("#textKind").hidden=route!=="text";
     form.elements.brief.required=route==="text";
     form.elements.text_kind.onchange=()=>{
-      $("#routeHelp").textContent=form.elements.text_kind.value==="art"?
+      $("#routeHelp").textContent=form.elements.text_kind.value==="mechanical"?
+        "描述所需零件、尺寸和配合要求。创建后可读取外部 Agent 的通用实体计划，确认后建模并复测。":form.elements.text_kind.value==="planetary"?
+        "例如：非圆行星齿轮，外径110毫米，蓝黄双色。当前支持三行星平面机构，实物约束和摩擦需试验。":form.elements.text_kind.value==="organizer"?
+        "例如：设计一个两个隔层的桌面收纳盒，外部宽度180毫米。创建后核对打印空间和尺寸。":form.elements.text_kind.value==="art"?
         "保存描述后，可由外部工具建模并导入 GLB。":"支持圆形变径转接头。例如 A端内径80mm，B端内径60mm，A端插深20mm，B端插深15mm，过渡高度30mm，壁厚2mm。";
     };
     $("#routeHelp").textContent=route==="recolor"?
@@ -345,4 +349,26 @@ function regionRequest(message,run){
   const match=/^把(.{1,80}?)改为槽\s*([1-8])$/.exec(message.text.trim());
   if(!match||!match[1].trim())return null;
   return {name:match[1].trim(),slot:Number(match[2])};
+}
+
+// Run evidence is fetched on demand. Keep nominal requirements separate from measured gaps.
+function gearComparison(previous,current){
+  function metrics(record){
+    const plan=record?.plan,goal=plan?.goal,row=record?.trace?.at(-1);
+    if(plan?.schema!=="fdm.planetary.v1"||!Number.isFinite(goal?.gap)||goal.gap<=0||
+      typeof goal.carrier!=="boolean"||row?.failed?.length!==0||!Number.isInteger(row.samples)||row.samples<=0||
+      ![row.collisions,row.under_gap].every(n=>Number.isInteger(n)&&n>=0&&n<=row.samples))
+      throw new Error("齿轮运动证据不完整，不能对比");
+    let bearing="无保持架";
+    if(goal.carrier){
+      const gaps=["ring","sun","planet0","planet1","planet2"].map(key=>row.bearings?.[key]?.gap_mm);
+      if(!gaps.every(n=>Number.isFinite(n)&&n>=0))throw new Error("保持架间隙记录缺失，不能对比");
+      bearing=Math.min(...gaps).toFixed(3);
+    }
+    return {bearing,gap:goal.gap,samples:row.samples,collisions:row.collisions,under:row.under_gap};
+  }
+  const a=metrics(previous),b=metrics(current);
+  return "保持架最小间隙 "+a.bearing+" → "+b.bearing+(b.bearing==="无保持架"?"":" mm")+
+    " · 目标间隙 "+a.gap+" → "+b.gap+" mm · 干涉次数 / 采样数 "+a.collisions+"/"+a.samples+
+    " → "+b.collisions+"/"+b.samples+" · 间隙不足 "+a.under+" → "+b.under+" 次。仅反映各版采样。";
 }

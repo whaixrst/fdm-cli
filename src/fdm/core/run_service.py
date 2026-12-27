@@ -20,6 +20,7 @@ class ExecutionRequest:
     until: str | None
     retry: bool
     proposal: dict | None
+    context_id: str | None = None
 
 
 def plan_execution(workspace, project_id, run_id, *, retry=False, confirmed_stopped=False,
@@ -56,6 +57,10 @@ def run_to_gate(workspace, request, on_gate=None):
         run, manifest, pipe = get(request, workspace=workspace, verify_inputs=False)[2:]
         if sha(safe(run, 'manifest.json')) != request.base_sha256:
             raise ValueError('Run changed after scheduling; refresh before continuing')
+        if request.context_id is not None:
+            from .dialogue import conversation
+            if conversation(C.project(workspace, request.project))['context_id'] != request.context_id:
+                raise ValueError('Task context changed after scheduling')
         args = SimpleNamespace(project=request.project, run=request.run,
                                retry=request.retry, until=request.until)
         if request.proposal is not None:
@@ -86,7 +91,13 @@ def approve_stage(workspace, args, *, create_review=False, text=None):
     if text is not None and (not isinstance(text, str) or len(text.strip()) > 40000):
         raise ValueError('Review note must be text of at most 40000 characters')
     with lock(workspace):
-        _, _, _, manifest, pipe = get(args, workspace=workspace, verify_inputs=False)
+        _, project, _, manifest, pipe = get(args, workspace=workspace, verify_inputs=False)
+        if hasattr(args, 'context_id'):
+            from .dialogue import conversation
+            current = conversation(project)
+            if (current['context_id'] != args.context_id
+                    or current['binding']['run_id'] != args.run):
+                raise ValueError('需求或版本已变化，请刷新后重新核对验收内容')
         stage = stage_name(pipe, args.stage)
         config, record = pipe['stages'][stage], manifest['stages'][stage]
         result = dict(stage=stage, approved=True)

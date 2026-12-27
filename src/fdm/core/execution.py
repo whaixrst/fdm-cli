@@ -10,6 +10,7 @@ from .run_policy import manual_plan as blocking_plan, retry_blocker
 from .delivery_policy import check_completion, requires_independent_execution
 from .stage_transactions import commit_stage, recover_transactions
 from ..adapters.registry import run_adapter, get_adapter
+from ..validators.frozen_evidence import verify_design_receipt
 from ..validators.structure import check_stage
 from ..slicing.package_receipt import verify_package_handoff
 from .v3 import is_v3, stage_order, stage_name, require_dependencies, check_outputs
@@ -29,6 +30,7 @@ def execute(a, only=None, *, workspace=None, locked=False):
                 raise ValueError('Only a single recolor stage can be confirmed')
             check_proposal(p, r, m, pipe, proof)
         recover_transactions(r, m)
+        verify_design_receipt(r, m)
         target = getattr(a, 'target', None)
         if target is not None:
             from .changes import scope
@@ -193,8 +195,11 @@ def import_artifacts(a, *, locked=False, workspace=None):
     def publish():
         _, _, r, m, pipe = get(a, workspace=w)
         recover_transactions(r, m)
+        verify_design_receipt(r, m)
         s = stage_name(pipe,a.stage)
         kind = pipe['stages'][s]['kind']
+        if s=='generate' and m.get('agent_design'):
+            raise ValueError('更换 Agent 模型需要重新规划和复测')
         if is_v3(pipe):
             if kind in ('slice-audit', 'recolor') or requires_independent_execution(pipe, pipe['stages'][s]):
                 raise ValueError('Independent stage cannot be imported manually; re-run the stage')
@@ -252,6 +257,7 @@ def approve(a, *, locked=False, workspace=None):
     with nullcontext() if locked else lock(w):
         w,p,r,m,pipe = get(a, workspace=w)
         recover_transactions(r, m)
+        verify_design_receipt(r, m)
         s = stage_name(pipe,a.stage)
         rec = m['stages'][s]
         if is_v3(pipe) and pipe['stages'][s]['kind'] == 'bambu':
@@ -276,6 +282,14 @@ def approve(a, *, locked=False, workspace=None):
         rec.update(status='approved',approval={'by':a.by.strip(),'note':a.note.strip(),'at':now()})
         rec.pop('error',None)
         m['status']='completed' if all(v['status'] in ('done','approved','skipped') for v in m['stages'].values()) else 'paused'
+        if is_v3(pipe) and s == 'review':
+            from .delivery_policy import MANUFACTURING, review_binding
+            if pipe.get('release_grade') == MANUFACTURING:
+                from ..validators.gate import report
+                rec['approval']['delivery_binding'] = review_binding(m)
+                proof = report(r, m)
+                if not proof['ok'] or proof['validation_grade'] != MANUFACTURING:
+                    raise ValueError('制造证据复核失败，未写入终审。' + ' / '.join(proof['issues']))
         save(r,m)
         event('stage.approved',stage=s,artifact_count=len(rec['artifacts']),status=m['status'])
         print('Approved '+s)

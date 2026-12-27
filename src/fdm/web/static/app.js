@@ -14,7 +14,7 @@ const STAGE_META = {
   manufacture:   {name:"制造处理",     brief:"Blender · 几何修改",description:"执行受支持、经过约束检查的几何操作。"},
   verify:        {name:"改造复检",     brief:"模型重新扫描与验证",description:"比较制造前后模型并检查几何结果。"},
   parts:         {name:"零件与耗材",   brief:"Parts GLB / 材质映射",description:"导出独立零件，记录材质与实际耗材的映射。"},
-  package:       {name:"Bambu 工程",  brief:"人工生成 model.3mf",description:"当前需要在 Bambu Studio 中人工创建及检查项目文件。"},
+  package:       {name:"Bambu 工程",  brief:"核对工程与回执",description:"符合条件的单色模型可在制造交付中心生成工程草稿。请在 Bambu Studio 核对后确认。"},
   slice:         {name:"切片",         brief:"Bambu Studio · 刀路",description:"调用切片引擎生成 sliced.3mf。"},
   "slice-audit": {name:"切片审计",     brief:"G-code / 层与挤出统计",description:"检查当前 3MF 的真实刀路和逐盘基础挤出证据。"},
   review:        {name:"人工验收",     brief:"外观 / 颜色 / 支撑",description:"人工复核 Bambu 预览、材料与支撑，不自动批准。"}
@@ -155,6 +155,7 @@ function renderProjects(){
 async function selectProject(projectId){
   if(state.busy)return;
   clearJobWatch();
+  studio.close();
   $("#designHistory").open=false;
   clear($("#designList"));
   $("#designResult").textContent="";
@@ -212,9 +213,13 @@ function renderDashboard(){
   const data=state.session,progress=data.progress;
   $("#projectTitle").textContent=project?.title||state.project;
   const cad=state.dialogue?.text_kind==="engineering";
-  const engineering=cad&&!data.active_run;
-  $("#newRunButton").classList.toggle("is-hidden",cad);
-  $("#referencePanel").classList.toggle("is-hidden",cad);
+  const box=["organizer","planetary","mechanical"].includes(state.dialogue?.text_kind);
+  renderGuidance(data.guidance);
+  renderHarness(box);
+  bindDelivery();
+  const engineering=(cad||box)&&!data.active_run;
+  $("#newRunButton").classList.toggle("is-hidden",cad||box);
+  $("#referencePanel").classList.toggle("is-hidden",cad||box);
   setupAssembly();
   setupCandidates();
   if(cad)renderCad();
@@ -222,6 +227,7 @@ function renderDashboard(){
   $("#cadNotice").classList.toggle("is-hidden",!cad);
   $("#projectSubtitle").textContent=(project?projectLabel(project):state.project)+" · "+data.run_count+" 个版本";
   renderDialogue();
+  studio.refresh();
   if(engineering)return;
   $("#projectBreadcrumb").textContent=state.project;
   const warnings=data.warnings||[];
@@ -263,6 +269,7 @@ function renderDialogue(){
   }
   status.textContent=(data.pending_id?"需求已记录，等待外部 Agent 回复。":"本地记录 · 外部 Agent 可读取并回复。")+
     (data.count>data.messages.length?"仅显示最近 "+data.messages.length+" 条。":"");
+  if(["organizer","planetary","mechanical"].includes(data.text_kind))status.textContent="记录修改方向后，重新生成计划并核对尺寸。";
   if(data.model_error)status.textContent=data.model_error;
   else if(!ask.hidden)status.textContent="可请求本地模型回复。建议需人工核对。";
   if(list.dataset.context===data.context_id)return;
@@ -291,6 +298,7 @@ function renderDialogue(){
         card.append(open);
       }
     }
+    studio.attachLink(card,row);
     list.append(card);
   }
   list.scrollTop=list.scrollHeight;
@@ -298,7 +306,7 @@ function renderDialogue(){
 $("#askLocal").onclick=async()=>{
   const data=state.dialogue,project=state.project;
   if(state.busy||!data?.pending_id||!data.local_model)return;
-  if(!window.confirm("将初始需求、最近 8 条对话和步骤状态发给本机 Ollama（"+data.local_model+"）？不会上传模型或参考图。"))return;
+  if(!window.confirm("将初始需求、当前尺寸、选区摘要、最近 8 条对话和步骤状态发给本机 Ollama（"+data.local_model+"）？不会上传模型或参考图。"))return;
   const key=JSON.stringify(["fdm.suggest",state.directoryKey,project,data.context_id]);
   state.busy=true;
   $("#askLocal").disabled=true;
@@ -340,18 +348,26 @@ $("#messageForm").onsubmit=async event=>{
   if(!text||!project||!context||state.busy)return;
   if(input.dataset.context&&input.dataset.context!==context&&
      !window.confirm("项目或对话已更新。确认将这条需求记录到最新上下文？"))return;
+  const selection=studio.attachment();
+  if(selection===false)return;
   const key=JSON.stringify(["fdm.message",state.directoryKey,project]);
   state.busy=true;
   input.readOnly=true;
   try{
     const previous=JSON.parse(sessionStorage.getItem(key)||"null");
-    const payload=previous?.text===text?previous:{project,text,request_id:newRequestId(),context_id:context};
+    const same=previous?.text===text&&previous.context_id===context&&
+      JSON.stringify(previous.selection)===JSON.stringify(selection);
+    const payload=same?previous:{project,text,request_id:newRequestId(),context_id:context,selection};
     sessionStorage.setItem(key,JSON.stringify(payload));
     await api("/api/dialogue",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
     sessionStorage.removeItem(key);
     input.value="";
     input.dataset.context="";
     await refreshSession().catch(()=>toast("已记录，请刷新对话。"));
+    if(selection&&state.dialogue?.pending_id===payload.request_id){
+      if(state.dialogue.messages.at(-1)?.selection?.parts)$("#gearPaint").scrollIntoView({block:"center"});
+      else await studio.preview();
+    }
   }catch(e){
     if(e.status===400){sessionStorage.removeItem(key);await refreshSession().catch(()=>{});}
     toast("未确认记录结果："+e.message,true);
@@ -557,13 +573,13 @@ function isTextEvidenceStage(cfg){
   const outs=((cfg&&cfg.outputs)||[]).map(o=>String(o.path||"")).filter(Boolean);
   return outs.length===1&&/\.(md|txt)$/i.test(outs[0]);
 }
-function renderApproveForm(container,row,cfg){
-  const stage=row.id;
+function renderApproveForm(container,row,cfg,inline=false){
+  const stage=row.id,project=state.project,run=state.session.active_run,context=state.dialogue?.context_id;
   const showText=isTextEvidenceStage(cfg)&&!(row.artifacts||[]).length;
-  const draft=state.drafts[stage]||(state.drafts[stage]={text:"",continue:stage!=="color-plan"});
+  const draft=inline?{continue:false}:state.drafts[stage]||(state.drafts[stage]={text:"",continue:stage!=="color-plan"});
   const box=node("div","action-card");
   box.append(node("div","subheading","人工确认关卡"));
-  box.append(node("div","hint",state.session.assembly||state.session.cad?"确认后保存设计验收记录，未验证实际打印效果。":showText
+  box.append(node("div","hint",inline?"请在模型上核对修改范围、孔位、保护面和尺寸。此次仅验收模型，尚未完成制造与切片检查。":state.session.assembly||state.session.cad?"确认后保存设计验收记录，未验证实际打印效果。":showText
     ?"请查看上方切片预览与上游产物，确认外观、颜色、支撑与打印设置后通过。可选填写验收记录，确认时会自动生成 "+((cfg.outputs||[])[0]?.path||"review.md")+"。"
     :"请先查看上方当前产物的渲染预览，确认外观、颜色和结构后再通过。确认会写入版本审计记录。"));
   let note=null;
@@ -584,11 +600,15 @@ function renderApproveForm(container,row,cfg){
   btn.type="button";btn.disabled=!!runningJob();
   btn.onclick=async()=>{
     if(state.busy||runningJob())return;
-    if(!window.confirm("确认通过阶段「"+meta(stage).name+"」？将记录为网页人工确认。"))return;
+    if(!context||project!==state.project||run!==state.session.active_run||context!==state.dialogue?.context_id)
+      return toast("需求或版本变化，请重新核对",true);
+    if(inline&&$("#messageText").value.trim())return toast("还有未发送的要求，请先核对",true);
+    if(!window.confirm("确认通过版本 "+run.slice(-8)+" 的「"+meta(stage).name+"」？将记录为网页人工确认。"+
+      (cont.checked?"随后执行自动阶段，到下一关停止。":"本次不继续执行。")))return;
     state.busy=true;btn.disabled=true;
     let go=false;
     try{
-      const payload={project:state.project,run:state.session.active_run,stage,continue:!!cont.checked};
+      const payload={project,run,stage,context_id:context,continue:!!cont.checked};
       if(showText&&note&&note.value.trim())payload.text=note.value.trim();
       const result=await api("/api/approve",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify(payload)});
@@ -914,7 +934,9 @@ function renderPreviews(container,row,cfg,progress){
       container.append(section);
       continue;
     }
-    if(ext==="3mf"){
+    if(ext==="3mf"&&artifact.path==="source/source.3mf"&&!$("#studio").hidden){
+      section.append(node("p","hint","请在上方工作台核对源工程。未涂装或不支持的工程请在拓竹软件中核对。"));
+    }else if(ext==="3mf"){
       section.append(node("div","subheading",prefix+"3MF 工程缩略图 · "+artifact.path));
       const card=node("div","view-grid preview-single");
       const box=node("div","view-card");
@@ -1545,7 +1567,7 @@ async function renderDimensions(container,artifact){
   }catch(e){box.append(node("p","hint warning",e.message));}
 }
 
-const engineNames={extrude:"正面拉伸",hull:"轮廓求交",run:"版本模型",external:"外部模型",smooth:"顶部平滑"};
+const engineNames={visual:"复测候选",extrude:"正面拉伸",hull:"轮廓求交",run:"版本模型",external:"外部模型",smooth:"顶部平滑"};
 let library=null;
 function setupCandidates(){
   const panel=$("#candidatePanel");
@@ -1561,7 +1583,12 @@ function setupCandidates(){
   const build=$("#buildDraft"),reload=$("#reloadDrafts");
   let items=[],chosen=[],controllers=[],generation=0,busy=false;
   const dispose=()=>{generation++;controllers.forEach(c=>c.dispose());controllers=[];clear(compare);};
-  const self=library={project,dispose};
+  const self=library={project,dispose,compareMount(parent,id){
+    if(library!==self||busy)return;
+    chosen=[parent,id];
+    if(panel.open)action(()=>load(chosen));else panel.open=true;
+    panel.scrollIntoView({block:"start"});
+  }};
   const post=(url,body)=>api(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({project,...body})});
   const file=(id,name)=>"/api/candidate-file?"+params({project,id,file:name});
   const label=c=>engineNames[c.origin.engine]+" · "+c.id.slice(0,8);
@@ -1571,8 +1598,10 @@ function setupCandidates(){
     return box;
   });
   function update(){
-    $("#draftDepthLabel").hidden=engine.value!=="extrude";
-    build.textContent=engine.value==="run"?"收录当前版本":"生成候选";
+    $("#draftDepthLabel").hidden=!(["extrude","visual"].includes(engine.value));
+    $("#draftThreshold").hidden=engine.value!=="visual";
+    if(engine.value==="visual"&&!controls[1].checked&&!controls[3].checked)controls[1].checked=true;
+    build.textContent=engine.value==="visual"?"预览重建计划":engine.value==="run"?"收录当前版本":"生成候选";
   }
   engine.value="extrude";engine.onchange=update;update();
   async function action(task){
@@ -1618,7 +1647,28 @@ function setupCandidates(){
       const card=node("article","action-card"),host=node("div","viewer-host");
       const url=file(c.id,"source.glb");
       add(card,node("h3","",label(c)),node("small","",c.quality.triangles+" 面 · "+
-        (c.registered?"按原画幅投影":"居中按最长轴缩放")),host);
+        (c.origin.base?"装配前外形投影":c.registered?"按原画幅投影":"居中按最长轴缩放")),host);
+      if(c.origin.trace)card.append(node("p","hint",steps(c.origin.trace)));
+      if(c.origin.base)card.append(node("p","","双孔底座 · 孔距 "+c.origin.base.pitch_mm+" mm · 孔径 "+c.origin.base.diameter_mm+" mm"));
+      if(c.origin.base){
+        const base=c.origin.base;
+        card.append(node("p","hint","连接体积 "+base.joint_mm3.toFixed(2)+" mm³"+
+          (base.appearance_clearance_mm!=null?" · 孔至外形投影 "+base.appearance_clearance_mm+" mm · X 向边距 "+base.edge_clearance_mm+" mm":"")));
+        const from=c.origin.plan?.revision;
+        if(from)card.append(node("p","hint","基于 "+from.parent.slice(0,8)+" · 复核 "+from.protected+" 个保护面"));
+      }
+      if(c.origin.paint){
+        const paint=c.origin.paint;
+        card.append(node("p","","外观配色 · 未投影 "+paint.unmapped+" 面采用首色。请核对实物耗材映射。"));
+        if(paint.missing_views?.length)card.append(node("p","hint","缺少视图 "+paint.missing_views.map(v=>SIDES[v]).join("、")));
+        for(const [view,r] of Object.entries(paint.views||{})){
+          card.append(node("p","hint",SIDES[view]+" · 偏色或缺失 "+r.mismatch_pixels+"/"+r.reference_pixels+" 像素，遮挡 "+r.occluded_faces+" 面"+
+            (r.mismatch_box?"，偏差框 "+r.mismatch_box.join(", "):"")));
+          for(const area of r.regions||[])card.append(node("p","hint",area.name+" · 色号 "+area.slot+" 覆盖 "+area.matched+"/"+area.total));
+        }
+      }
+      for(const r of c.origin.region_results||[])card.append(node("p","hint",SIDES[r.view]+" "+r.name+" · 重涂后覆盖 "+r.matched+"/"+r.total));
+      if(c.origin.color_parent)card.append(node("p","",c.origin.summary));
       if(c.origin.parent)card.append(node("p","hint","基于 "+c.origin.parent.slice(0,8)+" 平滑顶部 "+c.origin.top_percent+
         "%，移动 "+c.origin.moved_vertices+" 个顶点，保护 "+c.origin.protected_triangles+" 个三角面。"));
       if(c.origin.depth)card.append(node("p","hint","拉伸厚度为画幅的 "+Math.round(c.origin.depth*100)+"%"));
@@ -1628,7 +1678,7 @@ function setupCandidates(){
         scores.append(add(node("div"),img,node("small","",SIDES[v]+" "+(100*score.iou).toFixed(1)+"%")));
       }
       card.append(scores);
-      if(c.registered){
+      if(c.registered&&!c.origin.palette){
         const top=node("input");top.type="number";top.min=5;top.max=75;top.value=25;
         const edit=node("button","button","平滑并另存");
         edit.onclick=()=>action(()=>generate({engine:"smooth",parent:c.id,top:Number(top.value)}));
@@ -1658,8 +1708,38 @@ function setupCandidates(){
   }
   panel.ontoggle=()=>{if(panel.open)action(()=>load());else dispose();};
   reload.onclick=()=>action(()=>load());
-  build.onclick=()=>action(()=>generate({engine:engine.value,run:state.session.active_run,
-    views:controls.filter(x=>x.checked).map(x=>x.value),depth:Number($("#draftDepth").value)/100}));
+  function steps(trace){
+    return trace.map(row=>engineNames[row.engine]+" · "+Object.entries(row.views).map(([v,s])=>SIDES[v]+" "+(100*s.iou).toFixed(1)+"%").join(" / ")).join(" → ");
+  }
+  async function review(plan){
+    if(library!==self)return;
+    if(plan.schema!=="fdm.visual.v1"||plan.context_id!==state.dialogue.context_id)throw new Error("请先刷新并重新规划。");
+    const g=plan.goal;
+    const regions=(g.regions||[]).map(r=>SIDES[r.view]+"「"+r.name+"」范围 "+r.box.join(", ")+"，色号 "+r.slot+" 覆盖至少 "+(100*r.minimum)+"%");
+    const extra=g.palette?["外观色板 "+g.palette.join("、"),...regions].join("\n"):g.base?"底座（毫米） "+JSON.stringify(g.base):"仅生成几何";
+    if(!window.confirm([g.views.map(v=>SIDES[v]).join("、")+" · 厚度 "+(g.depth*100).toFixed(1)+"%",
+        "每个方向最低轮廓重合率 "+(100*g.min_iou).toFixed(1)+"%，未通过则按多视图重建一次。",
+        extra,"只生成待选候选，保留当前版本。确认执行？"].join("\n"))){status.textContent="已取消";return;}
+    const result=await post("/api/design-execute",{plan,confirmed:true});
+    if(library!==self)return;
+    if(result.status==="blocked"){
+      const last=result.trace.at(-1);
+      const issues=last.paint?.failed_regions?.map(r=>SIDES[r.view]+"「"+r.name+"」"+
+        (r.total?"色号 "+r.slot+" 覆盖不足（"+r.matched+"/"+r.total+"）":"参考图中没有色号 "+r.slot+"，请核对选区和色板"));
+      status.textContent=steps(result.trace)+"。"+(last.mount_failure||issues?.join("、")||"仍未通过，请核对视图方向、缩放和对齐。");
+      return;
+    }
+    await load([result.id]);
+  }
+  $("#draftExternal").onclick=()=>action(async()=>review(await api("/api/design-external?"+params({project}))));
+  build.onclick=()=>action(async()=>{
+    const views=controls.filter(x=>x.checked).map(x=>x.value),depth=Number($("#draftDepth").value)/100;
+    if(engine.value==="visual"){
+      const plan=await post("/api/design-plan",{params:{views,depth,min_iou:Number($("#draftIoU").value)/100}});
+      return review(plan);
+    }
+    return generate({engine:engine.value,run:state.session.active_run,views,depth});
+  });
   build.disabled=reload.disabled=false;
 }
 function sameProjection(a,b){

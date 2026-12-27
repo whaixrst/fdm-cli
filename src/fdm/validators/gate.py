@@ -101,6 +101,14 @@ def report(r,m):
             checks['recolor_evidence'] = verify_recolor_evidence(r, m, pipe)
         except (ValueError, OSError, KeyError, TypeError) as exc:
             issues.append('Recolor provenance: ' + str(exc))
+    if m.get('agent_design', {}).get('body_filament') and packages and checks.get('slice_evidence') and checks.get('bambu_execution'):
+        from ..slicing.production import verify
+        try:
+            receipt = C.load(safe(r, 'package/package-receipt.json'))
+            checks['plate_to_body'] = verify(r, m, safe(r, 'package/model.3mf'), receipt,
+                                             sliced=safe(r, 'slice/sliced.3mf'))
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            issues.append('Production geometry: ' + str(exc))
     if m['stages']['review' if v3 else S[-1]]['status']!='approved':
         issues.append('Final human review missing')
     if packages:
@@ -108,6 +116,17 @@ def report(r,m):
     if grade == MANUFACTURING and not (checks.get('bambu_execution') and
             (checks.get('recolor_evidence') or (packages and checks.get('slice_evidence')))):
         issues.append('Manufacturing evidence is incomplete')
+    if grade == MANUFACTURING and not issues:
+        from ..core.delivery_policy import review_binding
+        approval = m['stages']['review']['approval']
+        # Older approvals remain subject to all existing provenance checks.
+        if m.get('agent_design', {}).get('body_filament') and ('delivery_binding' not in approval or 'plate_to_body' not in checks):
+            issues.append('Missing final Agent production binding')
+        if 'delivery_binding' in approval:
+            if approval['delivery_binding'] != review_binding(m):
+                issues.append('Reviewed manufacturing artifacts or slice receipts changed')
+            else:
+                checks['delivery_binding'] = approval['delivery_binding']
     if not issues and m.get('status') != 'completed':
         issues.append('Run completion not committed; resume the Run before release')
     return result(grade)

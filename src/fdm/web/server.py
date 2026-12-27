@@ -173,7 +173,7 @@ def create_web_project(root, data):
     preset = data.get('preset', 'manual')
     if preset not in ('manual', 'workspace', 'comfy'):
         raise ValueError('请选择有效的建模方式')
-    if route == 'text' and (data.get('text_kind') not in ('art', 'engineering') or preset != 'manual'):
+    if route == 'text' and (data.get('text_kind') not in ('art', 'engineering', 'organizer', 'planetary', 'mechanical') or preset != 'manual'):
         raise ValueError('请选择艺术模型或工程模型')
     args = SimpleNamespace(series=series, name=name, title=title.strip(),
                            route='reconstruction' if route == 'text' else route,
@@ -426,7 +426,8 @@ def _run_execute_job(root, job, request):
         args = SimpleNamespace(cmd='web-execute', project=request.project, run=request.run, verbose=False)
         with C.use_workspace(root), invocation(args):
             with contextlib.redirect_stdout(_JobOutput(job)):
-                run_service.run_to_gate(root, request, update_gate)
+                from ..core.harness import dispatch
+                dispatch(root, request.project, request, True, update_gate)
     except Exception as exc:  # Background jobs record failures for the dashboard.
         status, error = 'failed', str(exc)
     with _JOBS_LOCK:
@@ -471,6 +472,8 @@ def approve_stage(root, data):
         raise ValueError('Reviewer or note is too long')
     args = SimpleNamespace(cmd='web-approve', verbose=False, project=data['project'], run=data['run'],
                            stage=data['stage'], by=by, note=note)
+    if 'context_id' in data:
+        args.context_id=data['context_id']
     with invocation(args):
         return run_service.approve_stage(root, args, create_review=True, text=data.get('text'))
 
@@ -789,6 +792,41 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     run, _ = read_run(project, q['run'])
                     result['base_sha256'] = sha(safe(run, 'manifest.json'))
                 return self.send_json(result)
+            if path == '/api/capabilities':
+                from ..core.capabilities import discover
+                return self.send_json(discover(q.get('action', 'list'), q.get('name')))
+            if path == '/api/design-external':
+                from ..core.harness import external
+                return self.send_json(external(project_path(root,q['project'])))
+            if path == '/api/delivery-prepared':
+                from ..core.delivery import prepared_bytes
+                index = int(q['index'])
+                data = prepared_bytes(root, project_path(root,q['project']), q['run'], q['baseline'], index, q['digest'])
+                return self.send_bytes(data, 'application/octet-stream', filename=f'diagnostic-{index+1}.3mf')
+            if path == '/api/delivery-plate':
+                from ..core.delivery import plate_bytes
+                index = int(q['plate'])
+                data = plate_bytes(root, project_path(root,q['project']), q['run'], q['baseline'], index)
+                return self.send_bytes(data, 'application/octet-stream', filename=f'plate-{index:02}.3mf')
+            if path == '/api/design-evidence':
+                from ..core.harness import evidence, FILES
+                folder, record = evidence(project_path(root, q['project']), q['run'])
+                if 'file' not in q:
+                    return self.send_json(record)
+                from ..core import planetary
+                if q['file'] not in (planetary.FILES if record['plan']['schema']==planetary.SCHEMA else FILES):
+                    raise ValueError('无效设计文件')
+                return self.send_file(folder / q['file'], 'application/octet-stream', filename=q['file'], expected_sha=q.get('sha256'))
+            if path == '/api/spatial-model':
+                from ..core.spatial import model
+                return self.send_json(model(project_path(root, q['project']), q['run']))
+            if path == '/api/spatial-component':
+                from ..core.selection import component
+                return self.send_json({'faces': component(project_path(root, q['project']), q['run'],
+                                                           q['model'], int(q['face']))})
+            if path == '/api/selection':
+                from ..core.selection import read_selection
+                return self.send_json(read_selection(project_path(root, q['project']), q['id']))
             if path == '/api/session':
                 project = project_path(root, q['project'])
                 state = self.session_view(project)
@@ -832,6 +870,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 try:
                     dialogue = conversation(project)
                     dialogue["proposal_result"] = proposal_result
+                    if dialogue.get("text_kind") == "planetary":
+                        path_failure = safe(project, "harness/latest-failure.json")
+                        if path_failure.is_file():
+                            latest = C.load(path_failure)
+                            if latest["context_id"] == dialogue["context_id"]:
+                                dialogue["design_failure"] = latest
                     from ..core.assistant import settings, ready
                     try:
                         options = settings(root)
@@ -953,14 +997,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     return self.send_json({'path': q['path'], 'text':
                                            source.read_text(encoding='utf-8')})
                 return self.send_file(source, 'application/octet-stream',
-                                      filename=source.name)
+                                      filename=source.name, expected_sha=q.get('sha256'))
             if path == '/api/logs':
                 project = project_path(root, q['project'])
                 return self.send_json(tail_log(project, q['run']))
-            if path in ('/', '/index.html', '/app.js', '/workflow.js', '/trial.js', '/style.css', '/viewer.js'):
+            if path in ('/', '/index.html', '/app.js', '/workflow.js', '/trial.js', '/spatial.js', '/harness.js', '/delivery.js', '/style.css', '/viewer.js'):
                 name = 'index.html' if path == '/' else path[1:]
                 mime = {'index.html': 'text/html; charset=utf-8',
                         'app.js': 'text/javascript; charset=utf-8',
+                        'delivery.js': 'text/javascript; charset=utf-8',
+                        'harness.js': 'text/javascript; charset=utf-8',
+                        'spatial.js': 'text/javascript; charset=utf-8',
                         'trial.js': 'text/javascript; charset=utf-8',
                         'workflow.js': 'text/javascript; charset=utf-8',
                         'style.css': 'text/css; charset=utf-8',
@@ -1005,6 +1052,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self.configure(json.loads(body))
             if root is None:
                 raise ValueError('请先设置工作空间')
+            if path == '/api/delivery-compare':
+                from ..core.delivery import compare_slice
+                return self.send_json(compare_slice(root, project_path(root, q['project']), q['run'], q['baseline'], body, preview=q.get('preview') == '1'))
+            if path == '/api/gear-paint':
+                from ..core.gear_handoff import paint
+                content, _ = paint(project_path(root, q['project']),q['run'],body)
+                return self.send_bytes(content, 'application/octet-stream', filename='gear-painted.3mf')
             if path == '/api/reference':
                 if self.headers.get('Content-Type', '').split(';')[0] != 'image/png':
                     raise ValueError('Upload a PNG image')
@@ -1040,6 +1094,34 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/projects':
                 return self.send_json(create_web_project(root, data))
             project = project_path(root, data['project'])
+            if path == '/api/delivery-production-draft':
+                import base64
+                from ..core.delivery import production_draft
+                content, receipt = production_draft(root, project, data['run'], data['baseline'], data.get('confirmed'))
+                return self.send_json(dict(project_base64=base64.b64encode(content).decode('ascii'), receipt=receipt))
+            if path == '/api/delivery-risk':
+                from ..core.slice_risk import guide
+                return self.send_json(guide(root, project, data['run'], data.get('risk')))
+            if path in ('/api/delivery', '/api/delivery-diagnose', '/api/delivery-feedback', '/api/delivery-optimize', '/api/delivery-toolpath', '/api/delivery-prepare'):
+                from ..core import delivery
+                args = (root, project, data['run'])
+                if path == '/api/delivery-prepare':
+                    return self.send_json(delivery.prepare(*args, data['baseline'], data.get('confirmed')))
+                if path == '/api/delivery-optimize':
+                    return self.send_json(delivery.optimize(*args, data['baseline'], data.get('confirmed')))
+                if path == '/api/delivery-toolpath':
+                    return self.send_json(delivery.toolpath(*args, data['baseline'], data['source'], data['index'], data['plate'], data.get('start',0)))
+                if path == '/api/delivery-diagnose':
+                    return self.send_json(delivery.diagnose(*args, data['baseline'], data.get('confirmed')))
+                if path == '/api/delivery-feedback':
+                    return self.send_json(delivery.feedback(*args, data['feedback']))
+                return self.send_json(delivery.inspect(*args))
+            if path == '/api/design-plan':
+                from ..core.harness import plan
+                return self.send_json(plan(root, data['project'], data['params']))
+            if path == '/api/design-execute':
+                from ..core.harness import execute
+                return self.send_json(execute(root, data['project'], data['plan'], data.get('confirmed')))
             if path == '/api/assembly-trial':
                 from ..slicing.trial import trial_bytes
                 estimates = data.get('estimates')
@@ -1063,6 +1145,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 base = dict(run=data['run'], stage=data['stage'], plan=data['plan'])
                 result = create_run(root, data['project'], assembly_base=base, request_id=data['request_id'])
                 return self.mutation_receipt(project, run_id=result.name)
+            if path == '/api/spatial-preview':
+                from ..core.spatial import preview
+                return self.send_json(preview(project, data['context_id']))
+            if path == '/api/spatial-apply':
+                from ..core.spatial import apply
+                allowed = {'project','context_id','request_id','proposal','confirmed','by','note','approve_paint'}
+                if set(data) - allowed:
+                    raise ValueError('Invalid confirmation')
+                return self.send_json({'run_id': apply(root, data['project'], data)})
             if path == '/api/candidate-create':
                 from ..core.candidates import create
                 if data['engine'] not in ('extrude', 'hull', 'smooth', 'run'):
@@ -1104,9 +1195,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return self.send_json(start_execution(root, data['project'], data['run'], proof=proof))
             if path == '/api/dialogue':
                 from ..core.dialogue import send
-                if set(data) != {'project', 'text', 'request_id', 'context_id'}:
+                if set(data) - {'selection'} != {'project', 'text', 'request_id', 'context_id'}:
                     raise ValueError('Invalid user message fields')
-                row = send(root, data['project'], data['request_id'], data['context_id'], data['text'])
+                row = send(root, data['project'], data['request_id'], data['context_id'], data['text'], data.get('selection'))
                 return self.send_json({'message': row})
             if path == '/api/version-save':
                 from ..core.versions import save_version

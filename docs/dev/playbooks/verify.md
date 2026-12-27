@@ -12,8 +12,8 @@ python -m unittest discover -s tests -p 'test_web_dashboard.py' -k busy_retry -v
 
 ```sh
 python -m unittest discover -s tests -v
-fdm --help
-fdm --version
+fdm help
+fdm version
 python scripts/check_dev_docs.py
 ```
 

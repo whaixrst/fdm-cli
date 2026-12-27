@@ -295,7 +295,7 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 .trial-results tr:nth-child(even){background:#f0f6fc}
 @media(max-width:640px){.trial-dialog fieldset,.trial-dialog fieldset.trial-joint{grid-template-columns:1fr 1fr}.trial-dialog fieldset:not(.trial-joint) label:first-of-type{grid-column:1/-1}}
 
-#locationsDialog{width:min(510px,94vw);height:auto;color:#203b56}
+#locationsDialog{width:min(510px,94vw);height:fit-content;max-height:calc(100% - 24px);overflow:auto;color:#203b56}
 #locationsForm{padding:28px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
 #locationsForm h2{margin:0;font-size:21px}
 #locationsForm p{margin:0;color:#52647b;line-height:1.65;font-size:14px}

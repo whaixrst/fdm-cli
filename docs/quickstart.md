@@ -6,14 +6,14 @@
 
 ```sh
 uv tool install --python 3.12 "fdm-workbench @ https://github.com/whaixrst/fdm-cli/archive/refs/heads/main.zip"
-fdm --version
+fdm version
 fdm web
 ```
 
 首次在网页中选择工作空间和项目根目录。新工作空间会自动初始化。之后从任意目录运行 `fdm web` 即可。详见[工作台目录设置](web-ui.md#目录设置)。
 
 - 终端找不到 `fdm` 时运行 `uv tool update-shell`，然后重开终端。
-- 浏览器没有自动打开时，访问终端显示的地址。默认是 http://127.0.0.1:8765/ 。端口被占用时运行 `fdm web --port 8766`。
+- 浏览器没有自动打开时，访问终端显示的地址。工作台优先使用 `8765`；端口被占用时，会尝试到 `8775`。
 - 若提示 `No FDM workspace found`，请按下方步骤更新旧版，再重新启动。
 
 ### 安装可选依赖
@@ -29,11 +29,17 @@ Blender、Bambu Studio、ComfyUI 按流程需要另行安装和配置。
 
 ### 更新与卸载
 
-停止服务后，基础版执行下方命令获取最新的 main。若已选装功能，请重新运行上面带方括号的安装命令，保留所需依赖。
+用 `fdm help` 查看全部命令，`fdm version` 查看已装版本和可识别的提交。用下面三条命令检查、更新和启动：
 
 ```sh
-uv tool install --python 3.12 --reinstall "fdm-workbench @ https://github.com/whaixrst/fdm-cli/archive/refs/heads/main.zip"
+fdm check
+fdm update
+fdm web
 ```
+
+`fdm check` 只读取 GitHub 主分支的提交。`fdm update` 下载并验证该提交，更新当前 uv 安装，保留安装时选择的可选依赖和项目数据，不修改 Git 工作目录。已安装同一提交会跳过。当前工作台空闲时更新会关闭它；有任务在运行时，等任务结束后重试。
+
+旧版没有 `fdm update` 时，先停止旧工作台，再按本节顶部的安装命令重装一次：在 `uv tool install` 后添加 `--reinstall`，并按需保留上方示例中的可选依赖。通过开发者编辑模式安装时，继续用自己的 Git 工作区更新源码。
 
 卸载运行 `uv tool uninstall fdm-workbench`。工作空间、项目文件和 `~/.fdm/workbench.json` 保留在本机。
 

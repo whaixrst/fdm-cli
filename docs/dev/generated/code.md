@@ -21,11 +21,13 @@
 - `fdm candidate select` → `fdm.core.candidates.command`
 - `fdm candidate smooth` → `fdm.core.candidates.command`
 - `fdm capability` → `fdm.core.harness.<lambda>`
+- `fdm check` → `fdm.tool_update.check_command`
 - `fdm compare` → `fdm.core.release.compare`
 - `fdm delivery` → `fdm.core.delivery.command`
 - `fdm doctor` → `fdm.core.workspace.doctor`
 - `fdm fork-recolor` → `fdm.core.changes.fork_command`
 - `fdm harness` → `fdm.core.harness.command`
+- `fdm help` → `fdm.cli.help_command`
 - `fdm impact` → `fdm.core.changes.impact_command`
 - `fdm import` → `fdm.core.execution.import_artifacts`
 - `fdm init` → `fdm.core.workspace.init`
@@ -48,9 +50,10 @@
 - `fdm slice` → `fdm.core.commands.<lambda>`
 - `fdm smoke` → `fdm.core.smoke.smoke`
 - `fdm status` → `fdm.core.project.status`
+- `fdm update` → `fdm.tool_update.update_command`
 - `fdm validate` → `fdm.validators.gate.validate`
 - `fdm verify-release` → `fdm.core.release.verify_release`
-- `fdm version` → `fdm.core.versions.command`
+- `fdm version` → `fdm.tool_update.version_command`
 - `fdm version fork-recolor` → `fdm.core.versions.command`
 - `fdm version list` → `fdm.core.versions.command`
 - `fdm version restore` → `fdm.core.versions.command`
@@ -137,8 +140,8 @@
 - [src/fdm/adapters/slicer_audit.py](../../../src/fdm/adapters/slicer_audit.py) · `SlicerAuditAdapter, SlicerAuditAdapter.validate_stage, SlicerAuditAdapter.execute`
   - 导入 `fdm.adapters.base, fdm.core.artifact, fdm.core.common, fdm.dfam.contracts, fdm.parts.contracts, fdm.slicing.audit`
 - [src/fdm/blender_worker.py](../../../src/fdm/blender_worker.py) · `—`
-- [src/fdm/cli.py](../../../src/fdm/cli.py) · `_repair_file_before_run, _CommandParser, _CommandParser.parse_known_args, main`
-  - 导入 `fdm.core.commands, fdm.core.common, fdm.core.delivery, fdm.core.diagnostics, fdm.core.harness, fdm.core.log_policy, fdm.core.project, fdm.core.session, fdm.core.smoke, fdm.core.workflow_commands, fdm.core.workspace, fdm.web.server`
+- [src/fdm/cli.py](../../../src/fdm/cli.py) · `_repair_file_before_run, _CommandParser, _CommandParser.parse_known_args, help_command, main`
+  - 导入 `fdm.core.commands, fdm.core.common, fdm.core.delivery, fdm.core.diagnostics, fdm.core.harness, fdm.core.log_policy, fdm.core.project, fdm.core.session, fdm.core.smoke, fdm.core.workflow_commands, fdm.core.workspace, fdm.tool_update, fdm.web.server`
 - [src/fdm/core/__init__.py](../../../src/fdm/core/__init__.py) · `—`
 - [src/fdm/core/agent_handoff.py](../../../src/fdm/core/agent_handoff.py) · `next_action`
   - 导入 `fdm.core.run_policy, fdm.core.runtime`
@@ -234,7 +237,7 @@
 - [src/fdm/core/v3.py](../../../src/fdm/core/v3.py) · `is_v3, stage_order, stage_name, _relative, validate_pipeline, require_dependencies, check_outputs, verify_saved_outputs`
   - 导入 `fdm.adapters.base, fdm.adapters.registry, fdm.core.artifact, fdm.core.common, fdm.core.delivery_policy, fdm.core.templates, fdm.slicing.package_receipt, fdm.slicing.provenance, fdm.validators.quality, fdm.validators.structure`
 - [src/fdm/core/versions.py](../../../src/fdm/core/versions.py) · `_directory, _inventory, _read, read_version, summary, save_version, list_versions, restore_version, fork_version, command, register`
-  - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.delivery_policy, fdm.core.project, fdm.core.runtime, fdm.core.session, fdm.core.stage_transactions, fdm.core.v3, fdm.validators.frozen_evidence, fdm.validators.structure`
+  - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.delivery_policy, fdm.core.project, fdm.core.runtime, fdm.core.session, fdm.core.stage_transactions, fdm.core.v3, fdm.tool_update, fdm.validators.frozen_evidence, fdm.validators.structure`
 - [src/fdm/core/visual_color.py](../../../src/fdm/core/visual_color.py) · `validate, decode, project, review_revision, revise`
   - 导入 `fdm.adapters.silhouette, fdm.core.artifact, fdm.core.candidates, fdm.core.common, fdm.core.runtime, fdm.core.surface, fdm.validators.projection`
 - [src/fdm/core/visual_plan.py](../../../src/fdm/core/visual_plan.py) · `proposal, verify, failure, execute`
@@ -293,6 +296,8 @@
   - 导入 `fdm.recolor, fdm.regions, fdm.slicing.motion, fdm.slicing.package_receipt`
 - [src/fdm/slicing/trial.py](../../../src/fdm/slicing/trial.py) · `_read, _positive, _choices, _draft, _delta, _compare, _clearance, _compare_sheet, trial, trial_bytes`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.parts.assembly, fdm.slicing.estimate`
+- [src/fdm/tool_update.py](../../../src/fdm/tool_update.py) · `archive, revision_in, installed_revision, build_identity, latest_revision, version_command, check_command, read_receipt, installed_extras, ManagedInstall, tool_dir, managed_install, verify_install, uv_install, replace_install, apply_update, update_command, register`
+  - 导入 `fdm.web.control`
 - [src/fdm/validators/__init__.py](../../../src/fdm/validators/__init__.py) · `—`
 - [src/fdm/validators/appearance.py](../../../src/fdm/validators/appearance.py) · `_has_uri, read_mesh, compare, smooth, smooth_vertices`
   - 导入 `fdm.adapters.silhouette`
@@ -319,12 +324,14 @@
 - [src/fdm/validators/support.py](../../../src/fdm/validators/support.py) · `Incomplete, unknown, assess, _grid, recommend, priority`
   - 导入 `fdm.slicing.motion`
 - [src/fdm/web/__init__.py](../../../src/fdm/web/__init__.py) · `—`
+- [src/fdm/web/control.py](../../../src/fdm/web/control.py) · `state_dir, locked, registered, request, instances, stop_idle`
+  - 导入 `fdm.core.locations`
 - [src/fdm/web/paint_preview.py](../../../src/fdm/web/paint_preview.py) · `paint_data`
   - 导入 `fdm.core.surface, fdm.recolor, fdm.regions`
 - [src/fdm/web/preview.py](../../../src/fdm/web/preview.py) · `PreviewUnavailable, _lock_for, _cache_dir, glb_views, embedded_3mf_preview`
   - 导入 `fdm.core.artifact, fdm.core.runtime`
-- [src/fdm/web/server.py](../../../src/fdm/web/server.py) · `_reference_card, _recolor_image, _project_reference_specs, refs, run_refs, find_reference, project_reference_name, create_web_project, list_projects, project_path, recorded_artifact, inherited_regions, saved_artifact, upload_view, tail_log, repair_progress, _JobOutput, _JobOutput.__init__, _JobOutput.write, _JobOutput.flush, _job_public, latest_job, _run_execute_job, start_execution, approve_stage, continuation_job, load_repair_candidate, validate_run_now, release_version, _disposition_param, parse_multipart, import_stage_files, DashboardHandler, DashboardHandler.log_message, DashboardHandler.secure, DashboardHandler.headers_common, DashboardHandler.send_bytes, DashboardHandler.send_file, DashboardHandler.send_json, DashboardHandler.query, DashboardHandler.handle_error, DashboardHandler.session_view, DashboardHandler.mutation_receipt, DashboardHandler.do_GET, DashboardHandler.do_POST, DashboardHandler.dispatch, DashboardHandler.configure, DashboardHandler.read_request, DashboardHandler.write_request, serve, command, add_commands`
-  - 导入 `fdm.core.artifact, fdm.core.assembly, fdm.core.assistant, fdm.core.cad, fdm.core.candidates, fdm.core.capabilities, fdm.core.changes, fdm.core.common, fdm.core.delivery, fdm.core.diagnostics, fdm.core.dialogue, fdm.core.execution, fdm.core.gear_handoff, fdm.core.geometry_repair, fdm.core.harness, fdm.core.locations, fdm.core.pipeline, fdm.core.planetary, fdm.core.project, fdm.core.references, fdm.core.release, fdm.core.run_service, fdm.core.runtime, fdm.core.selection, fdm.core.session, fdm.core.slice_risk, fdm.core.spatial, fdm.core.templates, fdm.core.versions, fdm.regions, fdm.slicing.trial, fdm.validators.gate, fdm.web.paint_preview, fdm.web.preview`
+- [src/fdm/web/server.py](../../../src/fdm/web/server.py) · `_reference_card, _recolor_image, _project_reference_specs, refs, run_refs, find_reference, project_reference_name, create_web_project, list_projects, project_path, recorded_artifact, inherited_regions, saved_artifact, upload_view, tail_log, repair_progress, _JobOutput, _JobOutput.__init__, _JobOutput.write, _JobOutput.flush, _job_public, latest_job, _run_execute_job, start_execution, approve_stage, continuation_job, load_repair_candidate, validate_run_now, release_version, _disposition_param, parse_multipart, import_stage_files, DashboardHandler, DashboardHandler.log_message, DashboardHandler.secure, DashboardHandler.headers_common, DashboardHandler.send_bytes, DashboardHandler.send_file, DashboardHandler.send_json, DashboardHandler.query, DashboardHandler.handle_error, DashboardHandler.session_view, DashboardHandler.mutation_receipt, DashboardHandler.do_GET, DashboardHandler.do_POST, DashboardHandler.lifecycle, DashboardHandler.dispatch, DashboardHandler.configure, DashboardHandler.read_request, DashboardHandler.write_request, WorkbenchServer, bind_server, serve, command, add_commands`
+  - 导入 `fdm.core.artifact, fdm.core.assembly, fdm.core.assistant, fdm.core.cad, fdm.core.candidates, fdm.core.capabilities, fdm.core.changes, fdm.core.common, fdm.core.delivery, fdm.core.diagnostics, fdm.core.dialogue, fdm.core.execution, fdm.core.gear_handoff, fdm.core.geometry_repair, fdm.core.harness, fdm.core.locations, fdm.core.pipeline, fdm.core.planetary, fdm.core.project, fdm.core.references, fdm.core.release, fdm.core.run_service, fdm.core.runtime, fdm.core.selection, fdm.core.session, fdm.core.slice_risk, fdm.core.spatial, fdm.core.templates, fdm.core.versions, fdm.regions, fdm.slicing.trial, fdm.tool_update, fdm.validators.gate, fdm.web.control, fdm.web.paint_preview, fdm.web.preview`
 
 ## Web 自研静态文件与前端测试
 
@@ -614,6 +621,14 @@
   - `Templates.test_resource_and_init`
   - `Templates.test_project_template`
   - `Templates.test_route_and_scope_guard`
+- [tests/test_tool_lifecycle.py](../../../tests/test_tool_lifecycle.py)
+  - `ToolCommands.test_help_version_and_snapshot_compatibility`
+  - `ToolCommands.test_check_reports_same_version_new_commit_without_installing`
+  - `ToolCommands.test_update_stages_before_stopping_web_and_restores_install_on_failure`
+  - `ToolCommands.test_failed_preparation_never_stops_the_existing_workbench`
+  - `ToolCommands.test_uv_receipt_retains_selected_extras_and_rejects_other_tools`
+  - `ToolCommands.test_revision_requires_an_official_pinned_source`
+  - `WorkbenchLifecycle.test_web_skips_foreign_port_reuses_instance_and_refuses_busy_update`
 - [tests/test_trial.py](../../../tests/test_trial.py)
   - `Trial.test_mixed_directions_and_signed_clearances`
   - `Trial.test_invalid_or_incomplete_sheet`

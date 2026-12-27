@@ -37,12 +37,21 @@ class _CommandParser(argparse.ArgumentParser):
         return super().parse_known_args(args, namespace)
 
 
+def help_command(args):
+    args.help_parser.print_help()
+
+
 def main(argv=None):
-    ap=_CommandParser(prog='fdm',description='AI FDM production workbench')
+    ap=_CommandParser(prog='fdm', description='AI FDM production workbench', add_help=False,
+                      epilog='Common commands: fdm help, fdm version, fdm check, fdm update, fdm web.')
     from . import __version__
-    ap.add_argument('--version',action='version',version='fdm '+__version__)
+    ap.add_argument('-h', '--help', action='help', help=argparse.SUPPRESS)
+    ap.add_argument('--version', action='version', version='fdm '+__version__, help=argparse.SUPPRESS)
     ap.add_argument('--verbose', action='store_true', help='Echo diagnostic events to stderr; JSONL logs are always saved')
     sp=ap.add_subparsers(dest='cmd',required=True)
+    sp.add_parser('help', help='Show all commands and usage').set_defaults(fn=help_command, help_parser=ap)
+    from .tool_update import register as register_tool_commands
+    register_tool_commands(sp)
     p=sp.add_parser('init',help='Initialize workspace without overwriting existing files')
     p.add_argument('path',nargs='?',default='.')
     p.set_defaults(fn=init)
@@ -92,6 +101,8 @@ def main(argv=None):
     for parser in sp.choices.values():
         parser.add_argument('--verbose', action='store_true', default=argparse.SUPPRESS, help='Echo diagnostic events to stderr')
     args=ap.parse_args(argv)
+    if args.cmd == 'version' and args.project is not None and args.operation is None:
+        sp.choices['version'].error('a design snapshot operation is required when a project is specified')
     with invocation(args) as log:
         event('cli.start', version=__version__, log_path=str(log.path), retry=getattr(args,'retry',False), until=getattr(args,'until',None))
         try:

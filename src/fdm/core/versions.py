@@ -186,16 +186,20 @@ def command(args):
 
 
 def register(sp):
-    parser = sp.add_parser('version', help='Save and select design snapshots independently of Runs')
-    parser.add_argument('project')
-    parser.set_defaults(fn=command)
-    actions = parser.add_subparsers(dest='operation', required=True)
+    from ..tool_update import version_command
+
+    parser = sp.add_parser('version', help='Show the installed FDM version, or manage a project snapshot')
+    parser.add_argument('project', nargs='?')
+    parser.set_defaults(fn=version_command)
+    actions = parser.add_subparsers(dest='operation')
     save = actions.add_parser('save', help='Save verified completed outputs without selecting them')
+    save.set_defaults(fn=command)
     save.add_argument('--run', required=True)
     save.add_argument('--base-sha256', required=True, help='Manifest digest from impact')
-    actions.add_parser('list', help='List snapshots and current selection revision')
+    actions.add_parser('list', help='List snapshots and current selection revision').set_defaults(fn=command)
     for operation in ('verify', 'restore', 'fork-recolor'):
         action = actions.add_parser(operation)
+        action.set_defaults(fn=command)
         action.add_argument('version')
         if operation == 'restore':
             action.add_argument('--revision', type=int, required=True, help='Revision from version list')

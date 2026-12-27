@@ -60,24 +60,18 @@ def use_workspace(root):
 
 
 def workspace():
-    from .locations import validate_workspace, settings
+    from .locations import validate_workspace, owner
     if _active_root.get() is not None:
         return _active_root.get()
-    for p in (Path.cwd(), *Path.cwd().parents):
+    cwd = Path.cwd()
+    for p in (cwd, *cwd.parents):
         if (p/'workspace.json').is_file():
             return validate_workspace(p)
-    for root, projects in settings()['projects'].items():
-        if Path.cwd().is_relative_to(Path(projects)):
-            return validate_workspace(Path(root))
+    root = owner(cwd)
+    if root is not None:
+        return validate_workspace(root)
     raise ValueError('No FDM workspace found; run fdm init first.')
 
 def project(w, ident):
-    parts=ident.split('/')
-    if len(parts)!=2:
-        raise ValueError('Project ID must be SERIES/SLUG.')
-    from .artifact import safe
-    from .locations import projects_dir
-    p = safe(projects_dir(w), Path(slug(parts[0])) / slug(parts[1]))
-    if not safe(p, 'design.json').is_file():
-        raise ValueError(f'Project not found: {ident}')
-    return p
+    from .locations import find_project
+    return find_project(w, ident)

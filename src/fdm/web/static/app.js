@@ -89,15 +89,13 @@ function statusView(row,progress){
 }
 
 function bindLocations(config){
-  const dialog=$("#locationsDialog"), workspace=$("#workspaceInput"), projects=$("#projectsInput");
+  const dialog=$("#locationsDialog"), workspace=$("#workspaceInput");
   const error=$("#locationsError"), save=$("#saveLocations"), cancel=$("#cancelLocations");
   const open=()=>{
     workspace.value=config.workspace||config.suggested;
-    projects.value=config.projects||"";
     error.textContent="";
     dialog.showModal();
   };
-  workspace.oninput=()=>{projects.value=workspace.value.trim()===config.workspace?config.projects:"";};
   cancel.hidden=!config.workspace;
   cancel.onclick=()=>dialog.close();
   dialog.oncancel=event=>{if(!config.workspace||save.disabled)event.preventDefault();};
@@ -109,7 +107,7 @@ function bindLocations(config){
     save.disabled=cancel.disabled=true;
     try{
       await api("/api/workspace",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({workspace:workspace.value.trim(),projects:projects.value.trim()})});
+        body:JSON.stringify({workspace:workspace.value.trim()})});
       location.reload();
     }catch(e){
       error.textContent=e.message;

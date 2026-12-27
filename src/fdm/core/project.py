@@ -1,10 +1,13 @@
 """Project and run creation, status queries."""
-import shutil
+from contextlib import nullcontext
 import re
+import shutil
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
-from .locations import projects_dir
+from . import locations
 from .common import slug, workspace, project, dump, load
 from .artifact import safe, sha
 from .runtime import lock, now
@@ -16,12 +19,11 @@ REQUEST_ID = re.compile(r'[0-9a-f]{32}')
 
 def new(a):
     w = workspace()
-    with lock(w):
-        p = create_project(w, a)
+    p = create_project(w, a)
     print(f'Created {a.series}/{a.name}: {p}')
 
 
-def create_project(w, a, *, pipeline=None):
+def create_project(w, a, *, pipeline=None, directory=None):
     """Create a project without starting a run or changing workspace defaults."""
     from .dialogue import clean_text, seed
     kind = getattr(a, 'text_kind', None)
@@ -36,34 +38,68 @@ def create_project(w, a, *, pipeline=None):
             pipeline = template_json('workspace', 'workflows/pipelines/operators.v3.json')
     elif brief is not None:
         brief = clean_text(brief)
-    series=slug(a.series)
-    name=slug(a.name)
-    p=safe(projects_dir(w), Path(series) / name)
-    if p.exists():
-        raise ValueError(f'Project directory already exists: {p}')
-    p.mkdir(parents=True)
-    try:
-        for d in ('references/original','references/views','assets/approved','runs','releases','notes'):
-            (p/d).mkdir(parents=True)
-        data = template_json('project', 'design.json')
-        data.update(id=f'{series}/{name}', title=a.title or name, route=route)
-        if kind:
-            data['text_kind'] = kind
-        if brief:
-            data['brief'] = brief
-        if pipeline is not None:
-            dump(p/'pipeline.json', pipeline)
-        dump(p/'design.json', data)
-        install_file('project', 'AGENTS.md', p/'AGENTS.md')
-        from .session import ensure
-        ensure(p)
-        if brief:
-            seed(p, brief)
-    except Exception:
-        shutil.rmtree(p, ignore_errors=True)
-        raise
-    event('project.created',project_id=f'{series}/{name}',route=route)
+    series, name = slug(a.series), slug(a.name)
+    ident = f'{series}/{name}'
+    custom = isinstance(directory, str) and bool(directory.strip())
+    with locations.directory_lock() if custom else nullcontext(), lock(w):
+        config = locations.settings()
+        p, external = locations.project_destination(w, ident, directory, config)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix='.fdm-project-', dir=p.parent) as staging:
+            # The temp directory owns the scaffold until the final rename.
+            proposal = Path(staging)/'project'
+            _scaffold(proposal, ident, a.title or name, route, kind, brief, pipeline, seed)
+            _publish_project(w, ident, p, proposal, config if external else None)
+    event('project.created',project_id=ident,route=route)
     return p
+
+
+def _scaffold(p, ident, title, route, kind, brief, pipeline, seed):
+    from .session import ensure
+
+    for d in ('references/original','references/views','assets/approved','runs','releases','notes'):
+        (p/d).mkdir(parents=True)
+    data = template_json('project', 'design.json')
+    data.update(id=ident, title=title, route=route)
+    if kind:
+        data['text_kind'] = kind
+    if brief:
+        data['brief'] = brief
+    if pipeline is not None:
+        dump(p/'pipeline.json', pipeline)
+    dump(p/'design.json', data)
+    install_file('project', 'AGENTS.md', p/'AGENTS.md')
+    ensure(p)
+    if brief:
+        seed(p, brief)
+
+
+def _publish_project(w, ident, path, draft, config):
+    # Record the external path first so a crash cannot hide a published project.
+    # A failed rename restores the previous registration, if it changed.
+    added = False
+    if config is not None:
+        config.setdefault('workspace', str(w))
+        rows = config['project_directories'].setdefault(str(w), {})
+        if ident not in rows:
+            rows[ident] = str(path)
+            dump(locations.preferences(), config)
+            added = True
+    empty_mode = None
+    try:
+        if path.exists():
+            mode = stat.S_IMODE(path.stat().st_mode)
+            draft.chmod(mode)
+            path.rmdir()  # Refuse to remove data if the empty directory has changed.
+            empty_mode = mode
+        draft.rename(path)
+    except Exception:
+        if added:
+            del rows[ident]
+            dump(locations.preferences(), config)
+        if empty_mode is not None and not path.exists():
+            path.mkdir(mode=empty_mode, exist_ok=True)
+        raise
 
 def new_run(a):
     r = create_run(workspace(), a.project, a.route, request_id=getattr(a, 'request_id', None))
@@ -217,7 +253,7 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
 
 def status(a):
     w=workspace()
-    items=[project(w,a.project)] if a.project else sorted(x.parent for x in projects_dir(w).glob('*/*/design.json'))
+    items=[project(w,a.project)] if a.project else locations.project_paths(w)
     if not items:
         print('No projects.')
         return

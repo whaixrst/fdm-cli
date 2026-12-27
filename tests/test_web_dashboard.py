@@ -167,11 +167,15 @@ class WebDashboard(unittest.TestCase):
             self.assertEqual(self.post_json('/api/workspace', config, token=False)[0], 403)
             self.assertFalse(root.exists())
             self.assertEqual(self.post_json('/api/workspace', config)[0], 200)
-            token = self.server.token
             self.assertEqual(json.loads(self.request('/api/bootstrap')[1])['projects'], str(projects))
             data = dict(route='reconstruction', name='huahua', series='panda', title='新项目')
             self.assertEqual(self.post_json('/api/projects', data)[0], 200)
             ident = 'panda/huahua'
+            self.assertEqual(C.project(root, ident), projects/ident)
+            self.assertEqual(self.post_json('/api/workspace', dict(workspace=str(root)))[0], 200)
+            token = self.server.token
+            self.assertEqual(self.post_json('/api/projects', dict(data, name='new', directory=''))[0], 200)
+            self.assertEqual(C.project(root, 'panda/new'), root/'projects/panda/new')
             self.assertEqual(C.project(root, ident), projects/ident)
             code, result = self.post_json('/api/new-run', dict(project=ident))
             self.assertEqual(code, 200, result)
@@ -202,6 +206,84 @@ class WebDashboard(unittest.TestCase):
                 self.assertEqual(self.post_json('/api/workspace', dict(workspace=str(self.root)))[0], 409)
             self.assertFalse(locations.preferences().exists())
             self.assertEqual(self.server.workspace, self.root)
+
+    def test_web_setup_defers_project_directories_to_creation(self):
+        from fdm.core import locations
+        from fdm.core.log_policy import log_directories
+        from fdm.core.runtime import lock, read_run, WorkspaceLocked
+        from fdm.core.run_update import PENDING
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(locations, 'preferences', return_value=self.root/'prefs.json'):
+            base = Path(tmp).resolve()
+            root, first, second = base/'workspace', base/'first model', base/'second model'
+            second.mkdir()
+            self.server.workspace = None
+            self.assertEqual(self.post_json('/api/workspace', dict(workspace=str(root)))[0], 200)
+            self.assertTrue((root/'workspace.json').is_file())
+            self.assertFalse((root/'projects').exists())
+            self.assertFalse(first.exists())
+            project = dict(route='reconstruction', series='models', title='Model')
+            for name, destination in [('first', first), ('second', second)]:
+                code, result = self.post_json('/api/projects', dict(project, name=name, directory=str(destination)))
+                self.assertEqual(code, 200, result)
+                self.assertEqual(result['project'], f'models/{name}')
+                self.assertEqual(C.load(destination/'design.json')['id'], result['project'])
+                self.assertEqual(C.project(root, result['project']), destination)
+            self.assertFalse((root/'projects').exists())
+            code, result = self.post_json('/api/projects', dict(project, name='default', directory=''))
+            self.assertEqual(code, 200, result)
+            self.assertEqual(C.project(root, 'models/default'), root/'projects/models/default')
+            self.assertEqual(self.post_json('/api/workspace', dict(workspace=str(self.root)))[0], 200)
+            self.assertEqual(self.post_json('/api/workspace', dict(workspace=str(root)))[0], 200)
+            code, body, _ = self.request('/api/projects')
+            self.assertEqual(code, 200)
+            listed = json.loads(body)['projects']
+            self.assertEqual({item['id'] for item in listed}, {'models/first', 'models/second', 'models/default'})
+            code, result = self.post_json('/api/new-run', dict(project='models/first'))
+            self.assertEqual(code, 200, result)
+            run_id = result['session']['active_run']
+            run = first/'runs'/run_id
+            self.assertIn(run/'logs', list(log_directories(root)))
+            with patch.object(Path, 'cwd', return_value=first/'references'):
+                self.assertEqual(C.workspace(), root)
+            (run/PENDING).mkdir()
+            with lock(root):
+                # Bypass the in-thread shortcut to simulate a separate reader.
+                with patch('fdm.core.runtime._held_workspace') as held:
+                    held.get.return_value = None
+                    with self.assertRaises(WorkspaceLocked):
+                        read_run(first, run_id)
+            with patch('fdm.core.run_update.recover') as recover:
+                read_run(first, run_id)
+                recover.assert_called_once()
+
+    def test_web_project_directory_rejects_conflicts(self):
+        from fdm.core import locations
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(locations, 'preferences', return_value=self.root/'prefs.json'):
+            base = Path(tmp).resolve()
+            taken, stored, link = base/'taken', base/'stored', base/'link'
+            taken.mkdir()
+            (taken/'keep.txt').write_text('keep', encoding='utf-8')
+            project = dict(route='reconstruction', series='panda', title='Model')
+            invalid = ['relative', 42, str(taken), str(base/'missing'/'nested'),
+                       str(self.root/'profiles'/'model')]
+            try:
+                link.symlink_to(taken, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                pass
+            else:
+                invalid.append(str(link/'nested'))
+            for directory in invalid:
+                with self.subTest(directory=directory):
+                    self.assertEqual(self.post_json('/api/projects', dict(project, name='first', directory=directory))[0], 400)
+            self.assertEqual(self.post_json('/api/projects', dict(project, name='first', directory=str(stored)))[0], 200)
+            for name, directory in [('first', base/'unused'), ('second', stored), ('parent', base), ('child', stored/'nested')]:
+                self.assertEqual(self.post_json('/api/projects', dict(project, name=name, directory=str(directory)))[0], 400)
+            self.assertFalse((base/'unused').exists())
+            self.assertFalse((base/'missing').exists())
+            self.assertEqual([item.name for item in taken.iterdir()], ['keep.txt'])
+            self.assertEqual((taken/'keep.txt').read_text(encoding='utf-8'), 'keep')
 
     def test_web_project_creation_and_snapshot_selection(self):
         payload = dict(title='花花', series='panda', name='new-model', route='reconstruction')

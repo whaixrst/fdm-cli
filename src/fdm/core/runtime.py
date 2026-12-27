@@ -34,7 +34,7 @@ def read_run(project, run_id):
     from .run_update import PENDING, recover
     if safe(r, PENDING).exists():
         from .locations import owner
-        workspace = owner(project.parents[1]) or project.parents[2]
+        workspace = owner(project) or project.parents[2]
         with contextlib.nullcontext() if _held_workspace.get() == workspace.resolve() else lock(workspace):
             recover(r, save)
     return r, C.load(path)

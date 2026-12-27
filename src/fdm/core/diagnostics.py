@@ -66,6 +66,8 @@ class Session:
                 root = workspace()
             elif args.cmd == 'init':
                 root = Path(args.path).expanduser().resolve()
+            elif args.cmd in ('help', 'check', 'update') or (args.cmd == 'version' and self.project is None):
+                root = None
             else:
                 root = next((p for p in (Path.cwd(), *Path.cwd().parents)
                              if (p/'workspace.json').is_file()), None)

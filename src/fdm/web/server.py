@@ -3,6 +3,7 @@
 Core services enforce workspace locks, approval and execution policies.
 """
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -37,6 +38,7 @@ from ..core.release import release as release_run
 from ..core.references import (MAX_UPLOAD_BYTES, RECOLOR_VIEWS, VIEWS, image_requirements,
                                png_header, png_metadata, reference_name)
 from ..validators.gate import validate_run
+from . import control
 from .preview import GLB_VIEWS, embedded_3mf_preview, glb_views
 
 REFERENCE_IMAGES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -715,13 +717,43 @@ class DashboardHandler(BaseHTTPRequestHandler):
     _guard = threading.Lock()
 
     def do_GET(self):
-        self.dispatch(self.read_request)
+        if self.path == control.CONTROL_PATH:
+            self.lifecycle()
+        else:
+            self.dispatch(self.read_request)
 
     def do_POST(self):
-        self.dispatch(self.write_request)
+        if self.path == control.CONTROL_PATH:
+            self.lifecycle(stop=True)
+        else:
+            self.dispatch(self.write_request)
+
+    def lifecycle(self, *, stop=False):
+        token = getattr(self.server, 'control_token', None)
+        if (not token or not self.secure() or self.headers.get('Origin') is not None
+                or not secrets.compare_digest(self.headers.get(control.CONTROL_HEADER, ''), token)):
+            return self.send_json({'error': 'WorkBench control not allowed'}, 403)
+        with self._guard, _JOBS_LOCK:
+            busy = (getattr(self.server, 'stopping', False) or bool(getattr(self.server, 'active', 0))
+                    or any(job['status'] == 'running' for job in _JOBS.values()))
+            status = {'schema': 'fdm.web.control.v1', 'build': self.server.build,
+                      'workspace': str(self.server.workspace) if self.server.workspace else None,
+                      'projects': str(self.server.projects) if self.server.projects else None,
+                      'busy': busy}
+            if stop and not busy:
+                self.server.stopping = True
+        if stop and busy:
+            return self.send_json({'error': 'WorkBench is busy'}, 409)
+        try:
+            self.send_json(status)
+        finally:
+            if stop:
+                self.server.shutdown()
 
     def dispatch(self, action):
         with self._guard:
+            if getattr(self.server, 'stopping', False):
+                return self.send_json({'error': 'WorkBench is stopping for an update'}, 503)
             self.root = self.server.workspace
             self.token = self.server.token
             self.server.active = getattr(self.server, 'active', 0) + 1
@@ -1243,29 +1275,71 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.handle_error(exc)
 
 
-def serve(port=8765, open_browser=True, root=None):
+DEFAULT_PORTS = tuple(range(8765, 8776))
+
+
+class WorkbenchServer(ThreadingHTTPServer):
+    allow_reuse_address = os.name != 'nt'
+    allow_reuse_port = False
+
+
+def bind_server(ports):
+    for port in ports:
+        try:
+            return WorkbenchServer(('127.0.0.1', port), DashboardHandler)
+        except OSError as exc:
+            if exc.errno not in (errno.EADDRINUSE, 10048):
+                raise
+    occupied = str(ports[0]) if len(ports) == 1 else f'{ports[0]}–{ports[-1]}'
+    raise ValueError(f'Local port {occupied} is occupied. Close the other service or choose another port.')
+
+
+def serve(port=None, open_browser=True, root=None):
+    from ..tool_update import build_identity
+
     if root is None:
         try:
             root = locations.startup()
         except (OSError, ValueError) as exc:
             print(f'Workspace unavailable: {exc}', flush=True)
-    if not isinstance(port, int) or not 1024 <= port <= 65535:
+    if port is not None and (type(port) is not int or not 1024 <= port <= 65535):
         raise ValueError('Port must be between 1024 and 65535')
-    server = ThreadingHTTPServer(('127.0.0.1', port), DashboardHandler)
-    server.workspace = root
-    server.projects = locations.projects_dir(root) if root else None
-    server.token = secrets.token_urlsafe(32)
-    server.daemon_threads = True
-    url = f'http://127.0.0.1:{port}'
-    print('FDM Workbench: ' + url, flush=True)
-    print('Workspace: ' + (str(root) if root else 'configure in browser'), flush=True)
-    print('Local only. Press Ctrl+C to stop.', flush=True)
-    if open_browser:
-        webbrowser.open(url)
-    try:
-        server.serve_forever(poll_interval=0.25)
-    finally:
-        server.server_close()
+    projects = locations.projects_dir(root) if root else None
+    ports = DEFAULT_PORTS if port is None else (port,)
+    build = build_identity()
+    with contextlib.ExitStack() as cleanup:
+        with control.locked():
+            existing = next((row for row in control.instances()
+                             if row['port'] in ports and row.get('build') == build
+                             and row.get('workspace') == (str(root) if root else None)
+                             and row.get('projects') == (str(projects) if projects else None)), None)
+            server = None
+            if existing is None:
+                server = bind_server(ports)
+                server.workspace, server.projects, server.build = root, projects, build
+                server.token = secrets.token_urlsafe(32)
+                server.control_token = secrets.token_hex(32)
+                try:
+                    cleanup.enter_context(control.registered(server.server_port, server.control_token))
+                except BaseException:
+                    server.server_close()
+                    raise
+                cleanup.callback(server.server_close)
+        selected = server.server_port if server else existing['port']
+        url = f'http://127.0.0.1:{selected}'
+        if server:
+            if selected != ports[0]:
+                print(f'Port {ports[0]} is occupied; using {selected}.', flush=True)
+            print('FDM Workbench: ' + url, flush=True)
+            print('Workspace: ' + (str(root) if root else 'configure in browser'), flush=True)
+            print('Local only. Press Ctrl+C to stop.', flush=True)
+        else:
+            print('FDM Workbench is already running: ' + url, flush=True)
+        if open_browser:
+            webbrowser.open(url)
+        if server:
+            server.serve_forever(poll_interval=0.25)
+        return url
 
 
 def command(args):
@@ -1274,6 +1348,6 @@ def command(args):
 
 def add_commands(sp):
     p = sp.add_parser('web', help='Open the offline, local project dashboard')
-    p.add_argument('--port', type=int, default=8765)
+    p.add_argument('--port', type=int)
     p.add_argument('--no-open', action='store_true')
     p.set_defaults(fn=command)

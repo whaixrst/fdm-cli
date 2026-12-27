@@ -6,6 +6,8 @@
 
 | 任务 | 首查代码 | 回归入口 |
 | --- | --- | --- |
+| [版本检查与安装失败恢复](domains/tool-lifecycle.md) | `tool_update.py::apply_update` | `tests/test_tool_lifecycle.py::test_update_stages_before_stopping_web_and_restores_install_on_failure` |
+| [端口冲突、工作台复用和空闲退出](domains/tool-lifecycle.md) | `web/server.py::serve` | `tests/test_tool_lifecycle.py::test_web_skips_foreign_port_reuses_instance_and_refuses_busy_update` |
 | [多视图失败重建与复测](flows/visual-design.md) | `core/visual_plan.py::execute` | `tests/test_visual_plan.py::test_visual_retry` |
 | [参考变化与计划失效](flows/visual-design.md) | `core/visual_plan.py::verify` | `tests/test_visual_plan.py::test_visual_stale` |
 | [投影遮挡](flows/visual-design.md) | `validators/projection.py::frontmost` | `tests/test_visual_plan.py::test_hidden_face_not_painted` |

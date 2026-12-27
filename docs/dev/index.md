@@ -22,6 +22,8 @@
 | [机械零件建模和修订](flows/mechanical.md) | `core/harness.py::mechanical_spec` | `tests/test_mechanical.py::test_budget_and_revision` |
 | [旋转间隙与导出复测](flows/mechanical.md) | `validators/mechanical.py::rotate` | `tests/test_mechanical.py::test_repair` |
 | [暂停和撤销机械计划](flows/mechanical.md) | `core/harness.py::control` | `tests/test_mechanical.py::test_control` |
+| [支撑困料与退出方向](flows/manufacturing-delivery.md) | `validators/support.py::assess` | `tests/test_support_access.py::test_closed_and_open_exit` |
+| [切片后拆件建议](flows/manufacturing-delivery.md) | `validators/support.py::recommend` | `tests/test_support_access.py::test_enclosed_respects_joint_and_assembly` |
 | [M4 统一交付与归档等级](flows/manufacturing-delivery.md) | `core/delivery.py::inspect` | `tests/test_delivery.py::test_archive_and_tamper` |
 | [自动生成分盘和多色候选](flows/manufacturing-delivery.md) | `core/delivery.py::prepare` | `tests/test_delivery.py::test_prepared_rejects_changed_baseline_before_publishing` |
 | [逐盘对象及漏切](flows/manufacturing-delivery.md) | `slicing/plates.py::check_objects` | `tests/test_delivery.py::test_plate_assignments_reject_missing_duplicate_and_skipped_parts` |

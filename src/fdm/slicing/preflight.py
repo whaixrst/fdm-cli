@@ -13,6 +13,8 @@ from ..core.runtime import config, location
 from ..parts.assembly import libraries, number, solid
 from ..parts.orientation import rank
 from .audit import audit_3mf
+from .motion import supports_bambu_controls
+from ..validators import support
 from .package_receipt import _xml, _metadata, printer_profile, _read
 
 
@@ -158,6 +160,7 @@ def prepare(screen, profile, constraints):
     elif best["across_layers"] or best["finish_down"]:
         reasons.append("推荐方向仍有层间受力或外观面风险，请复核。")
     elif screen["bridge_span_mm"] or screen["support_mm2"] > 0:
+        decision["support_only"] = not locked and not screen["bridge_span_mm"]
         reasons.append("存在桥接或悬垂，先复核支撑和可拆性，避免破坏连接。")
     else:
         decision["action"] = "one_piece"
@@ -318,14 +321,15 @@ def slice_summary(sliced):
             layer = number(float(settings["layer_height"]), 0.001, 5)
             info = _xml(archive, "Metadata/slice_info.config")
             plates = []
-            remaining = {p["member"] for p in audit["gcode_files"]}
+            remaining = {p["member"]: p for p in audit["gcode_files"]}
+            machine = supports_bambu_controls(archive)
             warnings = []
             for plate in info.findall("./plate"):
                 meta = _metadata(plate)
                 member = "Metadata/plate_" + meta["index"] + ".gcode"
                 if meta.get("outside") != "false" or member not in remaining:
                     raise ValueError("模型超出平台或切片盘号不匹配")
-                remaining.remove(member)
+                motion = remaining.pop(member)
                 materials = {}
                 for item in plate.findall("./filament"):
                     i = int(item.get("id", ""))
@@ -348,9 +352,26 @@ def slice_summary(sliced):
                 ) > 0.02 * len(materials):
                     raise ValueError("耗材用量与盘总重不一致")
                 warnings.extend(w.attrib for w in plate.findall("./warning"))
+                nozzles = printer["nozzle_diameter_mm"]
+                used = {"true": True, "false": False}.get(meta.get("support_used"))
+                flags = {
+                    item.get("used_for_support") for item in plate.findall("./filament")
+                }
+                if not flags <= {"true", "false"} or used != ("true" in flags):
+                    access = support.unknown("盘与耗材的支撑记录缺失或不一致。")
+                elif (
+                    len(nozzles) != 1
+                    or motion["positive_extrusion_moves"] > support.MAX_SEGMENTS
+                ):
+                    access = support.unknown("支撑检查限单喷嘴、每盘 25 万个沉积动作。")
+                else:
+                    with archive.open(member) as stream:
+                        access = support.assess(stream, machine, used, nozzles[0])
+
                 plates.append(
                     dict(
                         member=member,
+                        support_access=access,
                         materials=list(materials.values()),
                         grams=grams,
                         seconds=number(float(meta["prediction"]), 0.001, 1e9),

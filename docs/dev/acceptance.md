@@ -142,3 +142,17 @@ Chrome 对照两版。首轮第 5 层 Z 1 mm，按注释检出 136 段桥接或�
 ### R016 正式制造终审反例
 
 同一代码基线。临时合成的生产流程测试，切片器使用替身，审核人为测试夹具。先复现篡改切片回执输入摘要后仍可保存终审，再验证修复后审批被拒绝、清单摘要不变。正常流程终审绑定 Run、各阶段文件与回执，离线证据包修改终审版本号后拒绝。见 `tests/test_package_receipt.py::test_final_review_rechecks_manufacturing_chain_before_save` 和 `tests/test_package_receipt.py::test_glb_assembly_receipt_flows_to_graded_release_and_offline_verify`。未将 R014、R015 的诊断工程冒充正式交付。等待同一实际验收模型的正式工程和生产回执验证。六案矩阵保留未验。
+
+### R017 M4.1 支撑困料、直线退出与工作台建议
+
+基线 0955aca 加本轮改动。沿用 R014 的接头、干涉和尺寸约束案例。在安装 assembly 依赖的环境执行 `python scripts/verify_support_access.py <BambuStudio可执行文件> <工作空间/profiles/delivery>`。脚本复制设备、工艺、材料和模板到临时目录。实测 Bambu Studio 02.09.02.62、0.4 mm 喷嘴、PLA、普通自动支撑 45°、允许模型上生成支撑、关闭圆弧拟合。下表摘要为本次 SHA-256 前 16 位，复跑断言分类。
+
+| 模型 | 支撑段数 | 支撑 Z (mm) | 判断 | 3MF / G-code |
+| --- | ---: | --- | --- | --- |
+| 封闭腔 | 1792 | 3.4～18.8 | enclosed，存在困料风险 | 6f5e7fdbeb0f34a9 / 8d25edd45841b605 |
+| 侧开口 | 2850 | 0.2～18.8 | restricted，需检查分段拆除 | 4ed2536e185d8940 / b34506ea38954f6c |
+| 底部开口 | 2934 | 0.2～18.8 | straight_exit，−Z | 375b052eabac96cb / da01d755db338cb9 |
+| C2 网格 | 7012 | 0.2～37.8 | straight_exit，−X | 8bffca192c1cc8d8 / 18baadf6c376af3c |
+| C2 螺旋体 | 7012 | 0.2～37.8 | straight_exit，−X | 93e06d5b928bf26f / 627d8712ddbd95d5 |
+
+Chrome 在隔离工作空间打开 C2 双格收纳盒（60 × 40 × 32 mm，壁厚 2 mm，+Y 朝上），确认两轮单色试算。初始 1200 万单元上限返回证据不足，调整为 2400 万后保持 0.2 mm 网格，两轮均从悬垂复核转为建议一体试打。网格 2285 s、33.13 g，螺旋体 2307 s、33.14 g，均为切片估算。逐层查看网格第 23/333 层，Z 2.957 mm，绿色支撑 179 段。未授权生产、未打印。直线退出为软件筛查，夹持、剥离、损伤留 A6。

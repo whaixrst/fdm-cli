@@ -404,3 +404,6 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 #delivery .path-preview:not(:empty){display:grid;gap:9px;margin:12px 0;padding:12px;border:1px solid #d9e4ee;border-radius:10px}
 #delivery .path-preview canvas,#delivery .path-preview input{width:100%;min-width:0}
 #delivery .path-preview .button{justify-self:start}
+#delivery .support-access{margin:10px 0;padding:10px 12px;background:#f2f6fa;border-radius:6px;font-size:13px}
+#delivery .support-access p{margin:5px 0 0}
+#delivery .support-access.delivery-risk{background:#fff7e9}

@@ -70,7 +70,7 @@ async function loadDelivery(){
     if(screen){
       prep.append(node("p","",screen.up?"建议朝向 "+screen.up+" · 悬垂投影约 "+screen.support_mm2+" mm²":"暂无可用摆放方向"));
       if(screen.preparation){
-        prep.append(node("strong","",({one_piece:"建议一体打印",review:"需复核制造约束",split:"建议拆分"})[screen.preparation.action]));
+        prep.append(node("strong","","几何初筛 · "+({one_piece:"建议一体打印",review:"需复核制造约束",split:"建议拆分"})[screen.preparation.action]));
         for(const reason of screen.preparation.reasons)prep.append(node("p","",reason));
       }
       if(screen.bed_mm)prep.append(node("p","","可用空间 "+screen.bed_mm.join(" × ")+" mm"));
@@ -183,7 +183,9 @@ async function loadDelivery(){
       prep.append(node("h3","","两轮单色试算 · 不计入制造验收"),node("p","",data.comparison.reason));
       for(const [index,row] of data.comparison.rounds.entries()){
         const name=({grid:"网格",gyroid:"螺旋体"})[row.pattern]||row.pattern;
-        prep.append(node("p","",(index===data.comparison.selected?"推荐 · ":"")+name+" · "+row.time_s+" 秒 · "+row.total_g+" g · "+row.audit.inferred_layer_count+" 层 · "+row.warning.length+" 条警告"));
+        prep.append(node("p","",(index===data.comparison.selected?"优先核对 · ":"")+name+" · "+row.time_s+" 秒 · "+row.total_g+" g · "+row.audit.inferred_layer_count+" 层 · "+row.warning.length+" 条警告"));
+        for(const plate of row.plates)showSupport(prep,plate);
+        showDecision(prep,row);
         preview(row,"comparison",index);
       }
     }else if(data.can_diagnose){
@@ -244,6 +246,8 @@ async function loadDelivery(){
     if(diagnostic){
       prep.append(node("h3","","单色诊断切片"),node("strong","",diagnostic.audit.inferred_layer_count+" 层 · 约 "+Math.round(diagnostic.time_s/60)+" 分钟 · "+diagnostic.total_g+" g"));
       prep.append(node("p","","基础刀路已核对。估算不含多色换料，不计入制造验收。"));
+      for(const plate of diagnostic.plates)showSupport(prep,plate);
+      showDecision(prep,diagnostic);
       if(diagnostic.warning.length)prep.append(node("p","delivery-risk","切片器有警告，请查看报告。"));
     }else if(data.can_diagnose){
       const button=node("button","button","确认运行单色诊断切片");
@@ -315,6 +319,28 @@ function renderTrials(body,data,post,current){
   };
 }
 
+function showSupport(host,plate){
+  const access=plate.support_access;
+  if(!access)return;
+  const labels={unknown:"证据不足",none:"未生成支撑",straight_exit:"有候选退出方向",enclosed:"封闭腔困料风险",restricted:"需复核拆除方式"};
+  const tag=plate.member?.match(/plate_(\d+)\.gcode$/)?.[1]||1;
+  const risk=!["none","straight_exit"].includes(access.status);
+  const section=node("div",risk?"delivery-risk support-access":"support-access");
+  const directions=access.directions.length?" · "+access.directions.join("、"):"";
+  section.append(node("strong","","盘 "+tag+" · "+labels[access.status]+directions),node("p","",access.reason));
+  if(access.z_mm){
+    section.append(node("p","","支撑 Z "+access.z_mm.join("–")+" mm · "+access.support_segments+" 段 · 网格 "+access.pitch_mm+" mm"));
+  }
+  host.append(section);
+}
+function showDecision(host,row){
+  const decision=row.preparation;
+  if(!decision)return;
+  const label=({one_piece:"建议一体试打",split:"建议拆分",review:"需要复核"})[decision.action];
+  host.append(node("strong","","切片后判断 · "+label));
+  for(const reason of decision.reasons)host.append(node("p","",reason));
+}
+
 function showPlates(host,result,title){
   host.append(node("h3","",title),node("p","",result.printer.printer_model+" · 约 "+Math.round(result.time_s/60)+" 分钟 · "+result.total_g.toFixed(2)+" g"));
   for(const [i,plate] of result.plates.entries()){
@@ -327,7 +353,9 @@ function showPlates(host,result,title){
       row.append(add(node("span"),swatch,"槽 "+slot.slot+" · "+slot.material+" "+slot.grams+" g"));
     }
     host.append(row);
+    showSupport(host,plate);
   }
+  showDecision(host,result);
   if(result.warning.length)host.append(node("p","delivery-risk","切片器有警告，请查看报告。"));
   host.append(node("p","","按切片器记录估算，实际耗材槽位仍需核对。"));
 }

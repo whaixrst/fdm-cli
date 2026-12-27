@@ -16,6 +16,7 @@ from ..parts.assembly import number
 from ..slicing import preflight, experiment, plates
 from ..validators.frozen_evidence import verify_frozen_evidence
 from ..validators.gate import report
+from ..validators import support
 
 FITS = {"tight": "偏紧", "loose": "偏松", "fits": "符合预期", "other": "其他问题"}
 
@@ -205,6 +206,9 @@ def prepare(root, project, run_id, baseline, confirmed):
                     ),
                 )
                 for i in range(len(rows)):
+                    rows[i]["preparation"] = support.recommend(
+                        value["screen"], rows[i]["plates"]
+                    )
                     (work / f"{i}.3mf").rename(folder / f"{i}.3mf")
             result = dict(
                 baseline=baseline,
@@ -217,6 +221,7 @@ def prepare(root, project, run_id, baseline, confirmed):
                 result["lowest_changes"] = min(
                     range(2),
                     key=lambda i: (
+                        support.priority(rows[i]),
                         len(rows[i]["warning"]),
                         rows[i]["color_cost"]["changes"],
                         rows[i]["time_s"],
@@ -369,6 +374,8 @@ def _snapshot(root, project, run_id):
         )
         screen["preparation"] = preparation
     token = harness.digest(["diagnostics.v2", state["binding"], files, profile, screen])
+    if screen or layout:
+        token = harness.digest(["support-access.v1", token])
     if layout or mode:
         token = harness.digest(["prepared.v1", token, layout, mode])
     cache = _cache(project, token)
@@ -474,6 +481,7 @@ def diagnose(root, project, run_id, baseline, confirmed):
         with lock(root):
             if inspect(root, project, run_id)["baseline"] != baseline:
                 raise ValueError("试算期间版本或设备配置已改变，结果已丢弃")
+            result["preparation"] = support.recommend(value["screen"], result["plates"])
             C.dump(
                 _cache(project, baseline),
                 dict(baseline=baseline, result=result, digest=harness.digest(result)),

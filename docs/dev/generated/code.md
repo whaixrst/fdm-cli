@@ -161,7 +161,7 @@
 - [src/fdm/core/common.py](../../../src/fdm/core/common.py) · `dump, create_json_exclusive, load, create, slug, use_workspace, workspace, project`
   - 导入 `fdm.core.artifact, fdm.core.locations`
 - [src/fdm/core/delivery.py](../../../src/fdm/core/delivery.py) · `inventory, _cache, _experiment, _comparison, optimize, _prepared_dir, _prepared, prepare, prepared_bytes, toolpath, _snapshot, inspect, diagnose, compare_slice, observation, feedback, advice, trial_plan, _placed, plate_bytes, command, register`
-  - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.delivery_policy, fdm.core.dialogue, fdm.core.gear_handoff, fdm.core.harness, fdm.core.planetary, fdm.core.run_view, fdm.core.runtime, fdm.core.stage_transactions, fdm.parts.assembly, fdm.parts.package, fdm.recolor, fdm.regions, fdm.slicing.experiment, fdm.slicing.plates, fdm.slicing.preflight, fdm.validators.frozen_evidence, fdm.validators.gate, fdm.validators.motion`
+  - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.delivery_policy, fdm.core.dialogue, fdm.core.gear_handoff, fdm.core.harness, fdm.core.planetary, fdm.core.run_view, fdm.core.runtime, fdm.core.stage_transactions, fdm.parts.assembly, fdm.parts.package, fdm.recolor, fdm.regions, fdm.slicing.experiment, fdm.slicing.plates, fdm.slicing.preflight, fdm.validators.frozen_evidence, fdm.validators.gate, fdm.validators.motion, fdm.validators.support`
 - [src/fdm/core/delivery_policy.py](../../../src/fdm/core/delivery_policy.py) · `requires_independent_execution, binding, validate_delivery_policy, check_completion, review_binding`
 - [src/fdm/core/diagnostics.py](../../../src/fdm/core/diagnostics.py) · `_message, error_fields, Session, Session.__init__, Session._activate, Session.close, Session.filename, Session._path, Session._warn, Session._write, Session.bind, Session.emit, invocation, event, bind_run, stage_scope`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.log_policy`
@@ -275,14 +275,14 @@
 - [src/fdm/slicing/evidence.py](../../../src/fdm/slicing/evidence.py) · `verify_slice_evidence`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.parts.contracts, fdm.slicing.audit`
 - [src/fdm/slicing/experiment.py](../../../src/fdm/slicing/experiment.py) · `verify, check_archive, model_frame, locate, compare, layers, preview, color_cost`
-  - 导入 `fdm.core.artifact, fdm.parts.assembly, fdm.slicing.motion, fdm.slicing.package_receipt, fdm.slicing.preflight`
+  - 导入 `fdm.core.artifact, fdm.parts.assembly, fdm.slicing.motion, fdm.slicing.package_receipt, fdm.slicing.preflight, fdm.validators.support`
 - [src/fdm/slicing/motion.py](../../../src/fdm/slicing/motion.py) · `_params, scan_plate, supports_bambu_controls`
 - [src/fdm/slicing/package_receipt.py](../../../src/fdm/slicing/package_receipt.py) · `_output, validate_package_binding, _metadata, _number, _transform, _read, _xml, printer_profile, project_inventory, package_sources, receipt_draft, _draft, verify_package_handoff`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.parts.contracts`
 - [src/fdm/slicing/plates.py](../../../src/fdm/slicing/plates.py) · `check_objects, studio, assign, build, templates, color_trials`
   - 导入 `fdm.core.artifact, fdm.parts.package, fdm.slicing.experiment, fdm.slicing.package_receipt, fdm.slicing.preflight`
 - [src/fdm/slicing/preflight.py](../../../src/fdm/slicing/preflight.py) · `settings, load_mesh, thickness, prepare, screen, slice_copy, slice_summary, assembly_layout`
-  - 导入 `fdm.core.artifact, fdm.core.runtime, fdm.parts.assembly, fdm.parts.orientation, fdm.slicing.audit, fdm.slicing.estimate, fdm.slicing.experiment, fdm.slicing.package_receipt`
+  - 导入 `fdm.core.artifact, fdm.core.runtime, fdm.parts.assembly, fdm.parts.orientation, fdm.slicing.audit, fdm.slicing.estimate, fdm.slicing.experiment, fdm.slicing.motion, fdm.slicing.package_receipt, fdm.validators.support`
 - [src/fdm/slicing/provenance.py](../../../src/fdm/slicing/provenance.py) · `sliced_output, validate_bambu_binding, make_receipt, verify_bambu_receipts`
   - 导入 `fdm.core.artifact`
 - [src/fdm/slicing/recolor.py](../../../src/fdm/slicing/recolor.py) · `_settings, _mesh, material_evidence`
@@ -312,6 +312,8 @@
   - 导入 `fdm.dfam.manufacturability, fdm.validators.appearance`
 - [src/fdm/validators/structure.py](../../../src/fdm/validators/structure.py) · `check_file, check_stage`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.slicing.motion, fdm.validators.geometry`
+- [src/fdm/validators/support.py](../../../src/fdm/validators/support.py) · `Incomplete, unknown, assess, _grid, recommend, priority`
+  - 导入 `fdm.slicing.motion`
 - [src/fdm/web/__init__.py](../../../src/fdm/web/__init__.py) · `—`
 - [src/fdm/web/paint_preview.py](../../../src/fdm/web/paint_preview.py) · `paint_data`
   - 导入 `fdm.core.surface, fdm.recolor, fdm.regions`
@@ -590,6 +592,13 @@
   - `StageTransactions.test_failed_attempt_archive_survives_interrupted_directory_swap`
   - `StageTransactions.test_exact_import_replay_does_not_modify_approval_or_manifest`
   - `StageTransactions.test_manifest_already_committed_when_journal_retirement_is_interrupted`
+- [tests/test_support_access.py](../../../tests/test_support_access.py)
+  - `SupportAccess.test_closed_and_open_exit`
+  - `SupportAccess.test_unknown_is_not_clear`
+  - `SupportAccess.test_enclosed_respects_joint_and_assembly`
+  - `SupportAccess.test_support_only_levels_do_not_open_a_closed_wall`
+  - `SupportAccess.test_clear_exit_only_resolves_overhang`
+  - `SupportAccess.test_over_budget_and_unlabelled_paths`
 - [tests/test_templates.py](../../../tests/test_templates.py)
   - `Templates.test_resource_and_init`
   - `Templates.test_project_template`

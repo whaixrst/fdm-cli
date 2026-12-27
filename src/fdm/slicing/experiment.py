@@ -5,6 +5,7 @@ from zipfile import ZipFile
 
 from ..core.artifact import sha
 from . import preflight
+from ..validators import support
 from .motion import MAX_GCODE_BYTES, scan_plate, supports_bambu_controls
 
 
@@ -132,18 +133,24 @@ def compare(exe, files, path, value, folder):
         )
         verify(row, value["profile"], pattern)
         check_archive(archive, row["audit"]["sliced_sha256"])
+        row["preparation"] = support.recommend(value["screen"], row["plates"])
         rows.append(row)
     if rows[0]["oriented_stl_sha256"] != rows[1]["oriented_stl_sha256"]:
         raise ValueError("两轮模型不同，无法比较")
     choice = min(
         range(2),
-        key=lambda i: (len(rows[i]["warning"]), rows[i]["time_s"], rows[i]["total_g"]),
+        key=lambda i: (
+            support.priority(rows[i]),
+            len(rows[i]["warning"]),
+            rows[i]["time_s"],
+            rows[i]["total_g"],
+        ),
     )
     return dict(
         rounds=rows,
         selected=choice,
         baseline=value["baseline"],
-        reason="优先减少切片警告，其次比较预计耗时、用料。相同时保留原工艺。填充变化对强度的影响需另验。",
+        reason="先排查支撑困料风险，再比较警告数、预计耗时和用料。相同时保留原工艺。填充变化对强度的影响需另验。",
         manufacturing=False,
         physical_print_verified=False,
     )

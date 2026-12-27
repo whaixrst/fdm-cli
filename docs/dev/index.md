@@ -55,7 +55,7 @@
 | [能力发现与阶段契约](flows/design-harness.md) | `core/capabilities.py::discover` | `tests/test_harness.py::test_discovery` |
 | [收纳盒建模、复测和修正](flows/design-harness.md) | `core/harness.py::execute` | `tests/test_harness.py::test_repair_then_human_review` |
 | [外部计划与独立授权](flows/design-harness.md) | `core/harness.py::plan` | `tests/test_web_dashboard.py::test_design_plan_requires_separate_confirmation` |
-| [切换目录、外置项目](domains/workspace.md) | `core/locations.py::configure` | `tests/test_web_dashboard.py::test_web_setup_outside_workspace_and_switch` |
+| [首次设置、切换工作空间、项目保存位置](domains/workspace.md) | `core/locations.py::configure` | `tests/test_web_dashboard.py::test_web_setup_defers_project_directories_to_creation` |
 | [初始化或生成用户规则](domains/workspace.md) | `core/workspace.py::init` | `tests/test_templates.py::test_resource_and_init` |
 | [新建 Run、找回历史](flows/run-lifecycle.md) | `core/project.py::create_run` | `tests/test_project_session.py::test_legacy_project_rebuilds_session_from_saved_runs` |
 | [下一步或重试提示](domains/pipeline.md) | `core/run_policy.py::action_for_run` | `tests/test_pipeline_v3.py::test_retry_decision_and_cli_agree_before_refresh` |

@@ -221,6 +221,7 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 #createDialog{width:min(440px,94vw);border:none;border-radius:16px;padding:25px;color:#182e46}
 #createDialog::backdrop{background:#12263a88}
 #createForm label:not([hidden]){display:grid;gap:7px;margin-top:16px}
+#createForm #projectDirectoryHint{margin:5px 0 0;font-size:13px}
 #createForm input,#createForm select,.paint-editor select,.paint-editor input[type=number]{min-width:0;max-width:100%;padding:9px;border:1px solid #c7d6e4;border-radius:7px;background:white}
 #creationError{color:#ad3030;margin-bottom:12px}
 #createForm .top-actions{justify-content:flex-end}
@@ -300,7 +301,6 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 #locationsForm h2{margin:0;font-size:21px}
 #locationsForm p{margin:0;color:#52647b;line-height:1.65;font-size:14px}
 #locationsForm label{margin-top:10px;font-weight:650;font-size:14px}
-#locationsForm small{font-weight:400;color:#52647b}
 #locationsForm input{min-width:0;padding:11px;border:1px solid #c7d6e4;border-radius:8px;color:inherit;font:inherit;font-size:14px}
 #locationsForm footer{display:flex;justify-content:flex-end;gap:10px;margin-top:8px}
 #locationsError{color:#a43824;overflow-wrap:anywhere;font-size:14px}

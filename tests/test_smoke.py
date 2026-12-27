@@ -26,7 +26,7 @@ class Smoke(unittest.TestCase):
                 self.assertTrue(cli.load(r/'smoke-report.json')['ok'])
                 self.assertFalse(cli.load(r/'smoke-report.json')['printer_submission'])
                 self.assertEqual(execute.call_args.args[4],'03_mesh')
-                self.assertFalse(list(Path('projects').iterdir()))
+                self.assertFalse(Path('projects').exists())
                 self.assertTrue(list((r/'logs').glob('cli-*.jsonl')))
             finally:
                 os.chdir(old)

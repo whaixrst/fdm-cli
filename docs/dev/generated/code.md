@@ -162,7 +162,7 @@
 - [src/fdm/core/commands.py](../../../src/fdm/core/commands.py) · `plan, agent_next, package_receipt, report, repair_brief, repair_eval, refresh_pipeline_cmd, repair, register`
   - 导入 `fdm.core.agent_handoff, fdm.core.assembly, fdm.core.cad, fdm.core.candidates, fdm.core.changes, fdm.core.common, fdm.core.dialogue, fdm.core.execution, fdm.core.geometry_repair, fdm.core.metrics, fdm.core.pipeline, fdm.core.pipeline_refresh, fdm.core.release, fdm.core.repair_harness, fdm.core.run_policy, fdm.core.run_service, fdm.core.run_view, fdm.core.runtime, fdm.core.session, fdm.core.v3, fdm.core.versions, fdm.slicing.package_receipt, fdm.validators.gate`
 - [src/fdm/core/common.py](../../../src/fdm/core/common.py) · `dump, create_json_exclusive, load, create, slug, use_workspace, workspace, project`
-  - 导入 `fdm.core.artifact, fdm.core.locations`
+  - 导入 `fdm.core.locations`
 - [src/fdm/core/delivery.py](../../../src/fdm/core/delivery.py) · `inventory, _cache, _experiment, _comparison, optimize, _prepared_dir, _prepared, prepare, prepared_bytes, toolpath, _snapshot, inspect, production_draft, diagnose, compare_slice, observation, feedback, advice, trial_plan, _placed, plate_bytes, command, register`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.delivery_policy, fdm.core.dialogue, fdm.core.gear_handoff, fdm.core.harness, fdm.core.planetary, fdm.core.run_view, fdm.core.runtime, fdm.core.slice_risk, fdm.core.stage_transactions, fdm.core.v3, fdm.parts.assembly, fdm.parts.package, fdm.recolor, fdm.regions, fdm.slicing.experiment, fdm.slicing.plates, fdm.slicing.preflight, fdm.slicing.production, fdm.validators.frozen_evidence, fdm.validators.gate, fdm.validators.motion, fdm.validators.support`
 - [src/fdm/core/delivery_policy.py](../../../src/fdm/core/delivery_policy.py) · `requires_independent_execution, binding, validate_delivery_policy, check_completion, review_binding`
@@ -178,7 +178,7 @@
   - 导入 `fdm.core.artifact, fdm.core.changes, fdm.core.common, fdm.core.execution, fdm.core.pipeline_refresh, fdm.core.run_update, fdm.core.run_view, fdm.core.runtime, fdm.core.session`
 - [src/fdm/core/harness.py](../../../src/fdm/core/harness.py) · `digest, goal_from, compile_box, assemble_box, suggest, organizer_proposal, diagnosis, save_diagnosis, local_offset, redesign, paint_plan, design_inputs, mechanical_spec, plan, external, verify, attempt, evidence, replay, pipeline_plan, confirm_pipeline, dispatch, execute, control, _design, _execute, body_mapping, configure, stage, add_commands, command`
   - 导入 `fdm.core.artifact, fdm.core.assistant, fdm.core.capabilities, fdm.core.changes, fdm.core.common, fdm.core.delivery, fdm.core.dialogue, fdm.core.gear_handoff, fdm.core.mechanical, fdm.core.planetary, fdm.core.project, fdm.core.run_service, fdm.core.runtime, fdm.core.selection, fdm.core.session, fdm.core.slice_risk, fdm.core.solid_worker, fdm.core.templates, fdm.core.visual_plan, fdm.parts.contracts, fdm.validators.motion`
-- [src/fdm/core/locations.py](../../../src/fdm/core/locations.py) · `preferences, settings, projects_dir, owner, validate_workspace, startup, absolute, configure`
+- [src/fdm/core/locations.py](../../../src/fdm/core/locations.py) · `preferences, project_id, _absolute_strings, settings, directory_lock, projects_dir, _unlinked, _registrations, _registered_project, _collections, find_project, project_paths, owner, validate_workspace, startup, absolute, _overlap, project_destination, configure, _legacy_collection`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.runtime, fdm.core.workspace`
 - [src/fdm/core/log_policy.py](../../../src/fdm/core/log_policy.py) · `LogPolicy, LogPolicy.from_config, active_marker, mark_active, prune_directory, append_segment, rotate_process, log_directories, prune_command`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.diagnostics, fdm.core.locations, fdm.core.runtime`
@@ -197,7 +197,7 @@
   - 导入 `fdm.core.capabilities, fdm.core.carrier, fdm.parts.package`
 - [src/fdm/core/process.py](../../../src/fdm/core/process.py) · `log_command`
   - 导入 `fdm.core.artifact, fdm.core.diagnostics, fdm.core.log_policy`
-- [src/fdm/core/project.py](../../../src/fdm/core/project.py) · `new, create_project, new_run, create_run, status`
+- [src/fdm/core/project.py](../../../src/fdm/core/project.py) · `new, create_project, _scaffold, _publish_project, new_run, create_run, status`
   - 导入 `fdm.core.artifact, fdm.core.assembly, fdm.core.cad, fdm.core.candidates, fdm.core.changes, fdm.core.common, fdm.core.diagnostics, fdm.core.dialogue, fdm.core.harness, fdm.core.locations, fdm.core.pipeline, fdm.core.run_view, fdm.core.runtime, fdm.core.session, fdm.core.spatial, fdm.core.templates, fdm.core.v3`
 - [src/fdm/core/references.py](../../../src/fdm/core/references.py) · `png_header, png_metadata, reference_name, image_requirements, validate_frozen_references`
   - 导入 `fdm.core.artifact`
@@ -657,6 +657,8 @@
   - `WebDashboard.test_design_plan_requires_separate_confirmation`
   - `WebDashboard.test_web_setup_outside_workspace_and_switch`
   - `WebDashboard.test_web_setup_rejects_unsafe_or_busy_directory`
+  - `WebDashboard.test_web_setup_defers_project_directories_to_creation`
+  - `WebDashboard.test_web_project_directory_rejects_conflicts`
   - `WebDashboard.test_web_project_creation_and_snapshot_selection`
   - `WebDashboard.test_visual_plan_http`
   - `WebDashboard.test_reference_candidate_creation_preview_and_selection`

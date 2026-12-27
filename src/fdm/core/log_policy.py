@@ -131,30 +131,17 @@ def log_directories(root):
                     yield safe(run, 'logs')
             except (OSError, ValueError):
                 continue
-    from .locations import projects_dir
-    projects = projects_dir(root)
-    if not projects.is_dir():
-        return
-    for series in projects.iterdir():
+    from .locations import project_paths
+    for project in project_paths(root):
         try:
-            reject_link(series)
-            if not series.is_dir():
+            runs = safe(project, 'runs')
+            if not runs.is_dir():
                 continue
-            for project in series.iterdir():
+            for run in runs.iterdir():
                 try:
-                    reject_link(project)
-                    if not project.is_dir():
-                        continue
-                    runs = safe(project, 'runs')
-                    if not runs.is_dir():
-                        continue
-                    for run in runs.iterdir():
-                        try:
-                            reject_link(run)
-                            if run.is_dir() and (run/'manifest.json').is_file():
-                                yield safe(run, 'logs')
-                        except (OSError, ValueError):
-                            continue
+                    reject_link(run)
+                    if run.is_dir() and (run/'manifest.json').is_file():
+                        yield safe(run, 'logs')
                 except (OSError, ValueError):
                     continue
         except (OSError, ValueError):

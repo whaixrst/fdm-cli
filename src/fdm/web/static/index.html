@@ -71,8 +71,10 @@
           <form id="createForm">
             <h2 id="createHeading"></h2>
             <label>项目名称<input name="title" required maxlength="80" placeholder="例如，熊猫花花"></label>
-            <label>项目目录名（可留空自动生成）<input name="name" maxlength="63" placeholder="例如，huahua"></label>
-            <label>系列目录<input name="series" value="misc" required maxlength="63"></label>
+            <label>项目编号（可留空自动生成）<input name="name" maxlength="63" placeholder="例如，huahua"></label>
+            <label>项目系列<input name="series" value="misc" required maxlength="63"></label>
+            <label>项目保存位置（可选）<input name="directory" aria-describedby="projectDirectoryHint" placeholder="填写该项目目录的完整路径" autocomplete="off" spellcheck="false"></label>
+            <p id="projectDirectoryHint">留空时，创建项目才会建立工作空间下的 <code>projects/系列/项目编号</code>。也可填写工作空间外的新目录或空目录。</p>
             <label id="preset">建模方式<select name="preset">
               <option value="manual">本地轮廓候选或导入 GLB，使用新版模型优化流程</option>
               <option value="comfy">ComfyUI 四视图建模（需注册 Pixal3D 工作流）</option>
@@ -289,9 +291,6 @@
       <p id="workspaceHint">保存工作流、设备配置和日志。首次可用新目录或空目录。</p>
       <label for="workspaceInput">工作空间</label>
       <input id="workspaceInput" aria-describedby="workspaceHint" required autocomplete="off" spellcheck="false">
-      <label for="projectsInput">项目根目录 <small>可选</small></label>
-      <input id="projectsInput" aria-describedby="projectsHint" placeholder="可留空，或填写独立目录的绝对路径" autocomplete="off" spellcheck="false">
-      <p id="projectsHint">这里保存项目素材、模型和运行记录。留空沿用已有设置，首次默认使用工作空间下的 <code>projects</code> 文件夹。切换目录不会移动已有项目。</p>
       <div id="locationsError" role="alert"></div>
       <footer>
         <button class="button subtle" id="cancelLocations" type="button">取消</button>

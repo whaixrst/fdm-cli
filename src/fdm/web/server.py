@@ -169,7 +169,7 @@ def create_web_project(root, data):
     try:
         if not isinstance(series, str) or not isinstance(name, str):
             raise ValueError()
-        ident = C.slug(series) + '/' + C.slug(name)
+        ident = locations.project_id(series + '/' + name)
     except ValueError:
         raise ValueError('目录名请使用小写字母、数字和短横线，避开系统保留名称') from None
     preset = data.get('preset', 'manual')
@@ -181,31 +181,27 @@ def create_web_project(root, data):
                            route='reconstruction' if route == 'text' else route,
                            text_kind=data.get('text_kind') if route == 'text' else None,
                            brief=data.get('brief') or None)
-    with lock(root):
-        if safe(locations.projects_dir(root), ident).exists():
-            raise ValueError('该项目目录已存在，请更换目录名')
-        pipeline = None
-        if route == 'reconstruction' and preset != 'workspace':
-            template = 'auto-generation' if preset == 'comfy' else 'operators'
-            pipeline = template_json('workspace', f'workflows/pipelines/{template}.v3.json')
-            if preset == 'comfy':
-                from ..core.pipeline import validate_pipeline
-                try:
-                    validate_pipeline(root, pipeline, route)
-                except ValueError as exc:
-                    raise ValueError('请先注册兼容的 Pixal3D 四视图工作流，或选择导入 GLB。' + str(exc)) from exc
-        create_project(root, args, pipeline=pipeline)
+    directory = data.get('directory')
+    if 'directory' in data and not isinstance(directory, str):
+        raise ValueError('请输入项目保存位置的绝对路径')
+    pipeline = None
+    if route == 'reconstruction' and preset != 'workspace':
+        template = 'auto-generation' if preset == 'comfy' else 'operators'
+        pipeline = template_json('workspace', f'workflows/pipelines/{template}.v3.json')
+        if preset == 'comfy':
+            from ..core.pipeline import validate_pipeline
+            try:
+                validate_pipeline(root, pipeline, route)
+            except ValueError as exc:
+                raise ValueError('请先注册兼容的 Pixal3D 四视图工作流，或选择导入 GLB。' + str(exc)) from exc
+    create_project(root, args, pipeline=pipeline, directory=directory)
     return {'project': ident}
 
 
 def list_projects(workspace):
     response = []
-    directory = locations.projects_dir(workspace)
-    for item in sorted(directory.glob('*/*/design.json')):
-        safe(directory, item.relative_to(directory))
-        p = item.parent
-        reject_link(p)
-        d = C.load(item)
+    for p in locations.project_paths(workspace):
+        d = C.load(safe(p, 'design.json'))
         try:
             state = ensure(p, persist=False)
         except (ValueError, OSError):

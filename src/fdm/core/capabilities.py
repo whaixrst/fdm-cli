@@ -5,6 +5,11 @@ from shutil import which
 
 # Description, dependency probes, output type, verifier.
 DELIVERY = {
+    "delivery.production_draft": (
+        ["project", "run", "baseline", "new_dir"],
+        "confirm_draft",
+        "unsigned project and receipt",
+    ),
     "delivery.guide_risk": (
         [
             "project",
@@ -37,6 +42,12 @@ DELIVERY = {
     ),
 }
 TOOLS = {
+    "delivery.production_draft": (
+        "生成待核对的单件工程和回执草稿",
+        ["trimesh", "manifold3d", "config:delivery"],
+        "unsigned project",
+        "production.verify",
+    ),
     "delivery.guide_risk": (
         "提交单色切片异常层供机械修订",
         ["numpy"],
@@ -386,6 +397,7 @@ def workflows():
                     "delivery.diagnose",
                     "delivery.compare",
                     "delivery.guide_risk",
+                    "delivery.production_draft",
                 ],
                 "slice evidence",
             ),

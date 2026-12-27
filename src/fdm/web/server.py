@@ -1094,6 +1094,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/projects':
                 return self.send_json(create_web_project(root, data))
             project = project_path(root, data['project'])
+            if path == '/api/delivery-production-draft':
+                import base64
+                from ..core.delivery import production_draft
+                content, receipt = production_draft(root, project, data['run'], data['baseline'], data.get('confirmed'))
+                return self.send_json(dict(project_base64=base64.b64encode(content).decode('ascii'), receipt=receipt))
             if path == '/api/delivery-risk':
                 from ..core.slice_risk import guide
                 return self.send_json(guide(root, project, data['run'], data.get('risk')))

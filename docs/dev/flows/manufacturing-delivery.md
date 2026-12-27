@@ -63,3 +63,10 @@ node --test tests/workflow.test.cjs
 2. `core/slice_risk.py::guide` 取该层所有桥接、悬垂线段端点的模型 XYZ 包围盒，各侧向外扩一个喷嘴直径。相距较远的标注会合并为一个范围，范围内可能包含无关路径。原层与统计区域的支撑段数可以不同。通过项目对话交给外部 Agent，沿用 `design_inputs` 和通用机械设计计划入口。最后一条用户指令来自同一活动 Run 时，`mechanical_spec` 绑定原证据并要求目标不变。提交新指令后按新的方向规划。计划读取、执行与发布模型前保留原有上下文和授权检查。
 3. 修订 Run 要单独确认两轮试算。按原轮次、预设、填充和朝向对照。两份工程各自逆变换到模型坐标。对各层线段逐轴裁剪，汇总落入原区域的非零长度、风险段、支撑段，并列出整盘风险段。统计依据为切片器注释，不能证明不同设计的语义特征相同，不能以段数单独判断质量。全盘需具备完整的直线沉积路径，使用已有交互预览上限。外部工程、多色、分盘和仅有预览的其他路线不进入该链路。
 4. 真实切片复跑用 `python scripts/verify_risk_recheck.py EXECUTABLE PRESETS_DIR`。使用 R018 的可信设备、工艺和耗材预设，临时工作空间内两次建模、四次切片，复查替换工程、模型和修改预设后不能展示旧结论。脚本提供固定机械指令，未接入模型服务。
+
+## 台账 M4.8 单件生产与发布
+
+- `core/harness.py::plan` 仅在显式指定 body_filament 时为无材质的收纳盒或机械实体冻结单色分配。仅当 Blender 对象完全没有材质槽时才使用 __unassigned__。原有颜色、未映射材质和多件装配不能靠该配置覆盖。
+- 源模型单独验收后，执行标准 operators 流程，直到 Parts 匹配原模型。Web 的 `POST /api/delivery-production-draft` 和 CLI 的 `fdm delivery PROJECT --run RUN --production-draft BASELINE NEW_DIR` 共用 `core/delivery.py::production_draft`。版本和预设变化即丢弃结果。使用 profiles/delivery 下展开的 machine、process、filament 三份 JSON，按当前推荐朝向在盘上居中。该流程直接加载目标设备，不调用估算模式。仅支持单盘、单对象、单槽、保持原始几何的工程，依赖 assembly。
+- 输出未切片的 model.3mf 和 assembly_review 为空的 package-receipt.json。用户须在 Studio 核对后填写记录，导入文件后仍需审批。按标准 Bambu、独立审计和终审流程继续，发布时使用 --include-evidence。详见[证据契约](../contracts/evidence.md)和[用户操作](../../web-ui.md#制造交付中心)。
+- 显式集成回归用 `python tests/live_production_release.py STUDIO BLENDER PRESETS_DIR`。仅使用可信的本机可执行文件和展开的 P1S、0.4 mm、PLA Basic 预设。临时项目内审批均为测试夹具，脚本不读取用户项目、不打印。移走原 Run 后先验证完整包，再逐项修改文件、审批、回执和几何，最后恢复复测。P1S 和 P3C 只在明确的机器结束块识别 T255。未识别机型、启动段 T1000 或模型段超范围工具均保持拒绝。

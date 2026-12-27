@@ -14,6 +14,12 @@ def frozen_evidence(manifest, pipe):
             raise ValueError('Invalid or duplicate frozen input reference: ' + name)
         seen.add(name.casefold())
         evidence.append({'path': name, 'sha256': item['sha256'], 'kind': 'run-input'})
+    design = manifest.get('agent_design')
+    if design and design.get('schema') != 'fdm.planetary.v1':
+        from ..core.harness import FILES
+        if design.get('schema') not in ('fdm.organizer.v1', 'fdm.csg.v1') or set(design['files']) != set(FILES):
+            raise ValueError('Invalid Agent design inventory')
+        evidence.extend(dict(path='agent/'+name,sha256=design['files'][name],kind='agent-design') for name in FILES)
     for stage, config in pipe['stages'].items():
         if config['kind'] == 'comfy':
             name = 'workflow-sources/' + stage + '.json'
@@ -39,7 +45,7 @@ def verify_frozen_evidence(root, manifest, pipe):
     evidence = frozen_evidence(manifest, pipe)
     for item in evidence:
         check_evidence_file(root, item)
-    verify_motion_receipt(root, manifest)
+    verify_design_receipt(root, manifest)
     if pipe['stages'].get('split', {}).get('kind') == 'assembly':
         from ..core.common import load
         spec = load(safe(root, 'design.snapshot.json'))['assembly']
@@ -63,6 +69,35 @@ def verify_frozen_evidence(root, manifest, pipe):
         if original != source['files']['source.glb']:
             raise ValueError('Candidate geometry does not match the original selection')
     return evidence
+
+
+def verify_design_receipt(root, manifest):
+    design = manifest.get('agent_design')
+    if not design:
+        return
+    if design.get('schema') == 'fdm.planetary.v1':
+        return verify_motion_receipt(root, manifest)
+    from ..core import common as C, harness, mechanical
+    if design.get('schema') not in ('fdm.organizer.v1', mechanical.SCHEMA) or set(design['files']) != set(harness.FILES):
+        raise ValueError('Invalid Agent design inventory')
+    files = design['files']
+    for name in harness.FILES:
+        check_evidence_file(root, dict(path='agent/'+name, sha256=files[name]))
+    check_evidence_file(root, dict(path='generate/source.glb',sha256=files['body.glb']))
+    record = C.load(safe(root,'agent/record.json'))
+    plan = record['plan']
+    if not record['trace'] or plan['schema'] != design['schema'] or plan['id'] != design['id'] or harness.digest(
+            {k:v for k,v in plan.items() if k!='id'}) != plan['id']:
+        raise ValueError('Agent design plan mismatch')
+    if plan.get('body_filament') != design.get('body_filament'):
+        raise ValueError('Agent body filament does not match the design')
+    last = record['trace'][-1]
+    if plan['schema'] == mechanical.SCHEMA:
+        mechanical.validate_report(plan['goal'],last)
+    elif set(last['checks']) != harness.CHECKS:
+        raise ValueError('Incomplete organizer checks')
+    if not all(v is True for v in last['checks'].values()) or last['hashes'] != {k: files[k] for k in harness.FILES[:-1]}:
+        raise ValueError('Agent design checks or artifacts changed')
 
 
 def verify_motion_receipt(root, manifest):

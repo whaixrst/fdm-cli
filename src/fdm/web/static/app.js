@@ -14,7 +14,7 @@ const STAGE_META = {
   manufacture:   {name:"制造处理",     brief:"Blender · 几何修改",description:"执行受支持、经过约束检查的几何操作。"},
   verify:        {name:"改造复检",     brief:"模型重新扫描与验证",description:"比较制造前后模型并检查几何结果。"},
   parts:         {name:"零件与耗材",   brief:"Parts GLB / 材质映射",description:"导出独立零件，记录材质与实际耗材的映射。"},
-  package:       {name:"Bambu 工程",  brief:"人工生成 model.3mf",description:"当前需要在 Bambu Studio 中人工创建及检查项目文件。"},
+  package:       {name:"Bambu 工程",  brief:"核对工程与回执",description:"符合条件的单色模型可在制造交付中心生成工程草稿。请在 Bambu Studio 核对后确认。"},
   slice:         {name:"切片",         brief:"Bambu Studio · 刀路",description:"调用切片引擎生成 sliced.3mf。"},
   "slice-audit": {name:"切片审计",     brief:"G-code / 层与挤出统计",description:"检查当前 3MF 的真实刀路和逐盘基础挤出证据。"},
   review:        {name:"人工验收",     brief:"外观 / 颜色 / 支撑",description:"人工复核 Bambu 预览、材料与支撑，不自动批准。"}

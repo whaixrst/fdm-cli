@@ -129,6 +129,10 @@
                 <label>可用深度<input type="number" name="y" required min="1" max="2000" step="any"></label>
                 <label>可用高度<input type="number" name="z" required min="1" max="2000" step="any"></label>
               </div>
+              <div id="bodyFilament" hidden>
+                <label>单色制造用料 <select name="bodyMaterial"><option value="">暂不指定</option><option>PLA</option><option>PETG</option><option>TPU</option></select></label>
+                <label>目标色 <input name="bodyColor" type="color" value="#c45a4b"></label>
+              </div>
               <div id="gearControls" hidden>
                 <label>装配方式 <select name="mount"><option value="auto">按项目需求</option><option value="held">带轴与保持架</option><option value="free">自由零件</option></select></label>
                 <div id="gearPaint" hidden><span id="pickedGear"></span>

@@ -2,7 +2,7 @@
 
 先读[根规则](../../AGENTS.md)，按下表选一行。第一列链接到专题，第二列从 src/fdm 起算，第三列给出可用 unittest -k 筛选的用例。先看入口和失败断言，再按需要追踪上下游。
 
-继续里程碑时先看[执行台账](progress.md)、[产品与架构目标](decisions/0002-agent-workflows.md)和[六个案例的验收记录](acceptance.md)。下表用于定位具体实现。
+新会话可先看 [R019 开发交接](../agent-handoff.md)。继续里程碑时先看[执行台账](progress.md)、[产品与架构目标](decisions/0002-agent-workflows.md)和[六个案例的验收记录](acceptance.md)。下表用于定位具体实现。
 
 | 任务 | 首查代码 | 回归入口 |
 | --- | --- | --- |
@@ -28,6 +28,8 @@
 | [自动生成分盘和多色候选](flows/manufacturing-delivery.md) | `core/delivery.py::prepare` | `tests/test_delivery.py::test_prepared_rejects_changed_baseline_before_publishing` |
 | [逐盘对象及漏切](flows/manufacturing-delivery.md) | `slicing/plates.py::check_objects` | `tests/test_delivery.py::test_plate_assignments_reject_missing_duplicate_and_skipped_parts` |
 | [大刀路分组](flows/manufacturing-delivery.md) | `core/delivery.py::toolpath` | `tests/test_delivery.py::test_large_toolpath_window_preserves_full_layer` |
+| [单色实体工程草稿](flows/manufacturing-delivery.md) | `core/delivery.py::production_draft` | `tests/test_web_dashboard.py::test_delivery_requires_current_run_and_confirmation` |
+| [保留验收模型与原始设计证据](contracts/evidence.md) | `validators/frozen_evidence.py::verify_design_receipt` | `tests/test_harness.py::test_design_release_includes_original_geometry` |
 | [终审绑定制造证据](contracts/evidence.md) | `core/delivery_policy.py::review_binding` | `tests/test_package_receipt.py::test_final_review_rechecks_manufacturing_chain_before_save` |
 | [拆分与朝向约束](flows/manufacturing-delivery.md) | `slicing/preflight.py::prepare` | `tests/test_delivery.py::test_preparation_respects_load_finish_and_joint` |
 | [双轮试算与过期请求](flows/manufacturing-delivery.md) | `core/delivery.py::optimize` | `tests/test_delivery.py::test_two_rounds_require_confirmation_and_current_baseline` |

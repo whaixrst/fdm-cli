@@ -234,6 +234,9 @@ def verify_package_handoff(run, manifest, stage, config):
                 raise ValueError('Configured Bambu slot material/color differs from Parts allocation')
     except (OSError, KeyError, TypeError, AttributeError, OverflowError, ET.ParseError, BadZipFile) as exc:
         raise ValueError('Incomplete or unsupported Bambu package receipt: ' + str(exc)) from exc
+    if manifest.get('agent_design',{}).get('body_filament'):
+        from .production import verify
+        verify(run, manifest, project, receipt)
     return {'project_sha256': expected['project_sha256'], 'parts': len(by_part),
             'receipt_sha256': sha(safe(folder, spec['path'])), 'studio_application': expected['studio_application'],
             'checks': {'object_plate_transform_slot': 'verified_from_metadata',

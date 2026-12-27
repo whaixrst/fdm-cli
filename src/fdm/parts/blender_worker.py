@@ -429,6 +429,8 @@ def export_parts(source, out_dir, manifest_path, mapping):
         bpy.ops.export_scene.gltf(filepath=str(target), export_format='GLB',
                                   use_selection=True)
         material_names = [slot.material.name for slot in obj.material_slots if slot.material]
+        if not material_names and not obj.material_slots and '__unassigned__' in mapping['material_map']:
+            material_names = ['__unassigned__']
         materials = [{'name': name, 'filament_id': mapping['material_map'].get(name)}
                      for name in material_names]
         if not target.is_file() or not target.stat().st_size:

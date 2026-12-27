@@ -116,6 +116,8 @@ class WebDashboard(unittest.TestCase):
         self.assertEqual(self.post_json('/api/delivery-diagnose',dict(data,baseline=value['baseline']))[0],400)
         self.assertEqual(self.post_json('/api/delivery-optimize',dict(data,baseline=value['baseline']))[0],400)
         self.assertEqual(self.post_json('/api/delivery-toolpath',dict(data,baseline=value['baseline'],source='comparison',index=0,plate=0))[0],400)
+        self.assertEqual(self.post_json('/api/delivery-production-draft',dict(data,baseline=value['baseline']))[0],400)
+        self.assertEqual(self.post_json('/api/delivery-production-draft',dict(data,baseline=value['baseline'],confirmed=True))[0],400)
         self.assertEqual(self.post_json('/api/delivery-risk',data,token=False)[0],403)
         self.assertEqual(self.post_json('/api/delivery-risk',dict(data,risk={}))[0],400)
         self.assertEqual(self.post_json('/api/delivery-feedback',dict(data,feedback={}))[0],400)

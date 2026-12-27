@@ -159,6 +159,11 @@ async function loadDelivery(){
         button.onclick=()=>holder.childElementCount?clear(holder):loadPage(0);
       }
     };
+    if(data.body_filament){
+      line("计划耗材",data.body_filament.material+" · "+data.body_filament.color_hex);
+      if(gate.checks.plate_to_body)line("验收 STL、工程与切片网格","已核对",true);
+      if(data.can_draft)productionDraft(prep,data,post,current);
+    }
     for(const [index,slice] of data.slices.entries()){
       showPlates(prep,slice,"当前工程 · 切片预估");
       preview(slice,"production",index);
@@ -279,6 +284,48 @@ async function loadDelivery(){
     else if(screen&&!profile?.executable)prep.append(node("p","","请配置本地 Bambu Studio。"));
     if(data.files.some(f=>/\.(stl|glb|3mf|step|obj)$/i.test(f.path)))renderTrials(body,data,post,current);
   }catch(e){if(current())body.textContent="核对失败 · "+e.message;}
+}
+
+function productionDraft(host,data,post,current){
+  const start=node("button","button primary","确认生成单件工程草稿");
+  const panel=node("div","support-access");
+  host.append(node("h3","","正式制造工程"),node("p","","使用已验收模型和当前设备预设，生成未切片的 3MF 和回执草稿。不会自动审批或打印。"),start,panel);
+  start.onclick=async()=>{
+    start.disabled=true;panel.textContent="正在生成工程并核对网格…";
+    try{
+      const {receipt,project_base64}=await post("-production-draft",{baseline:data.baseline,confirmed:true});
+      if(!current())return;
+      const file=new File([Uint8Array.from(atob(project_base64),c=>c.charCodeAt(0))],"model.3mf");
+      const download=node("button","button","下载 model.3mf 核对");
+      download.onclick=()=>{
+        const a=node("a");a.download=file.name;a.href=URL.createObjectURL(file);a.click();
+        setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+      };
+      const note=node("textarea"),save=node("button","button primary","导入工程和核对记录，等待审批");
+      note.placeholder="在 Bambu Studio 核对外形、朝向、尺寸和耗材后，填写实际观察。";
+      note.setAttribute("aria-label","工程核对记录");
+      note.rows=3;note.style.width="100%";
+      save.disabled=true;note.oninput=()=>{save.disabled=!note.value.trim();};
+      const part=receipt.parts[0],slot=receipt.filament_slots[0];
+      clear(panel);
+      panel.append(node("strong","",receipt.profile.printer_model+" · "+receipt.profile.print_settings_id),
+        node("p","","第 "+part.plate+" 盘 · "+part.object_name+" · 槽位 "+part.slot+" · "+slot.material+" "+slot.color_hex),
+        download,note,save);
+      save.onclick=async()=>{
+        if(!current()||state.busy||!note.value.trim())return;
+        if(!window.confirm("确认导入本次生成的工程和实际核对记录？导入后仍需单独审批。"))return;
+        save.disabled=note.disabled=true;
+        try{
+          const form=new FormData();
+          form.append("project",data.project);form.append("run",data.run);form.append("stage","package");
+          form.append("files",file);
+          form.append("files",new Blob([JSON.stringify({...receipt,assembly_review:note.value.trim()})],{type:"application/json"}),"package-receipt.json");
+          await api("/api/import",{method:"POST",body:form});
+          if(current())await refreshSession();
+        }catch(e){save.disabled=note.disabled=false;toast(e.message,true);}
+      };
+    }catch(e){if(current()){panel.textContent=e.message;start.disabled=false;}}
+  };
 }
 
 function renderTrials(body,data,post,current){

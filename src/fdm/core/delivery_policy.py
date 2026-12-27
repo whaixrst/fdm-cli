@@ -76,6 +76,10 @@ def review_binding(manifest):
     """Freeze the exact reviewed artifacts and execution receipts for this Run."""
     return {
         'run': manifest['id'],
+        **({'agent_design': manifest['agent_design'], 'pipeline_sha256': manifest['pipeline_sha256'],
+            'design_sha256': manifest['design_sha256'],
+            'approvals': {k: v['approval'] for k,v in manifest['stages'].items()
+                          if k != 'review' and v.get('approval')}} if manifest.get('agent_design',{}).get('body_filament') else {}),
         'artifacts': {
             name: [dict(path=item['path'], sha256=item['sha256']) for item in row.get('artifacts', [])]
             for name, row in manifest['stages'].items() if row.get('artifacts')

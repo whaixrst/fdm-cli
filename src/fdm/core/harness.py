@@ -414,6 +414,13 @@ def plan(root, ident, params):
         for m in state["messages"]
         if m["role"] == "user" and not m.get("print_feedback")
     )
+    filament = "body_filament" in params
+    if filament:
+        if state["text_kind"] not in ("organizer", "mechanical"):
+            raise ValueError("仅支持无配色的收纳盒或机械实体")
+        params = dict(params)
+        body = params.pop("body_filament")
+        body_mapping(body)
     attempts = params.get("attempts", 2)
     if type(attempts) is not int or not 1 <= attempts <= 3:
         raise ValueError("最多允许三次建模")
@@ -449,6 +456,8 @@ def plan(root, ident, params):
         spec = organizer_proposal(root, text, params)
     else:
         raise ValueError("需要收纳盒、行星齿轮或通用机械项目")
+    if filament:
+        spec["body_filament"] = body
     proposal = dict(
         **spec,
         context_id=state["context_id"],
@@ -875,6 +884,14 @@ def _execute(root, ident, project, proposal):
             return dict(record, run_id=run.name)
 
 
+def body_mapping(filament):
+    from ..parts.contracts import stage_config
+
+    return stage_config(
+        dict(material_map={"__unassigned__": "body"}, filaments={"body": filament})
+    )
+
+
 def configure(pipe, record):
     goal = record["plan"]["goal"]
     size = (
@@ -885,6 +902,8 @@ def configure(pipe, record):
         else max(goal[k] for k in ("width", "depth", "height"))
     )
     stages = pipe["stages"]
+    if "body_filament" in record["plan"]:
+        stages["parts"].update(body_mapping(record["plan"]["body_filament"]))
     stages["analyze"]["manufacturability"]["target_max_dimension_mm"] = size
     stages["plan"]["policy"]["manufacturability"]["target_max_dimension_mm"] = size
     return size
@@ -911,6 +930,8 @@ def stage(staging, manifest, folder, record):
             )
         },
     )
+    if "body_filament" in record["plan"]:
+        manifest["agent_design"]["body_filament"] = record["plan"]["body_filament"]
     if gear:
         manifest["agent_design"]["colors"] = record["plan"]["goal"]["colors"]
         manifest["inputs"].extend(

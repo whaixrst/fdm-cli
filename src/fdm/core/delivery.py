@@ -412,7 +412,11 @@ def _snapshot(root, project, run_id):
                 continue
             try:
                 production.append(
-                    dict(preflight.slice_summary(safe(run, relative)), path=relative)
+                    dict(
+                        preflight.slice_summary(safe(run, relative)),
+                        path=relative,
+                        plate_to_model=checks.get("plate_to_body"),
+                    )
                 )
             except (ValueError, OSError) as exc:
                 warnings.append("无法提取本版切片统计。" + str(exc))
@@ -446,6 +450,17 @@ def _snapshot(root, project, run_id):
         .get("status"),
         diagnostic=diagnostic,
         comparison=_comparison(project, token),
+        body_filament=m.get("agent_design", {}).get("body_filament"),
+        can_draft=bool(
+            m.get("agent_design", {}).get("body_filament")
+            and screen
+            and screen["up"]
+            and profile
+            and profile["executable"]
+            and m["stages"]["parts"]["status"] == "done"
+            and m["stages"]["package"]["status"] in ("pending", "awaiting_review")
+            and not m["stages"]["package"].get("artifacts")
+        ),
         prepare_mode=mode,
         prepared=_prepared(project, token, mode),
         can_diagnose=bool(
@@ -466,6 +481,25 @@ def inspect(root, project, run_id):
         if dialogue.conversation(project)["context_id"] != value["context_id"]:
             raise ValueError("复测期间版本或对话已变化")
     return value
+
+
+def production_draft(root, project, run_id, baseline, confirmed):
+    from .v3 import require_dependencies
+    from ..slicing.production import draft
+
+    if confirmed is not True:
+        raise ValueError("生成正式工程草稿需要明确确认")
+    with lock(safe(project, "session/diagnostics")):
+        value, _, files, exe = _snapshot(root, project, run_id)
+        if value["baseline"] != baseline or not value["can_draft"]:
+            raise ValueError("请核对活动版本、耗材和零件检查结果")
+        run, m, pipe = load_run(project, run_id)
+        require_dependencies(run, m, pipe, "package")
+        result = draft(exe, files, value, run, m, pipe["stages"]["package"])
+        with lock(root):
+            if inspect(root, project, run_id)["baseline"] != baseline:
+                raise ValueError("制备期间模型或预设有变化，工程已丢弃")
+        return result
 
 
 def diagnose(root, project, run_id, baseline, confirmed):
@@ -811,6 +845,15 @@ def command(args):
         result = compare_slice(
             root, project, args.run, baseline, Path(path).read_bytes()
         )
+    elif args.production_draft:
+        token, name = args.production_draft
+        dest = Path(name)
+        if dest.resolve().is_relative_to(project.resolve()) or dest.exists():
+            raise ValueError("请选择项目外的新目录")
+        data, result = production_draft(root, project, args.run, token, True)
+        dest.mkdir()
+        (dest / "model.3mf").write_bytes(data)
+        C.dump(dest / "package-receipt.json", result)
     elif args.guide_risk:
         from .slice_risk import guide
 
@@ -851,6 +894,12 @@ def register(sp):
         "--guide-risk",
         metavar="JSON",
         help="Send a verified diagnostic layer to the mechanical design dialogue",
+    )
+    group.add_argument(
+        "--production-draft",
+        nargs=2,
+        metavar=("BASELINE", "NEW_DIR"),
+        help="Create a single-body Studio project and an unsigned receipt for review",
     )
     group.add_argument("--feedback", metavar="JSON")
     group.add_argument(

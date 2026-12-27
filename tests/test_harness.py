@@ -24,6 +24,39 @@ class Harness(TestCase):
     def plan(self, **kwargs):
         return harness.plan(self.root, self.ident, dict(self.params, **kwargs))
 
+    @skipUnless(find_spec("cadquery") and find_spec("trimesh"), "requires cad")
+    def test_design_release_includes_original_geometry(self):
+        from fdm.core import common as C
+        from fdm.validators.frozen_evidence import verify_frozen_evidence
+
+        for bad in (None, dict(material="PLA", color_hex="red")):
+            with self.assertRaises(ValueError):
+                self.plan(body_filament=bad)
+        plan = self.plan(body_filament=dict(material="PLA", color_hex="#C45A4B"))
+        ident = harness.execute(self.root, self.ident, plan, True)["run_id"]
+        run = self.project / "runs" / ident
+        manifest = C.load(run / "manifest.json")
+        pipe = C.load(run / "pipeline.snapshot.json")
+        evidence = verify_frozen_evidence(run, manifest, pipe)
+        self.assertEqual(
+            {item["path"] for item in evidence if item["path"].startswith("agent/")},
+            {"agent/" + name for name in harness.FILES},
+        )
+        self.assertEqual(
+            pipe["stages"]["parts"]["filaments"]["body"], plan["body_filament"]
+        )
+        for f in [
+            run / "generate/source.glb",
+            *(run / "agent" / k for k in harness.FILES),
+        ]:
+            raw = f.read_bytes()
+            try:
+                f.write_bytes(raw + b"!")
+                with self.assertRaises(ValueError):
+                    verify_frozen_evidence(run, manifest, pipe)
+            finally:
+                f.write_bytes(raw)
+
     def test_deny_without_authorization(self):
         for args in [
             dict(bed=None),

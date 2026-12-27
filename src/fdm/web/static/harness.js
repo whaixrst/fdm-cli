@@ -28,6 +28,7 @@ function renderHarness(enabled){
     $("#harness small").textContent="独立实体 · 毫米";
     $("#boxPlan p").textContent="读取外部 Agent 计划，核对打印空间、零件范围、圆柱探针和运动条件。尺寸与间隙按毫米计，角度按度计。";
   }
+  $("#bodyFilament").hidden=mechanical||gear;
   $("#gearControls").hidden=!gear;
   const last=state.dialogue.messages.at(-1),picked=last?.selection?.parts;
   $("#gearPaint").hidden=!(gear&&picked&&last.id===state.dialogue.pending_id&&last.binding.run_id===state.session.active_run);
@@ -89,6 +90,7 @@ function renderHarness(enabled){
           if(risk)status.append(node("p","support-access","复测原版第 "+risk.input.layer+" 层附近的 "+risk.before.risk+" 段桥接或悬垂 · 模型 XYZ "+risk.region_mm.map(p=>p.join(", ")).join(" 至 ")+" mm。新版需另行确认切片。"));
           status.append(node("pre","",JSON.stringify({目标:g,版本依赖:result.dependencies&&dependencies,验收项:result.checks,条件修正:result.repairs},null,2)));
         }
+        if(result.body_filament)status.append(node("p","","单色制造目标 · "+result.body_filament.material+" · "+result.body_filament.color_hex+"。生成工程后仍需核对实际耗材。"));
         if(gear){
           colorKey(status,g.colors);
           if(result.paint)status.append(node("p","","仅调整 "+result.paint.parts.map(gearName).join("、")+"，将核对原版和新版 STL 是否完全一致。"));
@@ -153,6 +155,7 @@ function renderHarness(enabled){
     e.preventDefault();
     if(mechanical)return;
     const data=new FormData(form),options={bed:["x","y","z"].map(k=>Number(data.get(k))),local:data.get("planner")==="local"};
+    if(!gear&&data.get("bodyMaterial"))options.body_filament={material:data.get("bodyMaterial"),color_hex:data.get("bodyColor").toUpperCase()};
     if(gear&&data.get("mount")!=="auto")options.carrier=data.get("mount")==="held";
     for(const field of $("#boxOverrides").querySelectorAll("input"))if(field.value)options[field.name]=Number(field.value);
     request("plan",{params:options});

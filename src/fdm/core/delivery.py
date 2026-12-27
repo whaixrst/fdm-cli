@@ -65,6 +65,7 @@ def inventory(project, run, m, pipe):
         mesh = folder / "body.stl"
         design = dict(
             id=plan["id"],
+            slice_risk=plan.get("dependencies", {}).get("slice_risk"),
             goal=plan["goal"],
             program=last["program"],
             checks=last["checks"],
@@ -457,7 +458,14 @@ def _snapshot(root, project, run_id):
 
 
 def inspect(root, project, run_id):
-    return _snapshot(root, project, run_id)[0]
+    value = _snapshot(root, project, run_id)[0]
+    if value["design"] and (risk := value["design"].get("slice_risk")):
+        from .slice_risk import compare
+
+        value["risk_recheck"] = compare(project, value, risk)
+        if dialogue.conversation(project)["context_id"] != value["context_id"]:
+            raise ValueError("复测期间版本或对话已变化")
+    return value
 
 
 def diagnose(root, project, run_id, baseline, confirmed):
@@ -803,6 +811,10 @@ def command(args):
         result = compare_slice(
             root, project, args.run, baseline, Path(path).read_bytes()
         )
+    elif args.guide_risk:
+        from .slice_risk import guide
+
+        result = guide(root, project, args.run, C.load(Path(args.guide_risk)))
     elif args.feedback:
         result = feedback(root, project, args.run, C.load(Path(args.feedback)))
     elif args.prepare:
@@ -834,6 +846,11 @@ def register(sp):
         nargs=2,
         metavar=("BASELINE", "SLICED_3MF"),
         help="Compare a sliced multicolor assembly without importing it",
+    )
+    group.add_argument(
+        "--guide-risk",
+        metavar="JSON",
+        help="Send a verified diagnostic layer to the mechanical design dialogue",
     )
     group.add_argument("--feedback", metavar="JSON")
     group.add_argument(

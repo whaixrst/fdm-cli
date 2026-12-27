@@ -85,7 +85,9 @@ function renderHarness(enabled){
         if(mechanical){
           status.textContent="外部 Agent · "+g.bounds.length+" 个零件 · 打印空间 "+g.bed.join(" × ")+" mm";
           if(g.rotation)status.append(node("p","","零件 "+g.rotation[0]+" 绕竖轴转动 "+g.rotation[3]+"° · 最小间隙 "+g.rotation[4]+" mm"));
-          status.append(node("pre","",JSON.stringify({目标:g,版本依赖:result.dependencies,验收项:result.checks,条件修正:result.repairs},null,2)));
+          const {slice_risk:risk,...dependencies}=result.dependencies||{};
+          if(risk)status.append(node("p","support-access","复测原版第 "+risk.input.layer+" 层附近的 "+risk.before.risk+" 段桥接或悬垂 · 模型 XYZ "+risk.region_mm.map(p=>p.join(", ")).join(" 至 ")+" mm。新版需另行确认切片。"));
+          status.append(node("pre","",JSON.stringify({目标:g,版本依赖:result.dependencies&&dependencies,验收项:result.checks,条件修正:result.repairs},null,2)));
         }
         if(gear){
           colorKey(status,g.colors);

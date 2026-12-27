@@ -176,6 +176,8 @@ def layers(stream, profile, *, heights=None):
             "model",
         )
         layer = rows.setdefault(z, dict(z=z, segments=[], arcs=0))
+        if not feature or feature == "custom":
+            layer["unlabelled"] = True
         layer["segments"].append([*start, *end, tool, kind])
         layer["arcs"] += motion != "1"
 
@@ -248,4 +250,42 @@ def color_cost(path, row):
         transitions=[
             dict(start=a, end=b, count=n) for (a, b), n in sorted(transitions.items())
         ],
+    )
+
+
+def regional_metrics(rows, inverse, region):
+    """Clip deposition to the original model-space box, including crossing segments."""
+    import numpy as np
+
+    if not rows or any(r["arcs"] or r.get("unlabelled") for r in rows):
+        raise ValueError("同区复测需要完整标注的直线沉积路径")
+    segments = [
+        (x, y, u, v, r["z"], k) for r in rows for x, y, u, v, _, k in r["segments"]
+    ]
+    if not segments:
+        raise ValueError("没有可复测的刀路")
+    x, y, u, v, z, k = zip(*segments)
+    frame = np.asarray(inverse, dtype=float)
+    low, high = np.asarray(region, dtype=float)
+    a = np.column_stack((x, y, z)) @ frame[:3, :3].T + frame[:3, 3]
+    b = np.column_stack((u, v, z)) @ frame[:3, :3].T + frame[:3, 3]
+    delta = b - a
+    parallel = np.abs(delta) < 1e-10
+    valid = ~np.any(parallel & ((a < low) | (a > high)), axis=1)
+    divisor = np.where(parallel, 1, delta)
+    t1, t2 = (low - a) / divisor, (high - a) / divisor
+    start = np.maximum(0, np.where(parallel, 0, np.minimum(t1, t2)).max(axis=1))
+    end = np.minimum(1, np.where(parallel, 1, np.maximum(t1, t2)).min(axis=1))
+    length = np.where(
+        valid, np.maximum(0, end - start) * np.linalg.norm(delta, axis=1), 0
+    )
+    inside = length > 1e-6
+    risk = np.isin(k, ["bridge", "overhang"])
+    if not (inside & (risk | np.equal(k, "model"))).any():
+        raise ValueError("原区域没有模型沉积，无法确认对应关系")
+    return dict(
+        risk=int((inside & risk).sum()),
+        risk_mm=round(float(length[risk].sum()), 3),
+        support=int((inside & np.equal(k, "support")).sum()),
+        plate_risk=int(risk.sum()),
     )

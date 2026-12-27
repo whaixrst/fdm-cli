@@ -161,7 +161,7 @@
 - [src/fdm/core/common.py](../../../src/fdm/core/common.py) · `dump, create_json_exclusive, load, create, slug, use_workspace, workspace, project`
   - 导入 `fdm.core.artifact, fdm.core.locations`
 - [src/fdm/core/delivery.py](../../../src/fdm/core/delivery.py) · `inventory, _cache, _experiment, _comparison, optimize, _prepared_dir, _prepared, prepare, prepared_bytes, toolpath, _snapshot, inspect, diagnose, compare_slice, observation, feedback, advice, trial_plan, _placed, plate_bytes, command, register`
-  - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.delivery_policy, fdm.core.dialogue, fdm.core.gear_handoff, fdm.core.harness, fdm.core.planetary, fdm.core.run_view, fdm.core.runtime, fdm.core.stage_transactions, fdm.parts.assembly, fdm.parts.package, fdm.recolor, fdm.regions, fdm.slicing.experiment, fdm.slicing.plates, fdm.slicing.preflight, fdm.validators.frozen_evidence, fdm.validators.gate, fdm.validators.motion, fdm.validators.support`
+  - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.delivery_policy, fdm.core.dialogue, fdm.core.gear_handoff, fdm.core.harness, fdm.core.planetary, fdm.core.run_view, fdm.core.runtime, fdm.core.slice_risk, fdm.core.stage_transactions, fdm.parts.assembly, fdm.parts.package, fdm.recolor, fdm.regions, fdm.slicing.experiment, fdm.slicing.plates, fdm.slicing.preflight, fdm.validators.frozen_evidence, fdm.validators.gate, fdm.validators.motion, fdm.validators.support`
 - [src/fdm/core/delivery_policy.py](../../../src/fdm/core/delivery_policy.py) · `requires_independent_execution, binding, validate_delivery_policy, check_completion, review_binding`
 - [src/fdm/core/diagnostics.py](../../../src/fdm/core/diagnostics.py) · `_message, error_fields, Session, Session.__init__, Session._activate, Session.close, Session.filename, Session._path, Session._warn, Session._write, Session.bind, Session.emit, invocation, event, bind_run, stage_scope`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.log_policy`
@@ -174,7 +174,7 @@
 - [src/fdm/core/geometry_repair.py](../../../src/fdm/core/geometry_repair.py) · `_glb_files, default_repaired_source, candidate_source, source_digest, _history_digests, _repair_chain_sources, repaired_source_info, _validate_glb, _manufacture_open, _require_manual_plan, _source_digest, submit_repaired_source, confirm_repair`
   - 导入 `fdm.core.artifact, fdm.core.changes, fdm.core.common, fdm.core.execution, fdm.core.pipeline_refresh, fdm.core.run_update, fdm.core.run_view, fdm.core.runtime, fdm.core.session`
 - [src/fdm/core/harness.py](../../../src/fdm/core/harness.py) · `digest, goal_from, compile_box, assemble_box, suggest, organizer_proposal, diagnosis, save_diagnosis, local_offset, redesign, paint_plan, design_inputs, mechanical_spec, plan, external, verify, attempt, evidence, replay, pipeline_plan, confirm_pipeline, dispatch, execute, control, _design, _execute, configure, stage, add_commands, command`
-  - 导入 `fdm.core.artifact, fdm.core.assistant, fdm.core.capabilities, fdm.core.changes, fdm.core.common, fdm.core.delivery, fdm.core.dialogue, fdm.core.gear_handoff, fdm.core.mechanical, fdm.core.planetary, fdm.core.project, fdm.core.run_service, fdm.core.runtime, fdm.core.selection, fdm.core.session, fdm.core.solid_worker, fdm.core.templates, fdm.core.visual_plan, fdm.validators.motion`
+  - 导入 `fdm.core.artifact, fdm.core.assistant, fdm.core.capabilities, fdm.core.changes, fdm.core.common, fdm.core.delivery, fdm.core.dialogue, fdm.core.gear_handoff, fdm.core.mechanical, fdm.core.planetary, fdm.core.project, fdm.core.run_service, fdm.core.runtime, fdm.core.selection, fdm.core.session, fdm.core.slice_risk, fdm.core.solid_worker, fdm.core.templates, fdm.core.visual_plan, fdm.validators.motion`
 - [src/fdm/core/locations.py](../../../src/fdm/core/locations.py) · `preferences, settings, projects_dir, owner, validate_workspace, startup, absolute, configure`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.core.runtime, fdm.core.workspace`
 - [src/fdm/core/log_policy.py](../../../src/fdm/core/log_policy.py) · `LogPolicy, LogPolicy.from_config, active_marker, mark_active, prune_directory, append_segment, rotate_process, log_directories, prune_command`
@@ -216,6 +216,8 @@
   - 导入 `fdm.adapters.silhouette, fdm.core.artifact, fdm.core.cad, fdm.core.common, fdm.core.dialogue, fdm.core.mount, fdm.core.planetary, fdm.core.runtime, fdm.core.surface, fdm.core.visual_color, fdm.recolor, fdm.regions, fdm.validators.appearance`
 - [src/fdm/core/session.py](../../../src/fdm/core/session.py) · `now, paths, runs, ensure, append_event, events, project_update, select_run, record_new_run, record_run_state, view, print_session, command, add_commands`
   - 导入 `fdm.core.artifact, fdm.core.capabilities, fdm.core.common, fdm.core.diagnostics, fdm.core.dialogue, fdm.core.execution, fdm.core.geometry_repair, fdm.core.pipeline, fdm.core.project, fdm.core.run_policy, fdm.core.run_view, fdm.core.runtime, fdm.core.v3`
+- [src/fdm/core/slice_risk.py](../../../src/fdm/core/slice_risk.py) · `_paths, guide, verify_source, attach, compare`
+  - 导入 `fdm.core.artifact, fdm.core.delivery, fdm.core.dialogue, fdm.core.harness, fdm.core.runtime, fdm.slicing.experiment, fdm.slicing.preflight`
 - [src/fdm/core/smoke.py](../../../src/fdm/core/smoke.py) · `smoke`
   - 导入 `fdm.adapters.registry, fdm.core.artifact, fdm.core.common, fdm.core.diagnostics, fdm.core.runtime, fdm.validators.structure`
 - [src/fdm/core/solid_edit.py](../../../src/fdm/core/solid_edit.py) · `operation, chamfer, modify`
@@ -274,7 +276,7 @@
   - 导入 `fdm.adapters.assembly, fdm.core.artifact, fdm.core.common, fdm.core.runtime, fdm.core.v3, fdm.parts.assembly`
 - [src/fdm/slicing/evidence.py](../../../src/fdm/slicing/evidence.py) · `verify_slice_evidence`
   - 导入 `fdm.core.artifact, fdm.core.common, fdm.parts.contracts, fdm.slicing.audit`
-- [src/fdm/slicing/experiment.py](../../../src/fdm/slicing/experiment.py) · `verify, check_archive, model_frame, locate, compare, layers, preview, color_cost`
+- [src/fdm/slicing/experiment.py](../../../src/fdm/slicing/experiment.py) · `verify, check_archive, model_frame, locate, compare, layers, preview, color_cost, regional_metrics`
   - 导入 `fdm.core.artifact, fdm.parts.assembly, fdm.slicing.motion, fdm.slicing.package_receipt, fdm.slicing.preflight, fdm.validators.support`
 - [src/fdm/slicing/motion.py](../../../src/fdm/slicing/motion.py) · `_params, scan_plate, supports_bambu_controls`
 - [src/fdm/slicing/package_receipt.py](../../../src/fdm/slicing/package_receipt.py) · `_output, validate_package_binding, _metadata, _number, _transform, _read, _xml, printer_profile, project_inventory, package_sources, receipt_draft, _draft, verify_package_handoff`
@@ -320,7 +322,7 @@
 - [src/fdm/web/preview.py](../../../src/fdm/web/preview.py) · `PreviewUnavailable, _lock_for, _cache_dir, glb_views, embedded_3mf_preview`
   - 导入 `fdm.core.artifact, fdm.core.runtime`
 - [src/fdm/web/server.py](../../../src/fdm/web/server.py) · `_reference_card, _recolor_image, _project_reference_specs, refs, run_refs, find_reference, project_reference_name, create_web_project, list_projects, project_path, recorded_artifact, inherited_regions, saved_artifact, upload_view, tail_log, repair_progress, _JobOutput, _JobOutput.__init__, _JobOutput.write, _JobOutput.flush, _job_public, latest_job, _run_execute_job, start_execution, approve_stage, continuation_job, load_repair_candidate, validate_run_now, release_version, _disposition_param, parse_multipart, import_stage_files, DashboardHandler, DashboardHandler.log_message, DashboardHandler.secure, DashboardHandler.headers_common, DashboardHandler.send_bytes, DashboardHandler.send_file, DashboardHandler.send_json, DashboardHandler.query, DashboardHandler.handle_error, DashboardHandler.session_view, DashboardHandler.mutation_receipt, DashboardHandler.do_GET, DashboardHandler.do_POST, DashboardHandler.dispatch, DashboardHandler.configure, DashboardHandler.read_request, DashboardHandler.write_request, serve, command, add_commands`
-  - 导入 `fdm.core.artifact, fdm.core.assembly, fdm.core.assistant, fdm.core.cad, fdm.core.candidates, fdm.core.capabilities, fdm.core.changes, fdm.core.common, fdm.core.delivery, fdm.core.diagnostics, fdm.core.dialogue, fdm.core.execution, fdm.core.gear_handoff, fdm.core.geometry_repair, fdm.core.harness, fdm.core.locations, fdm.core.pipeline, fdm.core.planetary, fdm.core.project, fdm.core.references, fdm.core.release, fdm.core.run_service, fdm.core.runtime, fdm.core.selection, fdm.core.session, fdm.core.spatial, fdm.core.templates, fdm.core.versions, fdm.regions, fdm.slicing.trial, fdm.validators.gate, fdm.web.paint_preview, fdm.web.preview`
+  - 导入 `fdm.core.artifact, fdm.core.assembly, fdm.core.assistant, fdm.core.cad, fdm.core.candidates, fdm.core.capabilities, fdm.core.changes, fdm.core.common, fdm.core.delivery, fdm.core.diagnostics, fdm.core.dialogue, fdm.core.execution, fdm.core.gear_handoff, fdm.core.geometry_repair, fdm.core.harness, fdm.core.locations, fdm.core.pipeline, fdm.core.planetary, fdm.core.project, fdm.core.references, fdm.core.release, fdm.core.run_service, fdm.core.runtime, fdm.core.selection, fdm.core.session, fdm.core.slice_risk, fdm.core.spatial, fdm.core.templates, fdm.core.versions, fdm.regions, fdm.slicing.trial, fdm.validators.gate, fdm.web.paint_preview, fdm.web.preview`
 
 ## Web 自研静态文件与前端测试
 
@@ -546,6 +548,12 @@
   - `RepairHarness.test_failing_screen_reports_blockers_and_refuses_promotion`
   - `RepairHarness.test_candidate_matching_recorded_source_is_refused`
   - `RepairHarness.test_cli_repair_brief_prints_machine_readable_json`
+- [tests/test_risk_recheck.py](../../../tests/test_risk_recheck.py)
+  - `Region.test_crossing_and_adjacent_layers`
+  - `Region.test_missing_coverage_or_arcs_cannot_clear_risk`
+  - `Region.test_recheck_uses_original_round_and_frame_not_layer_number`
+  - `Region.test_guide_requires_fresh_annotated_layer_and_replays_once`
+  - `Region.test_plan_cannot_retarget_the_risk`
 - [tests/test_run_visibility.py](../../../tests/test_run_visibility.py)
   - `RunVisibility.test_report_shows_progress_files_and_actual_blocker`
   - `RunVisibility.test_session_displays_all_ten_stages_and_manual_plan`

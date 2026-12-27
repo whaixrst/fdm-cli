@@ -351,7 +351,7 @@ def design_inputs(project, run_id):
     )
 
 
-def mechanical_spec(project, state, params):
+def mechanical_spec(project, state, params, root=None):
     if set(params) - {"goal", "program", "revision_of", "repairs"}:
         raise ValueError("机械计划含未知字段")
     goal, program = params.get("goal"), params.get("program")
@@ -387,6 +387,9 @@ def mechanical_spec(project, state, params):
             ),
             recheck=base["recheck"],
         )
+        from .slice_risk import attach
+
+        attach(project, state, base, spec, root)
     latest = safe(project, "harness/latest-failure.json")
     previous = C.load(latest) if latest.is_file() else {}
     if previous.get("context_id") == state["context_id"] or "revision_of" in params:
@@ -440,7 +443,7 @@ def plan(root, ident, params):
     elif not state["text_kind"]:
         spec = visual_plan.proposal(project, params)
     elif state["text_kind"] == "mechanical":
-        spec = mechanical_spec(project, state, params)
+        spec = mechanical_spec(project, state, params, root)
         attempts = len(spec["repairs"]) + 1
     elif state["text_kind"] == "organizer":
         spec = organizer_proposal(root, text, params)
@@ -516,6 +519,7 @@ def verify(project, proposal, root=None, *, resuming=False):
                 for k in ("goal", "program", "revision_of", "repairs")
                 if k in proposal
             },
+            root,
         )
         if (
             any(proposal.get(k) != v for k, v in spec.items())

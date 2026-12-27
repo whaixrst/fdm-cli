@@ -132,7 +132,17 @@ async function loadDelivery(){
             const out=await post("-toolpath",{baseline:data.baseline,source,index,plate,start});
             if(!current())return;
             if(out.sha256!==result.audit.sliced_sha256)throw new Error("工程已改变，请重新核对。");
-            drawToolpath(holder,out.layers,result.plates.filter(p=>p.member===file.member),out.start,out.total);
+            const guide=source==="comparison"&&state.dialogue.text_kind==="mechanical"&&out.total<=out.page_size?
+              async(layer,request_id)=>{
+                await post("-risk",{risk:{baseline:data.baseline,context_id:data.context_id,index,layer,request_id,archive:out.sha256}});
+                if(!current())return;
+                await refreshSession();
+                if(project===state.project&&state.session?.active_run===run){
+                  await loadDelivery();
+                  toast("已发送异常区域，等待 Agent 提出修订计划。");
+                }
+              }:null;
+            drawToolpath(holder,out.layers,result.plates.filter(p=>p.member===file.member),out.start,out.total,guide);
             if(out.total>out.page_size){
               const controls=node("div");
               for(const [label,offset] of [["上一组",-out.page_size],["下一组",out.page_size]]){
@@ -179,6 +189,10 @@ async function loadDelivery(){
         }catch(e){if(current()){button.disabled=false;button.textContent="重新生成诊断工程";toast(e.message,true);}}
       };
     }
+    if(data.risk_recheck)showRecheck(prep,data.risk_recheck);
+    const latest=state.dialogue.messages.at(-1);
+    if(latest?.slice_risk?.run===run&&latest.id===state.dialogue.pending_id)
+      prep.append(node("p","support-access","已将第 "+latest.slice_risk.input.layer+" 层的异常区域交给 Agent，待核对修订计划。"));
     if(data.comparison){
       prep.append(node("h3","","两轮单色试算 · 不计入制造验收"),node("p","",data.comparison.reason));
       for(const [index,row] of data.comparison.rounds.entries()){
@@ -360,7 +374,21 @@ function showPlates(host,result,title){
   host.append(node("p","","按切片器记录估算，实际耗材槽位仍需核对。"));
 }
 
-function drawToolpath(host,layers,plates,start=0,total=layers.length){
+function showRecheck(host,report){
+  const {source,status,after}=report,before=source.before;
+  const section=add(node("div","support-access recheck"),node("h3","","修订后同区复测"),
+    node("p","","原版 "+source.run+" · 第 "+source.input.layer+" 层 · "+source.pattern+" · "+source.up+" 朝上"),
+    node("p","","模型 XYZ "+source.region_mm.map(p=>p.join(", ")).join(" 至 ")+" mm"));
+  if(status==="measured"){
+    section.append(node("strong","","区域桥接或悬垂 "+before.risk+" → "+after.risk+" 段"),
+      node("p","","区域风险长度 "+before.risk_mm+" → "+after.risk_mm+" mm · 区域支撑 "+before.support+" → "+after.support+" 段"),
+      node("p","","整盘桥接或悬垂 "+before.plate_risk+" → "+after.plate_risk+" 段"),
+      node("p","",after.risk?"该区域仍有风险标注，请逐层复核。":"该区域未再检出风险标注，请核对其他位置与实物。"));
+  }else section.append(node("p","delivery-risk",status==="pending"?"请确认运行两轮单色试算，按原工艺复测。":"暂无法比较 · "+report.reason));
+  host.append(section);
+}
+
+function drawToolpath(host,layers,plates,start=0,total=layers.length,guide=null){
   clear(host);
   const canvas=node("canvas"),slider=node("input"),label=node("strong"),info=node("p");
   const jump=node("button","button","下一个桥接或悬垂层");
@@ -397,11 +425,23 @@ function drawToolpath(host,layers,plates,start=0,total=layers.length){
     }
     label.textContent="第 "+(start+Number(slider.value))+" / "+total+" 层 · Z "+row.z+" mm";
     info.textContent="工具 "+[...tools].map(t=>"T"+t).join("、")+" · 层内切换 "+changes+" 次 · 支撑 "+support+" 段 · 桥接或悬垂 "+risk+" 段";
+    send.hidden=hint.hidden=!guide||!row.region_mm;
+    hint.textContent="仅提交该层全部橙色路径的模型范围。修订和复切需分别确认。";
     if(row.region_mm)info.textContent+=" · 模型 XYZ 范围 "+row.region_mm.map(p=>p.join(", ")).join(" 至 ")+" mm";
     if(materials.length>1)legend.textContent="模型按工程槽位示色，实际 AMS 映射待核对。绿色支撑，橙色桥接或悬垂，紫色冲刷或擦拭。圆弧以弦显示。";
   }
+  const send=node("button","button","将本层异常交给 Agent 修订"),hint=node("p");
+  const requests=new Map();
+  send.onclick=async()=>{
+    const layer=start+Number(slider.value);
+    if(!requests.has(layer))requests.set(layer,newRequestId());
+    send.disabled=slider.disabled=jump.disabled=true;
+    hint.textContent="正在核对原版刀路与模型区域…";
+    try{await guide(layer,requests.get(layer));}
+    catch(e){hint.textContent=e.message;send.disabled=slider.disabled=jump.disabled=false;}
+  };
   jump.disabled=!risks.length;
   jump.onclick=()=>{slider.value=risks.find(n=>n>+slider.value)||risks[0];paint();};
   slider.oninput=paint;
-  host.append(label,canvas,slider,info,jump,legend);paint();
+  host.append(label,canvas,slider,info,jump,legend,send,hint);paint();
 }

@@ -5,6 +5,20 @@ from shutil import which
 
 # Description, dependency probes, output type, verifier.
 DELIVERY = {
+    "delivery.guide_risk": (
+        [
+            "project",
+            "run",
+            "baseline",
+            "context_id",
+            "index",
+            "layer",
+            "request_id",
+            "archive",
+        ],
+        "user_input",
+        "project dialogue",
+    ),
     "delivery.inspect": (["project", "run"], "read_only", "none"),
     "delivery.diagnose": (
         ["project", "run", "baseline"],
@@ -23,6 +37,12 @@ DELIVERY = {
     ),
 }
 TOOLS = {
+    "delivery.guide_risk": (
+        "提交单色切片异常层供机械修订",
+        ["numpy"],
+        "slice_risk",
+        "regional_metrics",
+    ),
     "delivery.inspect": ("复核交付清单与风险", [], "fdm.delivery.v1", "gate.report"),
     "delivery.diagnose": (
         "单色 STL 诊断切片",
@@ -360,7 +380,13 @@ def workflows():
                 "slicing",
                 "parts",
                 "toolpath",
-                ["bambu", "slice-audit", "delivery.diagnose", "delivery.compare"],
+                [
+                    "bambu",
+                    "slice-audit",
+                    "delivery.diagnose",
+                    "delivery.compare",
+                    "delivery.guide_risk",
+                ],
                 "slice evidence",
             ),
             phase(

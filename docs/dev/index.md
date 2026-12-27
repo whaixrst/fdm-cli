@@ -32,6 +32,9 @@
 | [拆分与朝向约束](flows/manufacturing-delivery.md) | `slicing/preflight.py::prepare` | `tests/test_delivery.py::test_preparation_respects_load_finish_and_joint` |
 | [双轮试算与过期请求](flows/manufacturing-delivery.md) | `core/delivery.py::optimize` | `tests/test_delivery.py::test_two_rounds_require_confirmation_and_current_baseline` |
 | [工程网格与模型坐标](flows/manufacturing-delivery.md) | `slicing/experiment.py::model_frame` | `tests/test_delivery.py::test_model_frame_rejects_wrong_geometry_and_scale` |
+| [从异常层指导机械修订](flows/manufacturing-delivery.md) | `core/slice_risk.py::guide` | `tests/test_risk_recheck.py::test_guide_requires_fresh_annotated_layer_and_replays_once` |
+| [修订后同区复切](flows/manufacturing-delivery.md) | `core/slice_risk.py::compare` | `tests/test_risk_recheck.py::test_recheck_uses_original_round_and_frame_not_layer_number` |
+| [按模型区域裁剪刀路](flows/manufacturing-delivery.md) | `slicing/experiment.py::regional_metrics` | `tests/test_risk_recheck.py::test_crossing_and_adjacent_layers` |
 | [沉积层和风险定位](flows/manufacturing-delivery.md) | `slicing/experiment.py::layers` | `tests/test_delivery.py::test_toolpath_excludes_retractions_and_z_hops` |
 | [换色与冲刷量估计](flows/manufacturing-delivery.md) | `slicing/experiment.py::color_cost` | `tests/test_delivery.py::test_color_cost_excludes_idle_tools_and_missing_matrix` |
 | [打印方向与诊断切片](flows/manufacturing-delivery.md) | `core/delivery.py::diagnose` | `tests/test_delivery.py::test_diagnostic_never_overwrites_a_newer_baseline` |

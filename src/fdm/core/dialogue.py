@@ -94,7 +94,7 @@ def conversation(project, *, limit=50):
             'pending_id': pending['id'] if pending else None}
 
 
-def _append(project, request_id, token, text, role, kind, reply_to=None, target=None, *, local_model=None, selection=None, print_feedback=None):
+def _append(project, request_id, token, text, role, kind, reply_to=None, target=None, *, local_model=None, selection=None, print_feedback=None, slice_risk=None):
     if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
         raise ValueError('Request ID must be 32 lowercase hexadecimal characters')
     text = clean_text(text)
@@ -103,6 +103,8 @@ def _append(project, request_id, token, text, role, kind, reply_to=None, target=
                'reply_to': reply_to, 'target': target, 'context_id': token}
     if selection is not None:
         request["selection_id"] = _hash(selection)
+    if slice_risk is not None:
+        request["slice_risk"] = slice_risk
     if print_feedback is not None:
         request["print_feedback"] = print_feedback
     if local_model:

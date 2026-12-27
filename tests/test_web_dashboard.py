@@ -309,6 +309,46 @@ class WebDashboard(unittest.TestCase):
                 self.assertEqual(pipe['stages']['generate']['kind'], 'comfy')
         self.assertEqual((self.project/'pipeline.json').read_bytes(), original)
 
+    def test_web_reference_intake_selects_workflow_before_first_run(self):
+        payload = dict(route='reconstruction', title='参考图草模')
+        code, result = self.post_json('/api/projects', payload)
+        self.assertEqual(code, 200, result)
+        ident = result['project']
+        self.assertRegex(ident, r'^misc/model-[0-9a-f]{12}$')
+        p = C.project(self.root, ident)
+        start = dict(project=ident)
+        choose = dict(start, expected='manual', mode='comfy')
+        status = f'/api/session?project={ident}'
+        self.assertEqual(json.loads(self.request(status)[1])['reference_setup'], 'manual')
+        self.assertEqual(self.post_json('/api/reference-workflow', choose, token=False)[0], 403)
+        before = (p/'pipeline.json').read_bytes()
+        self.assertEqual(self.post_json('/api/reference-workflow', choose)[0], 400)
+        self.assertEqual((p/'pipeline.json').read_bytes(), before)
+        self.assertEqual(self.post_json('/api/reference-workflow', dict(choose, mode='workspace'))[0], 200)
+        self.assertEqual(json.loads(self.request(status)[1])['reference_setup'], 'workspace')
+        self.assertFalse((p/'pipeline.json').exists())
+        self.assertEqual(self.post_json('/api/new-run', dict(start, expected_reference_mode='manual'))[0], 400)
+        self.assertFalse(list((p/'runs').iterdir()))
+
+        self.configure_comfy(('front', 'left', 'back', 'right'))
+        self.assertEqual(self.post_json('/api/reference-workflow', choose)[0], 400)
+        self.assertEqual(self.post_json('/api/reference-workflow', dict(choose, expected='workspace'))[0], 200)
+        session = json.loads(self.request(status)[1])
+        self.assertEqual(session['reference_setup'], 'comfy')
+        required = {item['path'] for item in session['references']['items'] if item['required']}
+        self.assertEqual(required, {f'original/{side}.png' for side in ('front','left','back','right')})
+        for path in required:
+            params = urlencode(dict(project=ident, path=path))
+            self.assertEqual(self.request('/api/reference?' + params, make_png(), content_type='image/png')[0], 200)
+        code, result = self.post_json('/api/new-run', dict(start, expected_reference_mode='comfy'))
+        self.assertEqual(code, 200, result)
+        snapshot = p/'runs'/result['run_id']/'pipeline.snapshot.json'
+        self.assertEqual(C.load(snapshot)['stages']['generate']['kind'], 'comfy')
+        self.assertIsNone(json.loads(self.request(status)[1])['reference_setup'])
+        self.assertEqual(self.post_json('/api/reference-workflow', dict(choose, expected='comfy', mode='manual'))[0], 400)
+        self.assertEqual(C.load(p/'pipeline.json')['stages']['generate']['kind'], 'comfy')
+        self.assertEqual(self.post_json('/api/reference-workflow', dict(choose, project='panda/huahua'))[0], 400)
+
     def test_visual_plan_http(self):
         from test_candidates import EXTRAS, reference_fixture
         if not EXTRAS:

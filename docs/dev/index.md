@@ -82,6 +82,7 @@
 | [本地模型建议与确认](flows/proposal-execution.md) | `core/assistant.py::suggest` | `tests/test_dialogue.py::test_local_model_is_opt_in_and_bound_to_original_context` |
 | [新增引擎](playbooks/adapter.md) | `adapters/registry.py::run_adapter` | `tests/test_architecture.py::test_registry_and_facade` |
 | [ComfyUI 工作流注册](domains/generation.md) | `adapters/comfyui/registry.py::compile_stage` | `tests/test_workflow_registry.py::test_bind_types_and_snapshot_pin` |
+| [素材准备与首个版本选择流程](domains/generation.md) | `core/reference_intake.py::choose` | `tests/test_web_dashboard.py::test_web_reference_intake_selects_workflow_before_first_run` |
 | [参考图候选](domains/generation.md) | `core/candidates.py::freeze` | `tests/test_candidates.py::test_bad_masks_and_changed_candidate` |
 | [工程文字建模](domains/generation.md) | `core/cad.py::prepare` | `tests/test_cad.py::test_preview_rejects_ambiguous_input_and_missing_engine` |
 | [制造风险与算子](domains/dfam.md) | `dfam/operators.py::apply_operations` | `tests/test_geometry_operators.py::test_no_opt_in_does_not_silently_modify` |

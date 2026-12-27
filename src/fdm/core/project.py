@@ -23,7 +23,7 @@ def new(a):
     print(f'Created {a.series}/{a.name}: {p}')
 
 
-def create_project(w, a, *, pipeline=None, directory=None):
+def create_project(w, a, *, pipeline=None, directory=None, reference_setup=False):
     """Create a project without starting a run or changing workspace defaults."""
     from .dialogue import clean_text, seed
     kind = getattr(a, 'text_kind', None)
@@ -48,13 +48,13 @@ def create_project(w, a, *, pipeline=None, directory=None):
         with TemporaryDirectory(prefix='.fdm-project-', dir=p.parent) as staging:
             # The temp directory owns the scaffold until the final rename.
             proposal = Path(staging)/'project'
-            _scaffold(proposal, ident, a.title or name, route, kind, brief, pipeline, seed)
+            _scaffold(proposal, ident, a.title or name, route, kind, brief, pipeline, seed, reference_setup)
             _publish_project(w, ident, p, proposal, config if external else None)
     event('project.created',project_id=ident,route=route)
     return p
 
 
-def _scaffold(p, ident, title, route, kind, brief, pipeline, seed):
+def _scaffold(p, ident, title, route, kind, brief, pipeline, seed, reference_setup):
     from .session import ensure
 
     for d in ('references/original','references/views','assets/approved','runs','releases','notes'):
@@ -65,6 +65,8 @@ def _scaffold(p, ident, title, route, kind, brief, pipeline, seed):
         data['text_kind'] = kind
     if brief:
         data['brief'] = brief
+    if reference_setup:
+        data['reference_setup'] = True
     if pipeline is not None:
         dump(p/'pipeline.json', pipeline)
     dump(p/'design.json', data)
@@ -110,7 +112,8 @@ def new_run(a):
 
 def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_base=None,
                cad_request=None, cad_parent=None, cad_confirmation=None, candidate_id=None,
-               assembly_base=None, spatial_edit=None, edited_mesh=None, agent_design=None):
+               assembly_base=None, spatial_edit=None, edited_mesh=None, agent_design=None,
+               expected_reference_mode=None):
     """Freeze once under the same writer lock used by reference uploads.
 
     The lock is not reentrant. Pass locked=True only when the caller already
@@ -125,6 +128,10 @@ def create_run(w, ident, route=None, *, request_id=None, locked=False, recolor_b
 
     def publish():
         p = project(w, ident)
+        if expected_reference_mode is not None:
+            from .reference_intake import current
+            if expected_reference_mode != current(p):
+                raise ValueError('建模流程已变化，请刷新后重新选择')
         from .cad import prepare, available
         design = load(safe(p, 'design.json'))
         if assembly_base is not None and (not isinstance(assembly_base, dict) or design['route'] != 'reconstruction'

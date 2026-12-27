@@ -149,29 +149,24 @@ function bindWorkflow(){
     form.dataset.route=route;
     $("#creationError").textContent="";
     $("#createHeading").textContent="新建"+routeNames[route]+"项目";
-    $("#preset").hidden=route!=="reconstruction";
-    $("#textKind").hidden=route!=="text";
+    $("#textProjectFields").hidden=route!=="text";
     form.elements.brief.required=route==="text";
     form.elements.text_kind.onchange=()=>{
-      $("#routeHelp").textContent=form.elements.text_kind.value==="mechanical"?
+      $("#textProjectExample").textContent=form.elements.text_kind.value==="mechanical"?
         "描述所需零件、尺寸和配合要求。创建后可读取外部 Agent 的通用实体计划，确认后建模并复测。":form.elements.text_kind.value==="planetary"?
         "例如：非圆行星齿轮，外径110毫米，蓝黄双色。当前支持三行星平面机构，实物约束和摩擦需试验。":form.elements.text_kind.value==="organizer"?
         "例如：设计一个两个隔层的桌面收纳盒，外部宽度180毫米。创建后核对打印空间和尺寸。":form.elements.text_kind.value==="art"?
         "保存描述后，可由外部工具建模并导入 GLB。":"支持圆形变径转接头。例如 A端内径80mm，B端内径60mm，A端插深20mm，B端插深15mm，过渡高度30mm，壁厚2mm。";
     };
-    $("#routeHelp").textContent=route==="recolor"?
-      "请准备未切片的单网格拓竹工程。按图上色需先上传对齐的透明参考图。已有整面涂装的工程可跳过图片，直接选择局部改色。":
-      "可上传正方形透明 PNG 生成轮廓候选，或自行导入 GLB。ComfyUI 需配置匹配的工作流。";
     if(route==="text")form.elements.text_kind.onchange();
     dialog.showModal();
   };
   form.onsubmit=async event=>{
     event.preventDefault();
     if(state.busy)return;
-    const data=Object.fromEntries(new FormData(form));
-    data.route=form.dataset.route;
-    data.name=data.name.trim()||"model-"+newRequestId().slice(0,12);
-    form.elements.namedItem("name").value=data.name;
+    const route=form.dataset.route;
+    const data={route,title:form.elements.title.value,directory:form.elements.directory.value};
+    if(route==="text")Object.assign(data,{text_kind:form.elements.text_kind.value,brief:form.elements.brief.value});
     const submit=form.querySelector("[type=submit]");
     submit.disabled=state.busy=true;
     try{

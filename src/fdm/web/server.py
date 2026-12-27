@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 from pathlib import Path, PurePosixPath
 
 from ..core import common as C
-from ..core import run_service, locations
+from ..core import run_service, locations, reference_intake
 from ..core.artifact import reject_link, safe, sha
 from ..core.diagnostics import invocation
 from ..core.execution import import_artifacts
@@ -32,7 +32,6 @@ from ..core.geometry_repair import (REPAIR_MAX_BYTES, candidate_source, repaired
 from ..core.runtime import WorkspaceLocked, load_run, lock, read_run
 from ..core.session import append_event, ensure, project_update, select_run, view
 from ..core.project import create_project, create_run
-from ..core.templates import template_json
 from ..core.pipeline import resolved_pipeline
 from ..core.release import release as release_run
 from ..core.references import (MAX_UPLOAD_BYTES, RECOLOR_VIEWS, VIEWS, image_requirements,
@@ -165,7 +164,9 @@ def create_web_project(root, data):
     title = data.get('title')
     if not isinstance(title, str) or not 1 <= len(title.strip()) <= 80:
         raise ValueError('请输入 1 到 80 个字符的项目名称')
-    series, name = data.get('series', 'misc'), data.get('name')
+    automatic_id = 'name' not in data
+    series = data.get('series', 'misc')
+    name = 'model-' + uuid.uuid4().hex[:12] if automatic_id else data['name']
     try:
         if not isinstance(series, str) or not isinstance(name, str):
             raise ValueError()
@@ -181,20 +182,12 @@ def create_web_project(root, data):
                            route='reconstruction' if route == 'text' else route,
                            text_kind=data.get('text_kind') if route == 'text' else None,
                            brief=data.get('brief') or None)
-    directory = data.get('directory')
+    directory = data.get('directory', '' if automatic_id else None)
     if 'directory' in data and not isinstance(directory, str):
         raise ValueError('请输入项目保存位置的绝对路径')
-    pipeline = None
-    if route == 'reconstruction' and preset != 'workspace':
-        template = 'auto-generation' if preset == 'comfy' else 'operators'
-        pipeline = template_json('workspace', f'workflows/pipelines/{template}.v3.json')
-        if preset == 'comfy':
-            from ..core.pipeline import validate_pipeline
-            try:
-                validate_pipeline(root, pipeline, route)
-            except ValueError as exc:
-                raise ValueError('请先注册兼容的 Pixal3D 四视图工作流，或选择导入 GLB。' + str(exc)) from exc
-    create_project(root, args, pipeline=pipeline, directory=directory)
+    pipeline = reference_intake.template(root, preset) if route == 'reconstruction' else None
+    create_project(root, args, pipeline=pipeline, directory=directory,
+                   reference_setup=route == 'reconstruction' and automatic_id and 'preset' not in data)
     return {'project': ident}
 
 
@@ -921,6 +914,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     dialogue = {'error': str(exc)}
                 return self.send_json({'session': state, 'dialogue': dialogue,
                                        'references': refs(project, root),
+                                       'reference_setup': reference_intake.current(project) if not state['run_count'] else None,
                                        'run_references': run_refs(project, state['active_run']),
                                        'repaired_source': {**repaired_source_info(project, active_source),
                                                            'base_sha256': repair_base},
@@ -1122,6 +1116,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == '/api/projects':
                 return self.send_json(create_web_project(root, data))
             project = project_path(root, data['project'])
+            if path == '/api/reference-workflow':
+                return self.send_json({'mode': reference_intake.choose(root, project, data['mode'], data['expected'])})
             if path == '/api/delivery-production-draft':
                 import base64
                 from ..core.delivery import production_draft
@@ -1246,7 +1242,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                       data['base_sha256'], data['request_id'], painted=data.get('painted', False))
                 return self.mutation_receipt(project, run_id=result.name)
             if path == '/api/new-run':
-                result = create_run(root, data['project'], request_id=data.get('request_id'))
+                result = create_run(root, data['project'], request_id=data.get('request_id'),
+                                    expected_reference_mode=data.get('expected_reference_mode'))
                 job = continuation_job(root, data['project'], result.name) if data.get('start') is True else None
                 return self.mutation_receipt(project, run_id=result.name, job=job)
             if path == '/api/select-run':

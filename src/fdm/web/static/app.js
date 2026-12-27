@@ -29,7 +29,7 @@ const STATUS_META = {
   skipped:["已跳过","done"]
 };
 const SIDES = {front:"正面",left:"左侧",back:"背面",right:"右侧",top:"顶面",bottom:"底面"};
-const state = {token:null,projects:[],project:null,session:null,refs:null,runRefs:null,
+const state = {token:null,projects:[],project:null,session:null,refs:null,runRefs:null,referenceSetup:null,
                repairedSource:null,repairAttempt:null,repairProgress:null,stageInfo:{},execution:null,
                validationRun:null,validation:null,drafts:{},
                job:null,jobId:null,jobTimer:null,
@@ -186,6 +186,7 @@ async function refreshSession(){
   state.dialogue=response.dialogue;
   state.refs=response.references;
   state.runRefs=response.run_references;
+  state.referenceSetup=response.reference_setup;
   state.repairedSource=response.repaired_source||null;
   state.repairProgress=response.repair_progress||null;
   state.stageInfo=response.stage_info||{};
@@ -210,13 +211,14 @@ function renderDashboard(){
   const project=state.projects.find(p=>p.id===state.project);
   const data=state.session,progress=data.progress;
   $("#projectTitle").textContent=project?.title||state.project;
+  $("#projectBreadcrumb").textContent=$("#projectTitle").textContent;
   const cad=state.dialogue?.text_kind==="engineering";
   const box=["organizer","planetary","mechanical"].includes(state.dialogue?.text_kind);
   renderGuidance(data.guidance);
   renderHarness(box);
   bindDelivery();
   const engineering=(cad||box)&&!data.active_run;
-  $("#newRunButton").classList.toggle("is-hidden",cad||box);
+  $("#newRunButton").classList.toggle("is-hidden",renderReferenceIntake()||cad||box);
   $("#referencePanel").classList.toggle("is-hidden",cad||box);
   setupAssembly();
   setupCandidates();
@@ -227,7 +229,6 @@ function renderDashboard(){
   renderDialogue();
   studio.refresh();
   if(engineering)return;
-  $("#projectBreadcrumb").textContent=state.project;
   const warnings=data.warnings||[];
   $("#sessionWarnings").textContent=warnings.join(" · ");
   $("#sessionWarnings").classList.toggle("is-hidden",!warnings.length);
@@ -419,6 +420,11 @@ function renderDetails(progress){
   currentViewerSeen=new Set();
   if((state.selectedStage||state.focus)==="references"){
     pruneViewers(currentViewerSeen);currentViewerSeen=null;
+    if(!$("#referenceIntake").hidden){
+      const prepare=node("button","button primary","前往素材准备");
+      prepare.onclick=()=>$("#referencePanel").scrollIntoView({block:"start"});
+      return add(container,node("h3","","准备素材"),node("p","hint","先选择手头已有的素材。"),prepare);
+    }
     const open=node("button","button primary","查看参考素材");
     open.onclick=()=>{
       const scope=state.session.active_run?"run":"next";
@@ -1044,12 +1050,70 @@ function referenceGrid(items,run){
   }
   return grid;
 }
+function openReferenceInputs(withCandidates=false, scroll=true){
+  const next=$("#referenceDetails [data-scope='next']");
+  if(next){next.open=true;if(scroll)next.scrollIntoView({block:"start"});}
+  if(withCandidates)$("#candidatePanel").open=true;
+}
+function renderReferenceIntake(){
+  const panel=$("#referenceIntake"),advanced=$("#referenceAdvanced");
+  const project=state.project,mode=state.referenceSetup;
+  const recolor=state.refs.route==="recolor"&&!state.session.run_count;
+  const visible=!!mode||recolor;
+  panel.hidden=!visible;
+  advanced.hidden=!mode;
+  $("#referenceHeading").textContent=visible?"准备素材":"参考素材";
+  if(!visible){delete panel.dataset.project;return false;}
+
+  const choose=$("#referenceMode"),save=$("#saveReferenceMode"),status=$("#referenceModeStatus");
+  const manual=mode==="manual";
+  if(panel.dataset.project!==project){
+    panel.dataset.project=project;
+    advanced.open=false;
+    status.textContent="";
+  }
+  if(advanced.dataset.mode!==mode||!advanced.open){
+    choose.value=mode||"manual";
+    advanced.dataset.mode=mode||"";
+  }
+  const canSave=()=>{save.disabled=choose.value===mode;};
+  choose.onchange=canSave;
+  canSave();
+  save.onclick=async()=>{
+    if(state.busy||choose.value===mode)return;
+    state.busy=save.disabled=true;
+    status.textContent="";
+    try{
+      const result=await api("/api/reference-workflow",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({project,mode:choose.value,expected:mode})});
+      try{
+        await refreshSession();
+        status.textContent="流程已更新。";
+        if(result.mode!=="manual")openReferenceInputs(false,false);
+      }catch(e){status.textContent="流程已保存，请刷新页面查看。";}
+    }catch(e){status.textContent=e.message;}
+    finally{state.busy=false;if(state.referenceSetup===mode)canSave();}
+  };
+  $("#intakeHint").textContent=recolor?
+    "导入未切片的单网格拓竹 3MF。局部改色可以直接使用已有涂装；按图上色请先上传透明参考图。":
+    manual?"已有 GLB 可以直接导入。只有图片时，可以先生成并比较轮廓草模。":
+    "先上传当前流程要求的参考图，再确认开始建模。";
+  const model=$("#intakeModel"),pictures=$("#intakePictures");
+  model.textContent=recolor?"导入 3MF 源工程":manual?"导入已有 GLB":mode==="comfy"?"用 ComfyUI 生成模型":"按工作空间流程开始";
+  model.onclick=()=>createRun({start:!!mode&&!manual,expectedMode:mode||undefined,
+    prompt:recolor?"创建首个版本以导入未切片的 3MF？":manual?"创建首个版本以导入 GLB？":
+      "确认按当前流程创建版本并开始？将使用已准备的素材。"});
+  pictures.textContent=recolor?"先上传参考图":manual?"从参考图生成":"上传所需参考图";
+  pictures.onclick=()=>openReferenceInputs(manual);
+  return true;
+}
 function renderReferences(){
   const container=$("#referenceDetails");
   const signature=JSON.stringify([state.project,state.refs,state.runRefs]);
   if(container.dataset.signature===signature)return; // Do not re-download images on every poll.
-  const saved=Object.fromEntries([...container.querySelectorAll("details")].map(x=>[x.dataset.scope,x.open]));
-  clear(container);container.dataset.signature=signature;
+  const saved=container.dataset.project===state.project?
+    Object.fromEntries([...container.querySelectorAll("details")].map(x=>[x.dataset.scope,x.open])):{};
+  clear(container);container.dataset.signature=signature;container.dataset.project=state.project;
   const current=state.runRefs;
   if(current){
     const section=node("details");section.dataset.scope="run";section.open=saved.run??false;
@@ -1058,7 +1122,7 @@ function renderReferences(){
     section.append(current.items.length?referenceGrid(current.items,current.run_id):node("p","muted","此版本未冻结参考图片。"));
     container.append(section);
   }
-  const next=node("details");next.dataset.scope="next";next.open=saved.next??!current;
+  const next=node("details");next.dataset.scope="next";next.open=saved.next??(!current&&$("#referenceIntake").hidden);
   add(next,node("summary","","项目待用参考图（新建版本时冻结）"),referenceGrid(state.refs.items,null));
   const note=state.refs.route==="recolor"?
     "局部改色无需图片。按图上色使用已配准的 RGBA PNG（每边最多 2048 像素），可选 1–6 个方向。创建版本后，在「配置颜色」中设置投影框与耗材槽。":
@@ -1425,19 +1489,19 @@ async function forkRecolor(version=null,painted=false){
     toast("重新配色未完成："+e.message,true);
   }finally{state.busy=false;}
 }
-async function createRun(){
+async function createRun({start=true,expectedMode,prompt}={}){
   if(!state.project||state.busy)return;
   const key="fdm.create:"+state.directoryKey+":"+state.project;
   const pending=sessionStorage.getItem(key);
   if(!window.confirm(pending?"确认重试上次创建？已提交的版本将直接返回，不会重复创建。":
-    "确认创建新的版本？将快照当前参考图片与制作流程，历史运行不变。"))return;
+    (prompt||"确认创建新的版本？将快照当前参考图片与制作流程，历史运行不变。")))return;
   state.busy=true;$("#newRunButton").disabled=true;
   try{
     const requestId=pending||newRequestId();
     sessionStorage.setItem(key,requestId);
     const result=await api("/api/new-run",{method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({project:state.project,request_id:requestId,start:true})});
+      body:JSON.stringify({project:state.project,request_id:requestId,start,expected_reference_mode:expectedMode})});
     sessionStorage.removeItem(key);
     toast(result.job?"已确认版本并开始自动执行："+result.run_id:"已确认版本："+result.run_id+(result.warning?"（请刷新查看）":""));
     await refreshProjects().catch(()=>{});
@@ -1447,6 +1511,7 @@ async function createRun(){
       renderDetails(state.session.progress);
       watchJob(result.job.id,result.job);
     }
+    if(!start&&state.session?.active_run===result.run_id)$("#stageDetails").scrollIntoView({block:"start"});
   }catch(e){
     if(e.status===400)sessionStorage.removeItem(key);
     toast((e.status===400||e.status===409?"未能创建版本：":"创建结果未确认，可重试上次请求：")+e.message,true);
@@ -1459,7 +1524,7 @@ async function changeRun(event){
 }
 $("#refreshButton").onclick=async()=>{try{await refreshProjects();await refreshSession();toast("已刷新");}catch(e){toast(e.message,true);}};
 $("#forkRecolor").onclick=()=>forkRecolor();
-$("#newRunButton").onclick=createRun;
+$("#newRunButton").onclick=()=>createRun();
 $("#runSelect").onchange=changeRun;
 $("#closeDialog").onclick=()=>$("#documentDialog").close();
 document.addEventListener("DOMContentLoaded",()=>{

@@ -67,28 +67,24 @@
           <h2>继续制作</h2>
           <div id="resumeList"></div>
         </section>
-        <dialog id="createDialog">
+        <dialog id="createDialog" aria-labelledby="createHeading">
           <form id="createForm">
             <h2 id="createHeading"></h2>
             <label>项目名称<input name="title" required maxlength="80" placeholder="例如，熊猫花花"></label>
-            <label>项目编号（可留空自动生成）<input name="name" maxlength="63" placeholder="例如，huahua"></label>
-            <label>项目系列<input name="series" value="misc" required maxlength="63"></label>
+            <div id="textProjectFields" hidden>
+              <label>模型类型<select name="text_kind">
+                <option value="art">艺术模型 · 摆件、角色、动物</option>
+                <option value="planetary">非圆行星齿轮</option>
+                <option value="mechanical">通用机械装配</option>
+                <option value="organizer">桌面收纳盒</option>
+                <option value="engineering">圆形变径转接头</option>
+              </select></label>
+              <label>你想做什么？<textarea name="brief" rows="3" maxlength="8000" aria-describedby="textProjectExample"
+                placeholder="描述用途、尺寸和需要保留的细节"></textarea></label>
+              <p id="textProjectExample"></p>
+            </div>
             <label>项目保存位置（可选）<input name="directory" aria-describedby="projectDirectoryHint" placeholder="填写该项目目录的完整路径" autocomplete="off" spellcheck="false"></label>
-            <p id="projectDirectoryHint">留空时，创建项目才会建立工作空间下的 <code>projects/系列/项目编号</code>。也可填写工作空间外的新目录或空目录。</p>
-            <label id="preset">建模方式<select name="preset">
-              <option value="manual">本地轮廓候选或导入 GLB，使用新版模型优化流程</option>
-              <option value="comfy">ComfyUI 四视图建模（需注册 Pixal3D 工作流）</option>
-              <option value="workspace">使用工作空间流程（需自行配置自动建模）</option>
-            </select></label>
-            <label id="textKind" hidden>模型类型<select name="text_kind">
-              <option value="art">艺术模型 · 摆件、角色、动物</option>
-              <option value="planetary">参数化设计 · 非圆行星齿轮</option>
-              <option value="mechanical">参数化设计 · 通用机械装配</option>
-              <option value="organizer">参数化设计 · 桌面收纳盒</option>
-              <option value="engineering">工程模型 · 圆形变径转接头</option>
-            </select></label>
-            <label>建模需求<textarea name="brief" rows="3" maxlength="8000" placeholder="写下尺寸、用途和需要保留的细节"></textarea></label>
-            <p id="routeHelp"></p>
+            <p id="projectDirectoryHint">留空使用工作空间内的默认位置。也可选择工作空间外的新目录或空目录。</p>
             <div role="alert" id="creationError"></div>
             <div class="top-actions"><button type="button" id="cancelCreate" class="button subtle">取消</button>
               <button class="button primary" type="submit">创建项目</button></div>
@@ -186,7 +182,27 @@
           </details>
 
           <section id="referencePanel" class="details-card reference-panel" aria-label="参考素材">
-            <div class="section-heading"><h2>参考素材</h2></div>
+            <div class="section-heading"><h2 id="referenceHeading">参考素材</h2></div>
+            <div id="referenceIntake" hidden>
+              <p id="intakeHint"></p>
+              <div class="action-row">
+                <button class="button primary" type="button" id="intakeModel"></button>
+                <button class="button" type="button" id="intakePictures"></button>
+              </div>
+              <details id="referenceAdvanced" hidden>
+                <summary>高级流程</summary>
+                <div class="action-row">
+                  <label>建模流程 <select id="referenceMode">
+                    <option value="manual">导入 GLB 或生成轮廓草模</option>
+                    <option value="comfy">ComfyUI 四视图建模</option>
+                    <option value="workspace">使用工作空间流程</option>
+                  </select></label>
+                  <button class="button" type="button" id="saveReferenceMode">应用流程</button>
+                </div>
+                <p>ComfyUI 需要先注册 Pixal3D 工作流。创建首个版本后，流程选择将固定。</p>
+                <p id="referenceModeStatus" role="status"></p>
+              </details>
+            </div>
             <div id="referenceDetails"></div>
           </section>
 

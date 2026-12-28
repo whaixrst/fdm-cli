@@ -69,6 +69,8 @@
 | [原地加载修复 GLB](flows/repair-iteration.md) | `core/geometry_repair.py::submit_repaired_source` | `tests/test_run_visibility.py::test_repair_iterates_in_current_run_and_waits_for_approval` |
 | [保存、恢复版本](flows/version-restore.md) | `core/versions.py::restore_version` | `tests/test_versions.py::test_concurrent_selection_and_aba` |
 | [改色分支、请求重放](domains/recolor.md) | `core/changes.py::fork_recolor` | `tests/test_changes.py::test_recolor_fork_replay_and_return` |
+| [导入 3MF 时页面跳动、历史多实例工程误提示审核](domains/web.md) | `recolor.py::inspect_source` | `tests/test_web_dashboard.py::test_recolor_source_intake_and_legacy_review` |
+| [配色方案确认、上色结果与切片单独确认](flows/run-lifecycle.md) | `core/run_service.py::plan_execution` | `tests/test_web_dashboard.py::test_dashboard_paint_stops_before_separate_slice_confirmation` |
 | [局部选色和保护面](domains/recolor.md) | `regions.py::resolve_regions` | `tests/test_regions.py::test_audit_recomputes_protected_faces` |
 | [三维选区、消息绑定与回显](domains/web.md) | `core/selection.py::resolve` | `tests/test_web_dashboard.py::test_region_selection_and_review_bind_source_and_plan` |
 | [选区与保护区重叠、异拓扑覆盖](domains/web.md) | `validators/spatial.py::coverage` | `tests/test_spatial.py::test_plate_holes` |

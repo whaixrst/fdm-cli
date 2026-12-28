@@ -9,6 +9,10 @@
 
 浏览器交互与服务器测试分别记录。参见[局部规则](../../../src/fdm/web/AGENTS.md)和[用户手册](../../web-ui.md)。
 
+标准上色流程在导入事务发布前检查源 3MF，重放导入和审批历史源时也会复核。网页按当前 Run 的冻结流程识别该关卡；打开待审源时，`/api/recolor-source` 先核对登记文件摘要，再用 `recolor.py::inspect_source` 检查网格、实例、耗材槽和整面涂装。未涂装本身不阻止按图上色。不可用的文件与请求出错分开显示，检查未通过时不提供确认。导入和配置颜色复用标题下同一处表单，轮询不重建相同状态的文件选择框或颜色草稿。反例见 `tests/test_web_dashboard.py::test_recolor_source_intake_and_legacy_review`。
+
+标准上色项目的四步导航只切换展示，不修改 Run。上色完成且切片尚未开始时，页面先展示已登记的上色 3MF 与绑定的报告；失败或运行中的切片仍展示实际步骤。切片操作携带用户确认的步骤、活动 Run 和 context_id。后台的两种上色入口统一截停在 recolor，边界及排队重验见[单次运行](../flows/run-lifecycle.md)。非标准流程保留原来的阶段详情。
+
 ## 在三维视窗中修改
 
 [spatial.js](../../../src/fdm/web/static/spatial.js) 按工作空间、项目、Run 和源摘要维持视窗。普通轮询不加载大模型。选区在 `core/selection.py::load_surface` 生成的三角面顺序中定位，绑定预览和源摘要。转接头选区来自冻结参数生成的截面代理，不能作为文件复测值。写消息时 `core/dialogue.py::send` 在锁内校验基线和选区。项目下 selections/ 保存面集，消息保存摘要。历史回看要验证原模型和面集。

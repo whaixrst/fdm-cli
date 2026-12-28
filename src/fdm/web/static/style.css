@@ -118,6 +118,52 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 .view-upload{width:100%;font-size:10px;padding:7px 5px;border:1px solid #cbdde9;border-radius:7px;background:white;color:#396788;cursor:pointer;text-align:center;display:block}
 .view-upload input{display:none}
 .reference-panel{margin-bottom:21px}
+#recolorTask:not(:empty){margin:16px 0;container:paint-task / inline-size}
+#paintSteps:not([hidden]){display:flex;flex-wrap:wrap;gap:5px;margin:20px 0 0;padding:4px;background:#ebf1f6;border:1px solid #dce6ee;border-radius:10px;width:fit-content;max-width:100%}
+.paint-step{display:inline-flex;align-items:center;gap:7px;border:1px solid transparent;border-radius:7px;padding:7px 10px;background:transparent;color:#465f77;font-size:13px;font-weight:620}
+.paint-step:disabled{opacity:1;color:#637383;cursor:default}
+.paint-step:not(:disabled):hover{border-color:#a9bfce;background:#f8fbfd}
+.paint-step.current{background:#fff;border-color:#adc6d7;color:#204f6c}
+.step-index{display:grid;place-items:center;min-width:20px;height:20px;border-radius:50%;background:#dce5ed;font-size:11px}
+.paint-step.done .step-index{background:#d8ece7;color:#286457}
+.paint-step.current .step-index{background:#285f82;color:#fff}
+#recolorTask .paint-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
+#recolorTask .paint-facts{margin:10px 0;color:#345979;line-height:1.6}
+#recolorTask .paint-extra{margin:12px 0;color:#45627b}
+#recolorTask .paint-extra summary{cursor:pointer}
+#recolorTask .paint-extra[open] summary{margin-bottom:10px}
+#recolorTask :is(.paint-region-layout,.paint-review-layout,.paint-result-layout){display:grid;gap:14px;align-items:start}
+#recolorTask :is(.paint-region-layout,.paint-review-layout,.paint-result-layout)>*{min-width:0}
+#recolorTask .paint-result-options{order:-1}
+#recolorTask .paint-result-options>.hint,#recolorTask .paint-result-view .subheading{margin-top:0}
+#recolorTask .paint-region-fields :is(.paint-line,.paint-actions){margin:0 0 12px}
+#paintVersionTools:not([hidden]){display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+#recolorTask .paint-region-fields{display:contents}
+#recolorTask .paint-region-fields .paint-line{order:-1}
+#recolorTask .paint-region-fields>.hint{order:1}
+#recolorTask .paint-region-fields>.paint-actions{order:2}
+#recolorTask .paint-region-fields label:not(:has(input[type=checkbox])){display:grid;gap:4px}
+#recolorTask .paint-region-fields input[type=text]{min-width:0;max-width:100%;padding:8px;border:1px solid #bacbda;border-radius:7px}
+#recolorTask .paint-review-layout .action-card{margin:0}
+#recolorTask .paint-form .paint-editor{padding:0}
+#recolorTask .paint-form h3,#recolorTask .paint-review-layout h3{margin-top:0}
+#recolorTask .paint-form details input[type=file]{display:block;margin:8px 0}
+@container paint-task (min-width:660px){
+  #recolorTask .paint-region-fields{display:block}
+  #recolorTask :is(.paint-region-layout,.paint-review-layout,.paint-result-layout){grid-template-columns:minmax(0,1.7fr) minmax(195px,1fr)}
+  #recolorTask .paint-result-options{order:0}
+  #recolorTask .paint-region-fields .paint-line{display:grid}
+}
+@media(max-width:560px){#paintSteps:not([hidden]){display:grid;grid-template-columns:1fr 1fr;width:100%}.paint-step{justify-content:flex-start}}
+#recolorTask .section-heading{justify-content:flex-start;gap:12px}
+#recolorTask .source-preview{margin:16px 0;color:#37536d}
+#recolorTask .source-preview summary{cursor:pointer}
+#recolorTask .action-card .hint{margin:0 0 12px}
+#recolorTask .action-card input[type=file]{max-width:100%}
+#recolorTask .hint[hidden]{display:none}
+#dashboard.recolor-intake :is(#domainGuide,.summary-strip,.progress-rail){display:none}
+#dashboard.recolor-source #openDelivery{display:none}
+#recolorTask .viewer-shell:not(:fullscreen) .viewer-stage{height:clamp(240px,37vh,420px);min-height:240px}
 .reference-panel details+details{margin-top:16px}
 .reference-panel summary{cursor:pointer;font-weight:700;color:#395973}
 .reference-panel .view-grid{grid-template-columns:repeat(auto-fit,minmax(115px,1fr));margin-bottom:12px}

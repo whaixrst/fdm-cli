@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from . import common as C
 from .artifact import safe, sha
 from .execution import approve, execute, import_artifacts
+from .pipeline import standard_recolor
 from .run_policy import action_for_run, next_gate_stage
 from .runtime import get, load_run, lock, read_run
 from .v3 import stage_name
@@ -21,15 +22,17 @@ class ExecutionRequest:
     retry: bool
     proposal: dict | None
     context_id: str | None = None
+    paint_only: bool = False
 
 
 def plan_execution(workspace, project_id, run_id, *, retry=False, confirmed_stopped=False,
-                   proof=None, optional=False):
+                   proof=None, optional=False, workbench=False, expected_stage=None, context_id=None):
     """Inspect a request without refreshing the Pipeline or starting an engine."""
     project = C.project(workspace, project_id)
     run, _ = read_run(project, run_id)
     baseline = sha(safe(run, 'manifest.json'))
     _, manifest, pipe = load_run(project, run_id, verify_inputs=False)
+    paint_only = False
     if proof is not None:
         from .assistant import check_proposal
         if retry:
@@ -47,8 +50,20 @@ def plan_execution(workspace, project_id, run_id, *, retry=False, confirmed_stop
             if optional:
                 return None
             raise ValueError('Cannot execute the next stage now: ' + step['reason'])
-        until = next_gate_stage(manifest, pipe)
-    return ExecutionRequest(project_id, run_id, baseline, until, retry, proof)
+        staged = workbench and pipe.get('route') == 'recolor' and standard_recolor(pipe)
+        bound = expected_stage is not None or context_id is not None
+        if staged and step['stage'] == 'slice' and not bound:
+            raise ValueError('请在当前版本单独确认开始切片')
+        paint_only = staged and step['stage'] == 'recolor'
+        if bound or paint_only:
+            from .dialogue import conversation
+            current = conversation(project)
+            if (current['binding']['run_id'] != run_id or current['binding']['manifest_sha256'] != baseline
+                    or (bound and (step['stage'] != expected_stage or context_id != current['context_id']))):
+                raise ValueError('当前版本、步骤或需求已变化，请刷新后重新确认')
+            context_id = current['context_id']
+        until = 'recolor' if paint_only else next_gate_stage(manifest, pipe)
+    return ExecutionRequest(project_id, run_id, baseline, until, retry, proof, context_id, paint_only)
 
 
 def run_to_gate(workspace, request, on_gate=None):
@@ -63,7 +78,7 @@ def run_to_gate(workspace, request, on_gate=None):
                 raise ValueError('Task context changed after scheduling')
         args = SimpleNamespace(project=request.project, run=request.run,
                                retry=request.retry, until=request.until)
-        if request.proposal is not None:
+        if request.proposal is not None or request.paint_only:
             args.until, args.target, args.proposal = None, 'recolor', request.proposal
             execute(args, workspace=workspace, locked=True)
             return

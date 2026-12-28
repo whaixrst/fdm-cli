@@ -82,7 +82,7 @@ def pending_transactions(run):
     return sorted(path.name for path in folder.iterdir() if not path.name.startswith('.')) if folder.exists() else []
 
 
-def commit_stage(run, manifest, stage, *, sources=None, manual_override=False):
+def commit_stage(run, manifest, stage, *, sources=None, manual_override=False, check_prepared=None):
     """Prepare a full replacement, then publish it or leave a replayable journal."""
     current = safe(run, stage)
     folder = safe(run, '.stage-transactions')
@@ -107,6 +107,8 @@ def commit_stage(run, manifest, stage, *, sources=None, manual_override=False):
             shutil.copytree(current, prepared)
         for source in sources or []:
             shutil.copy2(source, safe(prepared, source.name))
+        if check_prepared is not None:
+            check_prepared(prepared)
         next_files = _stage_entries(prepared, stage)
         if sources is not None:
             after.update(status='awaiting_review', artifacts=next_files,

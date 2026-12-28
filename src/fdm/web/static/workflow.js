@@ -70,15 +70,55 @@ function resetSelection(){
   state.expanded=new Set();
   state.drafts={};
 }
+// The engine's next stage and the screen the user needs to read are different
+// immediately after painting. This decision never advances the Run.
+function paintCardStage(rows,focus,selected,sliceOpened,next,jobRunning){
+  if(selected)return selected;
+  if(focus!=="slice"||sliceOpened||jobRunning||next?.stage!=="slice"||next.action!=="execute_pending_stage")return focus;
+  const paint=rows.find(s=>s.id==="recolor"),slice=rows.find(s=>s.id==="slice");
+  const recorded=path=>paint?.artifacts?.some(a=>a.path===path&&a.valid!==false);
+  return slice?.status==="pending"&&paint?.status==="done"&&recorded("recolor/model.3mf")&&recorded("recolor/color-report.json")?"recolor":focus;
+}
+function displayedStage(){
+  return guidedPaint()?paintCardStage(state.session.progress.stages,state.focus,state.selectedStage,
+    state.drafts.sliceOpened,state.session.next,!!runningJob()):state.selectedStage||state.focus;
+}
+function renderPaintSteps(){
+  const bar=$("#paintSteps"),prepare=!state.session.active_run&&state.refs.route==="recolor";
+  bar.hidden=!prepare&&!guidedPaint();
+  if(bar.hidden){delete bar.dataset.key;return;}
+  const view=displayedStage(),rows=state.session.progress.stages;
+  const items=coloring.map(([name,,ids],i)=>{
+    const members=rows.filter(s=>ids.includes(s.id)),target=members.find(s=>s.id===state.focus)?.id||members[0]?.id;
+    const current=ids.includes(view)||(prepare&&i===0);
+    const reached=!!state.session.active_run&&members.some(s=>s.id===state.focus||["done","approved","failed","running","awaiting_review"].includes(s.status));
+    const done=!!state.session.active_run&&members.length>0&&members.every(s=>["done","approved","skipped"].includes(s.status));
+    return {name,target,current,reached,done};
+  });
+  const key=JSON.stringify([state.project,state.session.active_run,items]);
+  if(bar.dataset.key===key)return;
+  bar.dataset.key=key;clear(bar);
+  items.forEach(({name,target,current,reached,done},i)=>{
+    const b=node("button","paint-step"+(current?" current":"")+(done?" done":""));
+    b.type="button";b.disabled=!reached||current;
+    if(current)b.setAttribute("aria-current","step");
+    b.setAttribute("aria-label",name+" · "+(current?"正在查看":done?"已完成":reached?"可查看":"待处理"));
+    add(b,node("span","step-index",String(i+1)),node("span","",name));
+    b.onclick=()=>showStep(target);
+    bar.append(b);
+  });
+}
 function showStep(id){
   const progress=state.session.progress;
+  if(guidedPaint()&&id==="slice")state.drafts.sliceOpened=true;
   state.selectedStage=id===state.focus?null:id;
+  renderPaintSteps();
   renderStages(progress);
   renderDetails(progress);
 }
 function renderStages(progress){
   const list=clear($("#stageList"));
-  const selected=state.selectedStage||state.focus;
+  const selected=displayedStage();
   $("#follow").hidden=!state.selectedStage;
   for(const g of state.groups){
     const target=g.target?.id||"references";
@@ -198,7 +238,7 @@ async function renderColorEditor(box,input,submit){
   if(!draft.colors){
     try{
       const data=await api("/api/filaments?"+params({project:state.project,run:state.session.active_run}));
-      if(state.drafts.paint!==draft)return;
+      if(state.drafts.paint!==draft||!editor.isConnected)return;
       if(draft.colors)return;
       draft.source=data.source_sha256;
       draft.inherited=data.regions||[];
@@ -295,7 +335,7 @@ function renderRegionEditor(editor,draft,upload,submit){
   for(const c of draft.colors)slot.append(new Option("改为槽 "+c.slot+" · "+c.original,c.slot));
   slot.value=r.slot;
   slot.onchange=()=>r.slot=Number(slot.value);
-  line.append(slot);
+  line.append(add(node("label"),node("span","","目标耗材槽"),slot));
   const request=regionRequest(state.dialogue?.messages?.at(-1),state.session.active_run);
   const suggestions=node("div","paint-line");
   const available=draft.inherited.map(x=>x.name.trim());
@@ -334,8 +374,11 @@ function renderRegionEditor(editor,draft,upload,submit){
   clear.onclick=()=>{r.faces.clear();r.repaint?.();r.refresh();};
   save.onclick=()=>upload({schema:"fdm.recolor.regions.v1",source_sha256:draft.source,
     regions:[{name:r.name.trim(),faces:[...r.faces].sort((a,b)=>a-b),slot:r.slot}]});
-  add(editor,node("h3","","局部改色"),node("p","","拖动旋转，单击选面或取消。橙色标记选区，导入后请核对目标颜色。"),
-    acquireViewer(url,{prepare:()=>({models:[{url,label:"源工程"}],picker:r})}),line,suggestions,summary,clear,save);
+  const view=acquireViewer(url,{prepare:()=>({models:[{url,label:"源工程"}],picker:r})});
+  const fields=add(node("div","paint-region-fields"),line,summary,add(node("div","paint-actions"),save,clear));
+  const assist=add(node("details","paint-extra"),node("summary","","使用项目对话填写选区"),suggestions);
+  add(editor,node("h3","","局部改色"),node("p","","在模型上点选要改色的面。橙色只标记选区；导入方案后会显示目标耗材的颜色。"),
+    add(node("div","paint-region-layout"),view,fields),assist);
   r.refresh();
 }
 

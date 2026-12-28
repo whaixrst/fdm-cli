@@ -10,6 +10,7 @@ import re
 import zipfile
 from collections import Counter
 from xml.dom import minidom
+from xml.parsers import expat
 
 from .core.artifact import safe, sha
 from .core.diagnostics import event
@@ -45,25 +46,84 @@ def _xml(data):
     return minidom.parseString(data)
 
 
+def _require_layout(meshes, instances):
+    if meshes != 1 or instances != 1:
+        raise ValueError(f'当前工程有 {meshes} 个网格、{instances} 个打印实例。已有模型上色只支持 1 个网格、1 个打印实例。')
+
+
+def is_recolor_source(pipe, stage):
+    return (stage == 'source' and pipe.get('route') == 'recolor'
+            and pipe['stages'][stage].get('kind') == 'manual'
+            and pipe['stages'].get('recolor', {}).get('kind') == 'recolor'
+            and any(item.get('role') == 'source-project' and item.get('path') == 'source.3mf'
+                    for item in pipe['stages'][stage].get('outputs', [])))
+
+
+def _source_settings(z, allow_sliced=False):
+    names = z.namelist()
+    if sum(i.file_size for i in z.infolist()) > MAX_BYTES:
+        raise ValueError('工程解压后超过上色支持的大小上限')
+    if not allow_sliced and any(n.lower().endswith(('.gcode', '.gcode.md5')) for n in names):
+        raise ValueError('工程已包含切片刀路。请在 Bambu Studio 另存未切片的 3MF 工程。')
+    if not {'[Content_Types].xml', SETTINGS, 'Metadata/model_settings.config'} <= set(names):
+        raise ValueError('缺少拓竹工程配置。请在 Bambu Studio 使用「保存工程」，不要只导出网格。')
+    settings = json.loads(z.read(SETTINGS))
+    colors = settings.get('filament_colour') if isinstance(settings, dict) else None
+    if (not isinstance(colors, list) or not 2 <= len(colors) <= 8
+            or any(not isinstance(c, str) or not re.fullmatch(r'#[0-9A-Fa-f]{6}', c) for c in colors)):
+        raise ValueError('请在 Bambu Studio 配置 2 至 8 个实际耗材槽并保存工程。')
+    return colors
+
+
+def inspect_source(source):
+    """Check recolor input compatibility without building a DOM for every triangle."""
+    meshes = instances = faces = 0
+    whole_paint = True
+
+    def reject_declaration(*_):
+        raise ValueError('模型 XML 含有不支持的声明')
+
+    def start(name, attrs):
+        nonlocal meshes, instances, faces, whole_paint
+        tag = name.rsplit('}', 1)[-1]
+        if tag == 'mesh':
+            meshes += 1
+        elif tag == 'item':
+            instances += 1
+        elif tag == 'triangle':
+            faces += 1
+            whole_paint = whole_paint and attrs.get('paint_color') in codes
+
+    try:
+        with zipfile.ZipFile(source) as z:
+            colors = _source_settings(z)
+            codes = {paint_code(i + 1) for i in range(len(colors))}
+            for member in z.infolist():
+                if member.filename.lower().endswith('.model'):
+                    parser = expat.ParserCreate(namespace_separator='}')
+                    parser.StartDoctypeDeclHandler = reject_declaration
+                    parser.StartElementHandler = start
+                    with z.open(member) as stream:
+                        parser.ParseFile(stream)
+    except (zipfile.BadZipFile, expat.ExpatError, json.JSONDecodeError, UnicodeError) as exc:
+        raise ValueError('无法读取 3MF 工程，请用 Bambu Studio 重新保存。') from exc
+    _require_layout(meshes, instances)
+    if not faces:
+        raise ValueError('工程中没有可上色的三角面')
+    return dict(meshes=meshes, instances=instances, faces=faces, colors=colors, whole_paint=whole_paint)
+
+
 def _load(source, *, allow_sliced=False):
     """Restrict v1 to a single mesh and one build item; no pre-sliced projects."""
     with zipfile.ZipFile(source) as z:
         infos = z.infolist()
-        if sum(i.file_size for i in infos) > MAX_BYTES:
-            raise ValueError('Project exceeds recolor size limit')
-        if not allow_sliced and any(i.filename.lower().endswith(('.gcode', '.gcode.md5')) for i in infos):
-            raise ValueError('Save an unsliced Bambu project before recoloring')
+        colors = _source_settings(z, allow_sliced)
         for i in infos:
             if i.filename.lower().endswith(('.model', '.xml', 'model_settings.config')):
                 _xml(z.read(i))
         result = check_file(source, package=True)
         if not result['ok']:
             raise ValueError('Invalid Bambu project: ' + result['detail'])
-        settings = json.loads(z.read(SETTINGS))
-        colors = settings.get('filament_colour')
-        if (not isinstance(colors, list) or not 2 <= len(colors) <= 8
-                or any(not isinstance(c, str) or not re.fullmatch(r'#[0-9A-Fa-f]{6}', c) for c in colors)):
-            raise ValueError('Configure 2..8 actual filament slots in Bambu Studio first')
         meshes = []
         builds = 0
         for i in infos:
@@ -73,8 +133,7 @@ def _load(source, *, allow_sliced=False):
             builds += len(_nodes(doc, 'item'))
             for mesh in _nodes(doc, 'mesh'):
                 meshes.append((i.filename, doc, mesh))
-        if len(meshes) != 1 or builds != 1:
-            raise ValueError('Recolor v1 requires exactly one mesh and one build item')
+        _require_layout(len(meshes), builds)
         name, doc, mesh = meshes[0]
         triangles = _nodes(mesh, 'triangle')
         verts = [tuple(float(v.getAttribute(k)) for k in ('x', 'y', 'z'))

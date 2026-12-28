@@ -22,6 +22,7 @@ async function loadDelivery(){
     body:JSON.stringify({project,run,...extra})});
   $("#deliveryVersion").textContent="当前版本 · "+run;
   $("#delivery").hidden=false;
+  if(guidedPaint()&&$("#delivery").getBoundingClientRect().bottom<=0)$("#delivery").scrollIntoView({block:"start"});
   body.textContent="正在核对冻结输入、模型和制造证据…";
   try{
     const data=await post("");

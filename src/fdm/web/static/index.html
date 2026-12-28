@@ -109,6 +109,8 @@
           </div>
 
           <div id="sessionWarnings" class="hint warning is-hidden" role="status"></div>
+          <nav id="paintSteps" aria-label="已有模型编辑步骤" hidden></nav>
+          <div id="recolorTask"></div>
 
           <section id="delivery" class="details-card" hidden aria-label="制造交付中心">
             <div class="section-heading"><div><small id="deliveryVersion"></small><h2>制造交付中心</h2></div>
@@ -153,6 +155,7 @@
             </div>
             <div id="boxStatus" role="status"></div>
           </section>
+          <button id="paintStudioToggle" class="button" type="button" aria-controls="studio" aria-expanded="false" hidden>展开模型上的项目对话</button>
           <section id="studio" hidden aria-label="模型设计">
             <div class="studio-main">
               <div id="studioPlan"></div>
@@ -162,6 +165,9 @@
             </div>
             <div id="studioChat"></div>
           </section>
+          <button id="recolorMore" class="button subtle" type="button" aria-controls="projectPanels" aria-expanded="false" hidden>查看制作流程与项目记录</button>
+          <div id="projectPanels">
+          <div id="paintVersionTools" aria-label="版本与交付操作" hidden></div>
           <div class="summary-strip">
             <div class="summary-metric"><span>执行进度</span><strong id="progressText">0 / 0</strong></div>
             <div class="summary-metric"><span>当前阶段</span><strong id="currentStageName">—</strong></div>
@@ -268,8 +274,10 @@
             </section>
 
             <section class="details-column" aria-label="阶段详情">
-              <div class="section-heading"><h2>阶段详情</h2><button id="follow" class="button subtle" hidden>返回当前步骤</button><small id="detailsTag"></small></div>
-              <div id="stageDetails" class="details-card"></div>
+              <div id="stageInspector">
+                <div class="section-heading"><h2 id="stageHeading">阶段详情</h2><button id="follow" class="button subtle" hidden>返回当前步骤</button><small id="detailsTag"></small></div>
+                <div id="stageDetails" class="details-card"></div>
+              </div>
               <section class="logs-card">
                 <div class="logs-heading">
                   <h3>最近执行日志</h3>
@@ -294,6 +302,7 @@
                 <code id="agentCommand"></code>
               </details>
             </aside>
+          </div>
           </div>
         </section>
       </main>

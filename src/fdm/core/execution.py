@@ -3,7 +3,7 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 from . import common as C
-from .artifact import checked_artifacts, entries, files, reject_link, sha
+from .artifact import checked_artifacts, entries, files, reject_link, safe, sha
 from .runtime import get, lock, save, now
 from .diagnostics import event, error_fields
 from .run_policy import manual_plan as blocking_plan, retry_blocker
@@ -13,6 +13,7 @@ from ..adapters.registry import run_adapter, get_adapter
 from ..validators.frozen_evidence import verify_design_receipt
 from ..validators.structure import check_stage
 from ..slicing.package_receipt import verify_package_handoff
+from ..recolor import inspect_source, is_recolor_source
 from .v3 import is_v3, stage_order, stage_name, require_dependencies, check_outputs
 from .run_view import (print_stage_start, print_stage_done,
                        print_plan, run_snapshot, print_progress_table)
@@ -223,6 +224,8 @@ def import_artifacts(a, *, locked=False, workspace=None):
                 and set(rec['last_import_files']) == {path.name for path in paths}
                 and all(sha(path) == rec['last_import_files'][path.name] for path in paths)):
             checked_artifacts(r, s, rec['artifacts'])
+            if is_recolor_source(pipe, s):
+                inspect_source(safe(r, 'source/source.3mf'))
             print('Recovered import receipt; explicit approval required: '+s)
             return
         if pipe.get('route') == 'recolor' and s == 'color-plan':
@@ -240,7 +243,9 @@ def import_artifacts(a, *, locked=False, workspace=None):
             raise ValueError('Untracked or changed stage files; move them out before import')
         if not failed and any(Path(v['path']).name.casefold() in names for v in existing):
             raise ValueError('Import would overwrite artifacts; use new names/run')
-        commit_stage(r, m, s, sources=paths, manual_override=kind!='manual')
+        commit_stage(r, m, s, sources=paths, manual_override=kind!='manual',
+                     check_prepared=(lambda folder: inspect_source(safe(folder, 'source.3mf')))
+                     if is_recolor_source(pipe, s) else None)
         rec = m['stages'][s]
         event('stage.imported',stage=s,artifact_count=len(rec['artifacts']),manual_override=rec['manual_override'])
         print('Imported; explicit approval required: '+s)
@@ -274,6 +279,8 @@ def approve(a, *, locked=False, workspace=None):
         if not a.by.strip() or not a.note.strip():
             raise ValueError('Human reviewer name and review note required')
         checked_artifacts(r,s,rec['artifacts'])
+        if is_recolor_source(pipe, s):
+            inspect_source(safe(r, 'source/source.3mf'))
         if is_v3(pipe):
             rec['typed_artifacts']=check_outputs(r,s,pipe['stages'][s])
             verify_package_handoff(r, m, s, pipe['stages'][s])

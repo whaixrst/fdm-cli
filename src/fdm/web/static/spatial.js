@@ -14,11 +14,13 @@ const studio = (() => {
   const binding=()=>JSON.stringify(state.dialogue?.binding);
   function close(){
     const old=current;
+    if(!old)return;
     current=null;
     old?.original?.dispose();
     old?.controller?.dispose();
     if(old?.url)URL.revokeObjectURL(old.url);
-    for(const id of ["studioTools","studioViewport","studioInfo","studioAttachment","studioProposal"])clear($("#"+id));
+    for(const id of ["studioPlan","studioTools","studioViewport","studioInfo","studioAttachment","studioProposal"])clear($("#"+id));
+    delete $("#studioPlan").dataset.key;
     $("#studio").hidden=true;
     $("#studioDesign").hidden=true;
     $(".work-grid").append($(".dialogue"));
@@ -27,10 +29,25 @@ const studio = (() => {
   }
   function refresh(){
     const run=state.session.active_run;
+    const toggle=$("#paintStudioToggle");
+    toggle.hidden=true;
     const paths=state.session.progress?.stages?.flatMap(s=>s.artifacts||[])||[];
     const source=["cad/preview.glb","recolor/model.3mf","source/source.3mf","generate/source.glb"]
       .map(p=>paths.find(f=>f.path===p)).find(Boolean);
     if(!source||!run||!state.dialogue?.context_id){close();return;}
+    if(source.path==="source/source.3mf"&&nativeRecolor()){
+      const row=state.session.progress.stages.find(s=>s.id==="source");
+      if(row?.status!=="approved"){close();return;}
+      const check=recolorSourceCheck(source);
+      if(check.status!=="ready"||!check.info.whole_paint||check.info.faces>300000){close();return;}
+    }
+    if(guidedPaint()||(nativeRecolor()&&state.focus==="color-plan")){
+      const open=state.drafts.paintStudioSource===source.sha256;
+      toggle.hidden=false;toggle.setAttribute("aria-expanded",String(open));
+      toggle.textContent=open?"收起模型上的项目对话":"展开模型上的项目对话";
+      toggle.onclick=()=>{state.drafts.paintStudioSource=open?null:source.sha256;refresh();};
+      if(!open){close();return;}
+    }
     const key=JSON.stringify([state.directoryKey,state.project,run,source.sha256]);
     if(current?.key!==key){
       close();
@@ -90,6 +107,7 @@ const studio = (() => {
     return base?"本版孔距 "+base.pitch_mm+" mm · 孔径 "+base.diameter_mm+" mm":"";
   }
   function showPlan(){
+    if(!current?.meta)return;
     const panel=$("#studioPlan"),data=state.session,next=data.next||{},edit=data.spatial_edit;
     const rows=data.progress?.stages||[],last=state.dialogue.messages.at(-1);
     const key=JSON.stringify([current.key,current.meta?.id,current.attempts,last?.id,next,edit,rows.map(r=>[r.status,r.error])]);

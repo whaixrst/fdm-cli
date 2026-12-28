@@ -591,7 +591,7 @@ class WebDashboard(unittest.TestCase):
         self.assertEqual(stages['slice']['status'], 'pending')
         self.assertEqual(self.post_json(endpoint, current)[0], 400)
 
-    def cmd_create_paint_fixture(self, ident, cube, image):
+    def cmd_create_paint_fixture(self, ident, cube, image, *, approve_plan=True):
         C.dump(self.root/'config.local.json', {'local_agent': {'model': 'fixture:1'}})
         self.assertEqual(cli.main(['new', ident.split('/')[1], '--route', 'recolor']), 0)
         project = C.project(self.root, ident)
@@ -605,7 +605,59 @@ class WebDashboard(unittest.TestCase):
         for stage, path in [('source', 'source.3mf'), ('color-plan', 'color-plan.json')]:
             args = [ident, '--run', run.name, stage]
             self.assertEqual(cli.main(['import', *args, path]), 0)
-            self.assertEqual(cli.main(['approve', *args, '--by', 'fixture', '--note', 'test']), 0)
+            if stage != 'color-plan' or approve_plan:
+                self.assertEqual(cli.main(['approve', *args, '--by', 'fixture', '--note', 'test']), 0)
+
+    @unittest.skipUnless(__import__('importlib.util').util.find_spec('numpy')
+                         and __import__('importlib.util').util.find_spec('PIL'), 'Needs recolor extras')
+    def test_dashboard_paint_stops_before_separate_slice_confirmation(self):
+        from PIL import Image
+        from test_recolor import cube
+        from fdm.core import dialogue, run_service
+        from fdm.recolor import verify_paint
+
+        for auto in (False, True):
+            with self.subTest(continue_after_approval=auto):
+                ident = 'misc/' + ('with-approval' if auto else 'paint-only')
+                self.cmd_create_paint_fixture(ident, cube, Image, approve_plan=not auto)
+                project = C.project(self.root, ident)
+                run = next((project/'runs').iterdir())
+                fields = dict(project=ident, run=run.name)
+                context = dialogue.conversation(project)['context_id']
+                with patch('fdm.adapters.bambu.adapter.BambuAdapter.execute', side_effect=AssertionError('unexpected slice')) as slicer:
+                    if auto:
+                        code, body = self.post_json('/api/approve', dict(fields, stage='color-plan',
+                                                   context_id=context, **{'continue': True}))
+                        job = body.get('job')
+                    else:
+                        code, job = self.post_json('/api/execute', dict(fields, expected_stage='recolor', context_id=context, confirmed=True))
+                    self.assertEqual(code, 200)
+                    self.assertIsNotNone(job)
+                    deadline = time.monotonic() + 10
+                    while job['status'] == 'running' and time.monotonic() < deadline:
+                        time.sleep(.03)
+                        job = json.loads(self.request('/api/job?' + urlencode({'id': job['id']}))[1])
+                    self.assertEqual((job['status'], job['until']), ('done', 'recolor'), job)
+                    self.assertEqual(verify_paint(run/'source/source.3mf', run/'recolor/model.3mf'), [1,1]+[2]*10)
+                    preview = '/api/paint-preview?' + urlencode(fields)
+                    self.assertEqual(self.request(preview+'&source=stale')[0], 400)
+                    self.assertEqual(self.request(preview+'&source='+hashlib.sha256((run/'recolor/model.3mf').read_bytes()).hexdigest())[0], 200)
+                    before = (run/'manifest.json').read_bytes()
+                    self.assertEqual(json.loads(before)['stages']['slice']['status'], 'pending')
+                    for extra in ({}, {'expected_stage':'recolor','context_id':context,'confirmed':True},
+                                  {'expected_stage':'slice','context_id':context,'confirmed':True}, {'expected_stage':'slice'}):
+                        self.assertEqual(self.post_json('/api/execute', dict(fields, **extra))[0], 400)
+                    self.assertEqual((run/'manifest.json').read_bytes(), before)
+                    slicer.assert_not_called()
+                # Building the newly confirmed slicing request alone does not run the slicer.
+                current = dialogue.conversation(project)['context_id']
+                request = run_service.plan_execution(self.root, ident, run.name, workbench=True,
+                                                     expected_stage='slice', context_id=current)
+                self.assertEqual((request.context_id, request.until), (current, 'review'))
+                dialogue.send(self.root, ident, uuid4().hex, current, '先换耗材')
+                with self.assertRaisesRegex(ValueError, 'context changed'):
+                    run_service.run_to_gate(self.root, request)
+                self.assertEqual((run/'manifest.json').read_bytes(), before)
 
     def test_region_selection_and_review_bind_source_and_plan(self):
         from importlib.util import find_spec
@@ -665,6 +717,62 @@ class WebDashboard(unittest.TestCase):
         self.assertEqual(preview[:72], struct.pack('<fff', 0, 0, 1)*6)
         self.assertNotEqual(preview[:72], colors[:72])
         self.assertEqual(preview[72:], colors[72:])
+
+    def test_recolor_source_intake_and_legacy_review(self):
+        from zipfile import ZipFile
+        from test_recolor import cube
+        from fdm.core.artifact import sha
+        from fdm.core.stage_transactions import commit_stage
+
+        _, created = self.post_json('/api/projects', dict(route='recolor', name='intake', title='导入样件'))
+        ident = created['project']
+        _, started = self.post_json('/api/new-run', dict(project=ident, start=False))
+        fields = dict(project=ident, run=started['run_id'], stage='source')
+        session = json.loads(self.request('/api/session?' + urlencode(dict(project=ident)))[1])
+        self.assertTrue(session['stage_info']['source']['recolor_source'])
+        run = C.project(self.root, ident) / 'runs' / fields['run']
+        manifest = run / 'manifest.json'
+        blank = cube(self.root / 'blank.3mf')
+        multi = self.root / 'source.3mf'
+        with ZipFile(blank) as src, ZipFile(multi, 'w') as dest:
+            for name in src.namelist():
+                raw = src.read(name)
+                if name.endswith('.model'):
+                    raw = raw.replace(b'<item objectid="1"/>', b'<item objectid="1"/><item objectid="1"/>')
+                dest.writestr(name, raw)
+
+        def upload(source):
+            mime, data = self.multipart_body(fields, [('source.3mf', source.read_bytes())])
+            return self.request('/api/import', data, content_type=mime)
+
+        before = manifest.read_bytes()
+        status, body, _ = upload(multi)
+        self.assertEqual(status, 400)
+        self.assertIn('1 个网格、2 个打印实例', json.loads(body)['error'])
+        self.assertEqual(manifest.read_bytes(), before)
+        self.assertFalse((run / 'source/source.3mf').exists())
+
+        # An older client could already have registered this source as awaiting_review.
+        commit_stage(run, C.load(manifest), 'source', sources=[multi])
+        before = manifest.read_bytes()
+        def check_source(file):
+            return self.request('/api/recolor-source?' + urlencode(dict(fields, source=sha(file))))
+        status, body, _ = check_source(multi)
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(body)['compatible'])
+        self.assertEqual(check_source(blank)[0], 400)
+        self.assertEqual(upload(multi)[0], 400)  # A retry of the old receipt is still an invalid import.
+        self.assertEqual(self.post_json('/api/approve', fields)[0], 400)
+        self.assertEqual(before, manifest.read_bytes())
+
+        _, started = self.post_json('/api/new-run', dict(project=ident, start=False))
+        fields['run'] = started['run_id']
+        self.assertEqual(upload(blank)[0], 200)
+        status, body, _ = check_source(blank)
+        info = json.loads(body)
+        self.assertEqual((status, info['compatible'], info['whole_paint'], info['faces']), (200, True, False, 12))
+        self.assertEqual(self.post_json('/api/approve', fields)[0], 200)
+        self.assertEqual(before, manifest.read_bytes())
 
     def test_web_paint_project_and_filaments(self):
         from tests.test_recolor import cube

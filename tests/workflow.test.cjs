@@ -37,6 +37,73 @@ test('paint pipeline and blocked plans retain the current operation',()=>{
   assert.equal(blocked[0].done,false);
 });
 
+test('paint handoff shows the recorded model before an unstarted slice; a failed slice stays visible',()=>{
+  const paint={id:'recolor',status:'done',artifacts:[{path:'recolor/model.3mf',valid:null},{path:'recolor/color-report.json',valid:null}]};
+  const slice={id:'slice',status:'pending'},rows=[paint,slice],next={stage:'slice',action:'execute_pending_stage'};
+  const screen=(selected=null,open=false,job=false)=>context.paintCardStage(rows,'slice',selected,open,next,job);
+  assert.equal(screen(),'recolor');
+  assert.equal(screen(null,true),'slice');
+  assert.equal(screen('source'),'source');
+  assert.equal(screen(null,false,true),'slice');
+  slice.status='failed';assert.equal(screen(),'slice');slice.status='pending';
+  next.action='inspect_invalid_evidence';assert.equal(screen(),'slice');next.action='execute_pending_stage';
+  paint.artifacts[0].valid=false;assert.equal(screen(),'slice');
+});
+
+test('slice confirmation is separate, cancellable and bound to the displayed version',async()=>{
+  const sent=[];
+  const browser=vm.createContext({document:{querySelector:()=>({}),addEventListener(){}},
+    window:{confirm:()=>false},sent});
+  vm.runInContext(read('workflow.js')+'\n'+read('app.js')+`
+    state.project='misc/sample';state.session={active_run:'v1',next:{stage:'slice'}};
+    state.dialogue={context_id:'ctx1'};toast=()=>{};watchJob=()=>{};
+    api=async(path,o)=>{sent.push([path,JSON.parse(o.body)]);return {id:'job'};};
+  `,browser);
+  const binding={project:'misc/sample',run:'v1',expected_stage:'slice',context_id:'ctx1'};
+  await browser.startExecution(binding);
+  assert.equal(sent.length,0);
+  browser.window.confirm=()=>true;
+  await browser.startExecution({...binding,expected_stage:'recolor'});
+  await browser.startExecution({...binding,context_id:'older'});
+  assert.equal(sent.length,0);
+  await browser.startExecution(binding);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)),[['/api/execute',{...binding,confirmed:true}]]);
+});
+
+test('late source check from another run cannot update the active import card',async()=>{
+  const replies=[],shown=[];
+  const browser=vm.createContext({document:{querySelector:()=>({}),addEventListener(){}},
+    replies,shown,URLSearchParams,studio:{refresh(){}}});
+  vm.runInContext(read('app.js')+`
+    api=()=>new Promise(resolve=>replies.push(resolve));
+    renderDetails=()=>shown.push(state.session.active_run);
+    state.project='misc/test';state.focus='source';state.session={active_run:'old'};
+    recolorSourceCheck({sha256:'a'});recolorSourceCheck({sha256:'a'});
+    state.session.active_run='new';state.drafts={};
+    recolorSourceCheck({sha256:'b'});
+  `,browser);
+  assert.equal(replies.length,2);
+  replies[1]({source_sha256:'b',compatible:false,reason:'两个实例'});
+  await new Promise(resolve=>setImmediate(resolve));
+  replies[0]({source_sha256:'a',compatible:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(shown,['new']);
+  assert.equal(vm.runInContext('state.drafts.sourceCheck.status',browser),'incompatible');
+});
+
+test('cancelling source replacement does not create or select a run',async()=>{
+  const sent=[];
+  const browser=vm.createContext({document:{querySelector:()=>({}),addEventListener(){}},
+    window:{confirm:()=>false},sessionStorage:{getItem:()=>null},sent});
+  vm.runInContext(read('app.js')+`
+    state.project='misc/test';state.session={active_run:'original'};
+    api=(...args)=>sent.push(args);
+  `,browser);
+  await browser.createRun({start:false,prompt:'重新导入？'});
+  assert.deepEqual(sent,[]);
+  assert.equal(vm.runInContext('state.session.active_run',browser),'original');
+});
+
 test('recolor branch submits frozen baseline and retries a lost response with the same ID',async()=>{
   const store=new Map(), calls=[];
   const browser=vm.createContext({

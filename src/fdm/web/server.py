@@ -427,9 +427,11 @@ def _run_execute_job(root, job, request):
         job['finished_at'] = datetime.now(timezone.utc).isoformat()
 
 
-def start_execution(root, project_id, run_id, *, retry=False, confirmed_stopped=False, proof=None, optional=False):
+def start_execution(root, project_id, run_id, *, retry=False, confirmed_stopped=False, proof=None, optional=False,
+                    expected_stage=None, context_id=None):
     request = run_service.plan_execution(root, project_id, run_id, retry=retry, confirmed_stopped=confirmed_stopped,
-                                         proof=proof, optional=optional)
+                                         proof=proof, optional=optional, workbench=True,
+                                         expected_stage=expected_stage, context_id=context_id)
     if request is None:
         return None
     with _JOBS_LOCK:
@@ -867,6 +869,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                                'status': paint['status']}
                         snapshot = safe(run_dir, 'pipeline.snapshot.json')
                         if snapshot.is_file():
+                            from ..recolor import is_recolor_source
+                            from ..core.pipeline import standard_recolor
                             pipe = C.load(snapshot)
                             for name, cfg in pipe.get('stages', {}).items():
                                 stage_info[name] = {
@@ -884,6 +888,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                     'policy': cfg.get('policy'),
                                     'operator_policy': cfg.get('operator_policy'),
                                 }
+                                if is_recolor_source(pipe, name):
+                                    stage_info[name]['recolor_source'] = True
+                            if pipe.get('route') == 'recolor' and standard_recolor(pipe):
+                                stage_info['recolor']['paint_only'] = True
                         execution = latest_job(root, state['project'], state['active_run'])
                     except (ValueError, KeyError, OSError):
                         active_source = None
@@ -970,6 +978,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         raise ValueError('改色方案已变化')
                     slots, _ = resolve_regions(source, C.load(plan))
                 return self.send_bytes(paint_data(source, preview=True, overrides=slots), 'model/gltf-binary')
+            if path == '/api/recolor-source':
+                from ..recolor import inspect_source
+                project = project_path(root, q['project'])
+                source, entry = recorded_artifact(project, q['run'], 'source/source.3mf')
+                if q.get('source') != entry['sha256']:
+                    raise ValueError('源工程已变化，请刷新后重新核对')
+                try:
+                    info = dict(compatible=True, **inspect_source(source))
+                except ValueError as exc:
+                    info = dict(compatible=False, reason=str(exc))
+                return self.send_json(dict(info, source_sha256=entry['sha256']))
             if path in ('/api/filaments', '/api/paint-preview'):
                 from .paint_preview import paint_data
                 project = project_path(root, q['project'])
@@ -977,6 +996,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 relative = 'recolor/model.3mf' if preview else 'source/source.3mf'
                 source, entry = recorded_artifact(project, q['run'], relative)
                 if preview:
+                    if 'source' in q and q['source'] != entry['sha256']:
+                        raise ValueError('上色文件已变化，请刷新后重新核对')
                     return self.send_bytes(paint_data(source, preview=True), 'model/gltf-binary')
                 return self.send_json({**paint_data(source, preview=False, metadata=True),
                                        'regions': inherited_regions(project, q['run'], entry['sha256']),
@@ -1256,9 +1277,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                        if data.get('continue') is True else None)
                 return self.mutation_receipt(project, job=job, **result)
             if path == '/api/execute':
+                if {'expected_stage', 'context_id', 'confirmed'} & data.keys():
+                    if (data.get('confirmed') is not True or not isinstance(data.get('expected_stage'), str)
+                            or not isinstance(data.get('context_id'), str) or not data['context_id']):
+                        raise ValueError('请核对当前版本和步骤后确认执行')
                 return self.send_json(start_execution(root, data['project'], data['run'],
                                                       retry=data.get('retry') is True,
-                                                      confirmed_stopped=data.get('confirmed_stopped') is True))
+                                                      confirmed_stopped=data.get('confirmed_stopped') is True,
+                                                      expected_stage=data.get('expected_stage'), context_id=data.get('context_id')))
             if path == '/api/validate':
                 return self.send_json(validate_run_now(root, data['project'], data['run']))
             if path == '/api/release':

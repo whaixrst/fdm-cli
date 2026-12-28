@@ -136,7 +136,10 @@ async function refreshProjects(){
   renderResume();
 }
 function renderProjects(){
-  const container=clear($("#projects"));
+  const container=$("#projects");
+  const key=JSON.stringify([state.project,state.projects.map(p=>[p.id,p.title,projectLabel(p)])]);
+  if(container.dataset.key===key)return;
+  container.dataset.key=key;clear(container);
   $("#projectCount").textContent=String(state.projects.length);
   if(!state.projects.length)return add(container,node("div","sidebar-placeholder","暂无项目"));
   for(const project of state.projects){
@@ -172,6 +175,7 @@ async function selectProject(projectId){
   state.validationRun=null;
   state.validation=null;
   state.drafts={};
+  delete $("#stageDetails").dataset.formKey;
   renderProjects();
   await refreshSession();
 }
@@ -214,6 +218,7 @@ function renderDashboard(){
   $("#projectBreadcrumb").textContent=$("#projectTitle").textContent;
   const cad=state.dialogue?.text_kind==="engineering";
   const box=["organizer","planetary","mechanical"].includes(state.dialogue?.text_kind);
+  placeRecolorTask();
   renderGuidance(data.guidance);
   renderHarness(box);
   bindDelivery();
@@ -250,6 +255,115 @@ function renderDashboard(){
   renderStages(progress);
   renderDetails(progress);
   renderReferences();
+}
+function nativeRecolor(){
+  return !!stageConfig("source")?.recolor_source;
+}
+function guidedPaint(){return stageConfig("recolor")?.paint_only===true;}
+// Keep one live form in reading and keyboard order. Moving it only on a phase
+// change preserves selected files, focus and scroll position during polling.
+const taskHomes=new Map();
+function placeTaskControl(id,destination){
+  const panel=document.getElementById(id);
+  if(destination&&panel.parentElement!==destination){
+    const home=document.createComment(id);
+    panel.before(home);taskHomes.set(id,home);destination.append(panel);
+  }else if(!destination&&taskHomes.has(id)){
+    taskHomes.get(id).replaceWith(panel);taskHomes.delete(id);
+  }
+}
+function placeRecolorTask(){
+  const prepare=!state.session.active_run&&state.refs.route==="recolor";
+  const guided=prepare||guidedPaint()||(nativeRecolor()&&["source","color-plan"].includes(state.focus));
+  const primary=guided?(prepare?"referencePanel":"stageInspector"):null;
+  const slot=$("#recolorTask");
+  for(const id of ["referencePanel","stageInspector"])placeTaskControl(id,id===primary?slot:null);
+  const tools=$("#paintVersionTools");
+  tools.hidden=!guided||prepare;
+  for(const id of ["openDelivery","newRunButton","forkRecolor"])placeTaskControl(id,guided?tools:null);
+  $("#dashboard").classList.toggle("recolor-intake",!!guided);
+  $("#dashboard").classList.toggle("recolor-source",!!guided&&state.focus==="source");
+  renderPaintSteps();
+  const more=$("#recolorMore"),panels=$("#projectPanels");
+  const key=JSON.stringify([state.project,state.session.active_run,!!guided]);
+  if(more.dataset.key!==key){
+    more.dataset.key=key;
+    more.hidden=!guided;
+    const expand=open=>{
+      panels.hidden=!open;more.setAttribute("aria-expanded",String(open));
+      more.textContent=open?"收起制作流程与项目记录":"查看制作流程与项目记录";
+    };
+    expand(!guided);more.onclick=()=>expand(panels.hidden);
+  }
+}
+
+// Check a recorded source once per run and digest; late results cannot update
+// a different project, run or form. The write path checks the bytes again.
+function recolorSourceCheck(artifact){
+  const project=state.project,run=state.session.active_run,source=artifact.sha256;
+  const key=JSON.stringify([project,run,source]);
+  if(state.drafts.sourceCheck?.key===key)return state.drafts.sourceCheck;
+  const check=state.drafts.sourceCheck={key,status:"checking"};
+  api("/api/recolor-source?"+params({project,run,source})).then(info=>{
+    if(info.source_sha256!==source)throw new Error("源文件已变化");
+    Object.assign(check,{status:info.compatible?"ready":"incompatible",info});
+  }).catch(e=>Object.assign(check,{status:"error",error:e.message})).then(()=>{
+    if(state.project!==project||state.session?.active_run!==run||state.drafts.sourceCheck!==check)return;
+    if(["source","color-plan"].includes(state.selectedStage||state.focus))renderDetails(state.session.progress);
+    studio.refresh();
+  });
+  return check;
+}
+function renderRecolorSource(container,row,cfg,artifact,check){
+  const active=!state.selectedStage&&state.focus==="source";
+  renderExecutionBanner(container);
+  if(!artifact){
+    if(active&&["pending","awaiting_review","failed"].includes(row.status)){
+      renderImportForm(container,row,cfg,true);
+    }else container.append(node("p","hint","此版本还没有登记源工程。"));
+    return;
+  }
+  const button=(label,handler,primary=false)=>{
+    const b=node("button","button"+(primary?" primary":""),label);b.type="button";b.onclick=handler;return b;
+  };
+  const again=()=>createRun({start:false,prompt:"创建新版本，重新选择 3MF？原版本及文件会保留。"});
+  if(check.status==="checking"){
+    container.append(node("p","hint","正在检查源工程的网格、打印实例和耗材槽…"));return;
+  }
+  if(check.status==="error"){
+    add(container,node("p","hint warning","暂时无法核对本版源文件："+check.error),
+      button("重新检查",()=>{delete state.drafts.sourceCheck;renderDetails(state.session.progress);}));
+    return;
+  }
+  if(check.status==="incompatible"){
+    add(container,node("h3","","这份工程不能直接上色"),node("p","hint warning",check.info.reason),
+      node("p","","如果要查看或打印整套模型，请在 Bambu Studio 打开原工程。"),
+      node("p","","如果只改一个零件，请在 Bambu Studio 的副本中只保留一个网格、一个打印实例，配置 2–8 个耗材槽，另存为未切片的 3MF。"));
+    const actions=node("div","action-row");
+    if(!state.selectedStage&&["source","color-plan"].includes(state.focus))actions.append(button("用新版本重新导入",again,true));
+    const copy=node("a","button","下载原工程副本");
+    copy.download="source.3mf";
+    copy.href="/api/artifact?"+params({project:state.project,run:state.session.active_run,path:artifact.path});
+    actions.append(copy);container.append(actions);
+    return;
+  }
+  const info=check.info;
+  add(container,node("h3","","已读取源工程"),node("p","hint",
+    info.meshes+" 个网格 · "+info.instances+" 个打印实例 · "+info.colors.length+" 个耗材槽（"+info.colors.join("、")+"）"),
+    node("p","",info.whole_paint?"工程已逐面涂色，可在下一步选择区域改色。":
+      state.runRefs?.items?.some(i=>i.exists&&i.rgba&&!i.invalid)?"没有完整的整面涂装，可用本版本的透明参考图上色。":
+      "工程没有完整的整面涂装，本版也没有可用的透明参考图。要按图上色，请在「查看制作流程与项目记录」的待用参考图中上传图片，再用新版本导入本工程。"));
+  const details=node("details","source-preview");
+  details.append(node("summary","","查看工程缩略图或下载原文件"));
+  details.ontoggle=()=>{
+    if(!details.open||details.childElementCount>1)return;
+    renderPreviews(details,row,cfg,state.session.progress);renderArtifact(details,artifact);
+  };
+  container.append(details);
+  if(active&&row.status==="awaiting_review"){
+    renderApproveForm(container,row,cfg);
+    container.append(button("换一个源工程",again));
+  }else container.append(node("p","muted","源工程状态："+statusView(row,state.session.progress)[0]));
 }
 function renderDialogue(){
   const data=state.dialogue,list=$("#messages"),status=$("#dialogueStatus"),input=$("#messageText");
@@ -382,7 +496,9 @@ function actionLabel(action){
   return labels[action]||"查看详情";
 }
 function renderRunSelector(data){
-  const select=clear($("#runSelect"));
+  const select=$("#runSelect"),key=JSON.stringify([data.active_run,data.runs.map(r=>r.id)]);
+  if(select.dataset.key===key&&select.value===(data.active_run||""))return;
+  select.dataset.key=key;clear(select);
   if(!data.runs.length){
     const opt=new Option("尚未创建版本","");select.append(opt);select.disabled=true;
   }else{
@@ -415,8 +531,21 @@ function renderRecovery(container,row,next){
 }
 
 function renderDetails(progress){
-  const row=progress.stages.find(x=>x.id===(state.selectedStage||state.focus));
-  const container=clear($("#stageDetails"));
+  const screen=displayedStage(),row=progress.stages.find(x=>x.id===screen),guided=guidedPaint();
+  const phase=state.groups.find(g=>g.rows.some(s=>s.id===screen));
+  $("#stageHeading").textContent=$("#stageInspector").parentElement===$("#recolorTask")&&phase?
+    "第 "+phase.number+" 步 · "+phase.name:"阶段详情";
+  const container=$("#stageDetails"),intake=nativeRecolor()&&["source","color-plan"].includes(row?.id);
+  const sourceRow=intake&&progress.stages.find(s=>s.id==="source");
+  const artifact=sourceRow&&(row.id==="source"||(!state.selectedStage&&sourceRow.status==="approved"))&&
+    sourceRow.artifacts?.find(a=>a.path==="source/source.3mf");
+  const check=artifact?recolorSourceCheck(artifact):null;
+  const stable=intake||(guided&&["recolor","slice"].includes(screen));
+  const formKey=stable?JSON.stringify([state.project,state.session.active_run,state.focus,state.selectedStage,row,
+    state.dialogue?.context_id,state.session.next,runningJob()?.id,check?.status]):"";
+  if(formKey&&container.dataset.formKey===formKey)return;
+  container.dataset.formKey=formKey;
+  clear(container);
   currentViewerSeen=new Set();
   if((state.selectedStage||state.focus)==="references"){
     pruneViewers(currentViewerSeen);currentViewerSeen=null;
@@ -440,22 +569,36 @@ function renderDetails(progress){
   const info=meta(row.id),[status,kind]=statusView(row,progress);
   const cfg=stageConfig(row.id);
   const next=state.session?.next||{};
+  if(intake&&(row.id==="source"||(check&&check.status!=="ready"))){
+    renderRecolorSource(container,sourceRow,stageConfig("source"),artifact,check);
+    pruneViewers(currentViewerSeen);currentViewerSeen=null;return;
+  }
+  if(guided&&row.id==="recolor"&&row.status==="done"){
+    renderPaintResult(container,row,progress);
+    pruneViewers(currentViewerSeen);currentViewerSeen=null;return;
+  }
+  const planReview=guided&&row.id==="color-plan"&&row.status==="awaiting_review"&&row.artifacts?.length;
+  const pendingSlice=guided&&row.id==="slice"&&row.status==="pending";
   const head=node("div","details-head");
   const text=node("div");
   add(text,node("p","eyebrow",state.selectedStage?"浏览步骤":"当前步骤"),
-       node("h3","",info.name),node("p","",info.description));
+       node("h3","",planReview?"核对配色方案":pendingSlice?"切片尚未开始":guided&&row.id==="recolor"&&row.status==="pending"?"配色方案已确认":info.name),
+       node("p","",planReview?"请核对改色区域和目标耗材槽。此时还没有生成上色后的工程。":
+         pendingSlice?"需要刀路时再切片。你也可以返回上色结果，下载未切片的工程。":info.description));
   add(head,text,node("span","tag "+kind,status));
-  container.append(head);
+  if(!(guided&&row.id==="color-plan"&&!row.artifacts.length&&!state.selectedStage))container.append(head);
   renderExecutionBanner(container);
-  if(!state.selectedStage)renderExecuteAction(container);
+  if(!state.selectedStage&&!intake)renderExecuteAction(container);
   const plan=row.artifacts?.find(a=>a.path==="color-plan/color-plan.json");
-  if(plan&&state.route==="recolor")renderRegionReview(container,plan);
+  const reviewLayout=planReview&&!state.selectedStage?node("div","paint-review-layout"):null;
+  if(reviewLayout)container.append(reviewLayout);
+  if(plan&&state.route==="recolor")renderRegionReview(reviewLayout||container,plan);
   if(state.route==="recolor"&&["slice-audit","review"].includes(row.id)){
     const audit=progress.stages.find(s=>s.id==="slice-audit"&&s.status==="done");
     const evidence=audit?.artifacts.find(a=>a.path==="slice-audit/slice-validation.json");
     if(evidence)renderMaterialReview(container,evidence.path);
   }
-  renderPreviews(container,row,cfg,progress);
+  if(!intake)renderPreviews(container,row,cfg,progress);
   if(state.session.assembly&&row.id==="review")renderAssemblyReview(container,progress);
   if(state.session.cad&&row.id==="review"){
     const report=progress.stages.find(s=>s.id==="measure")?.artifacts[0];
@@ -475,14 +618,14 @@ function renderDetails(progress){
     const textReviewPending=textEvidence&&!row.artifacts.length&&["pending","failed"].includes(row.status);
     if((row.status==="awaiting_review"&&!needsImport)||textReviewPending){
       const repaired=next.action==="approve_repaired_source" && row.id===next.stage;
-      container.append(node("div","hint warning",state.session.assembly?"请检查切面、装配间隙和各件打印方向。此版本仅供设计归档。":state.session.cad?"请核对九项尺寸和实际配合要求，修改尺寸需要新建版本。":repaired
+      if(!planReview)container.append(node("div","hint warning",state.session.assembly?"请检查切面、装配间隙和各件打印方向。此版本仅供设计归档。":state.session.cad?"请核对九项尺寸和实际配合要求，修改尺寸需要新建版本。":repaired
         ?"修复后的 source.glb 已进入本版本。请查看上方渲染预览，确认后点击下方「人工确认通过」；网页不会自动批准。"
         :(textReviewPending
           ?"此人工验收阶段等待确认。请查看上方切片预览与上游产物，确认后点击下方「人工确认通过」；网页不会自动批准。"
           :(needsTextEvidence
             ?"此人工验收阶段等待确认。请查看上方切片预览与上游产物，确认后点击下方「人工确认通过」；网页不会自动批准。"
             :"此阶段产物等待人工确认。请查看上方渲染预览，确认后点击下方「人工确认通过」；网页不会自动批准，也不会绕过门禁。"))));
-      renderApproveForm(container,row,cfg);
+      renderApproveForm(reviewLayout||container,row,cfg);
     }
     if(needsImport)renderImportForm(container,row,cfg);
     if(next.action==="validate_run"||next.action==="release_reviewed_run")renderFinalActions(container,progress);
@@ -491,6 +634,17 @@ function renderDetails(progress){
   if(row.id==="plan"&&progress.plan)renderPlan(container,progress.plan);
   if(row.id==="generate")renderGenerateSourceCandidate(container,progress);
   if(row.id==="slice-audit")container.append(node("div","hint","刀路审计属于结构与挤出证据检查，不等于实物打印已通过。"));
+  if(intake&&!guided)renderPreviews(container,row,cfg,progress);
+  if(guided&&row.id==="color-plan"){
+    const extra=add(node("details","paint-extra"),node("summary","","查看原工程与本步文件"));
+    extra.ontoggle=()=>{
+      if(!extra.open||extra.childElementCount>1)return;
+      renderPreviews(extra,row,cfg,progress);
+      for(const a of row.artifacts)renderArtifact(extra,a);
+    };
+    container.append(extra);
+    pruneViewers(currentViewerSeen);currentViewerSeen=null;return;
+  }
   const divider=node("div","divider");container.append(divider);
   container.append(node("div","subheading","阶段产物"));
   if(!row.artifacts.length)container.append(node("p","muted","该阶段尚未生成已登记的产物。"));
@@ -524,25 +678,36 @@ function renderExecuteAction(container){
   const box=node("div","action-card");
   const row=node("div","action-row");
   const copy=node("div","action-copy");
-  add(copy,node("strong","","下一步：继续执行"),
-      node("small","","将自动运行待处理阶段（当前为 "+target+"），并在下一人工确认、人工导入或制造方案关卡停止。"));
-  const btn=node("button","button primary","继续执行");
-  btn.type="button";btn.onclick=startExecution;
+  const paint=guidedPaint()&&next.stage==="recolor",slice=guidedPaint()&&next.stage==="slice";
+  const binding=guidedPaint()?{project:state.project,run:state.session.active_run,expected_stage:next.stage,context_id:state.dialogue?.context_id}:null;
+  add(copy,node("strong","",paint?"生成上色结果":slice?"开始前请核对机型、喷嘴和耗材":"下一步：继续执行"),
+      node("small","",paint?"按已确认的方案生成上色 3MF 和报告，完成后停在切片前。":
+        slice?"将调用本机 Bambu Studio 生成刀路并进行审计，到人工验收时停止。不会发送打印任务。":
+        "将自动运行待处理阶段（当前为 "+target+"），并在下一人工确认、人工导入或制造方案关卡停止。"));
+  const btn=node("button","button primary",paint?"仅执行上色":slice?"开始切片并审计":"继续执行");
+  btn.type="button";btn.disabled=!!binding&&!binding.context_id;btn.onclick=()=>startExecution(binding);
   add(row,copy,btn);box.append(row);container.append(box);
 }
-async function startExecution(){
+async function startExecution(binding=null){
   if(!state.project||state.busy||runningJob())return;
   const run=state.session?.active_run;
   if(!run)return;
+  if(binding){
+    if(binding.project!==state.project||binding.run!==run||binding.expected_stage!==state.session.next?.stage||
+       !binding.context_id||binding.context_id!==state.dialogue?.context_id)return toast("版本或步骤已更新，请重新核对。",true);
+    const prompt=binding.expected_stage==="slice"?"现在开始切片并审计？请确认机型、喷嘴和耗材设置。不会发送打印任务。":
+      binding.expected_stage==="recolor"?"仅执行已确认的配色方案？将生成上色工程，停在切片前。":"确认执行当前步骤："+meta(binding.expected_stage).name+"？";
+    if(!window.confirm(prompt))return;
+  }
   state.busy=true;
   try{
     const job=await api("/api/execute",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({project:state.project,run})});
+      body:JSON.stringify(binding?{...binding,confirmed:true}:{project:state.project,run})});
     state.execution=null;state.job=job;
     if(state.session?.progress)renderDetails(state.session.progress);
     watchJob(job.id,job);
-    toast("已开始执行，遇到下一人工关卡会自动停止");
-  }catch(e){toast("无法开始执行："+e.message,true);}
+    toast(binding?.expected_stage==="recolor"?"已开始上色，完成后可查看结果。":"已开始执行，遇到下一人工关卡会自动停止");
+  }catch(e){toast("无法开始执行："+e.message,true);await refreshSession().catch(()=>{});}
   finally{state.busy=false;}
 }
 function watchJob(jobId,initial){
@@ -580,10 +745,12 @@ function isTextEvidenceStage(cfg){
 function renderApproveForm(container,row,cfg,inline=false){
   const stage=row.id,project=state.project,run=state.session.active_run,context=state.dialogue?.context_id;
   const showText=isTextEvidenceStage(cfg)&&!(row.artifacts||[]).length;
-  const draft=inline?{continue:false}:state.drafts[stage]||(state.drafts[stage]={text:"",continue:stage!=="color-plan"});
+  const source=stage==="source"&&nativeRecolor();
+  const paintPlan=stage==="color-plan"&&guidedPaint();
+  const draft=inline?{continue:false}:state.drafts[stage]||(state.drafts[stage]={text:"",continue:stage!=="color-plan"&&!source});
   const box=node("div","action-card");
-  box.append(node("div","subheading","人工确认关卡"));
-  box.append(node("div","hint",inline?"请在模型上核对修改范围、孔位、保护面和尺寸。此次仅验收模型，尚未完成制造与切片检查。":state.session.assembly||state.session.cad?"确认后保存设计验收记录，未验证实际打印效果。":showText
+  box.append(node("div","subheading",source?"核对这是不是你要上色的零件":paintPlan?"确认要改哪里、改成什么颜色":"人工确认关卡"));
+  box.append(node("div","hint",source?"请核对零件和实际使用的耗材槽。确认后进入配置颜色。":paintPlan?"默认只保存方案审核记录，下一步可以单独执行上色。":inline?"请在模型上核对修改范围、孔位、保护面和尺寸。此次仅验收模型，尚未完成制造与切片检查。":state.session.assembly||state.session.cad?"确认后保存设计验收记录，未验证实际打印效果。":showText
     ?"请查看上方切片预览与上游产物，确认外观、颜色、支撑与打印设置后通过。可选填写验收记录，确认时会自动生成 "+((cfg.outputs||[])[0]?.path||"review.md")+"。"
     :"请先查看上方当前产物的渲染预览，确认外观、颜色和结构后再通过。确认会写入版本审计记录。"));
   let note=null;
@@ -599,8 +766,8 @@ function renderApproveForm(container,row,cfg,inline=false){
   const contLabel=node("label","check-field");
   const cont=document.createElement("input");cont.type="checkbox";cont.checked=draft.continue!==false;
   cont.onchange=()=>{draft.continue=cont.checked;};
-  add(contLabel,cont,node("span","","确认后自动继续执行后续自动阶段（遇到下一关卡停止）"));
-  const btn=node("button","button primary","人工确认通过");
+  add(contLabel,cont,node("span","",paintPlan?"确认后仅执行上色，停在切片前":"确认后自动继续执行后续自动阶段（遇到下一关卡停止）"));
+  const btn=node("button","button primary",source?"确认源工程，配置颜色":paintPlan?"确认配色方案":"人工确认通过");
   btn.type="button";btn.disabled=!!runningJob();
   btn.onclick=async()=>{
     if(state.busy||runningJob())return;
@@ -608,7 +775,7 @@ function renderApproveForm(container,row,cfg,inline=false){
       return toast("需求或版本变化，请重新核对",true);
     if(inline&&$("#messageText").value.trim())return toast("还有未发送的要求，请先核对",true);
     if(!window.confirm("确认通过版本 "+run.slice(-8)+" 的「"+meta(stage).name+"」？将记录为网页人工确认。"+
-      (cont.checked?"随后执行自动阶段，到下一关停止。":"本次不继续执行。")))return;
+      (cont.checked?(paintPlan?"随后仅执行上色，不切片。":"随后执行自动阶段，到下一关停止。"):"本次不继续执行。")))return;
     state.busy=true;btn.disabled=true;
     let go=false;
     try{
@@ -625,13 +792,14 @@ function renderApproveForm(container,row,cfg,inline=false){
         if(state.session?.progress)renderDetails(state.session.progress);
         watchJob(result.job.id,result.job);
       }else{
-        go=cont.checked&&next.action==="execute_pending_stage";
+        go=!guidedPaint()&&cont.checked&&next.action==="execute_pending_stage";
       }
     }catch(e){toast("确认失败："+e.message,true);}
     finally{state.busy=false;btn.disabled=false;}
     if(go)await startExecution();
   };
-  box.append(contLabel,btn);
+  if(!source)box.append(contLabel);
+  box.append(btn);
   container.append(box);
 }
 function renderRetryForm(container,row,resume){
@@ -641,6 +809,8 @@ function renderRetryForm(container,row,resume){
   const check=document.createElement("input");check.type="checkbox";
   add(checkLabel,check,node("span","","我已确认该阶段对应的外部引擎/进程已经停止，可以归档未完成产物后重跑"));
   const btn=node("button","button primary",resume?"恢复并重跑":"重试此阶段");
+  const binding=guidedPaint()?{expected_stage:row.id,context_id:state.dialogue?.context_id,confirmed:true}:{};
+  const project=state.project,run=state.session.active_run;
   btn.type="button";btn.disabled=!!runningJob();
   btn.onclick=async()=>{
     if(state.busy||runningJob())return;
@@ -649,11 +819,11 @@ function renderRetryForm(container,row,resume){
     state.busy=true;btn.disabled=true;
     try{
       const job=await api("/api/execute",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({project:state.project,run:state.session.active_run,retry:true,confirmed_stopped:true})});
+        body:JSON.stringify({project,run,retry:true,confirmed_stopped:true,...binding})});
       state.execution=null;state.job=job;
       if(state.session?.progress)renderDetails(state.session.progress);
       watchJob(job.id,job);
-      toast("已开始重试，遇到下一关卡会自动停止");
+      toast(guidedPaint()&&row.id==="recolor"?"正在重新上色，完成后停在切片前。":"已开始重试，遇到下一关卡会自动停止");
     }catch(e){toast("重试失败："+e.message,true);}
     finally{state.busy=false;btn.disabled=false;}
   };
@@ -890,6 +1060,43 @@ async function renderMaterialReview(container,path){
   }catch(e){box.textContent="无法读取切片用料记录："+e.message;}
 }
 
+function renderPaintResult(container,row,progress){
+  const model=row.artifacts.find(a=>a.path==="recolor/model.3mf");
+  const report=row.artifacts.find(a=>a.path==="recolor/color-report.json");
+  container.append(node("h3","","上色结果"));
+  if(!model||model.valid===false||!report||report.valid===false){
+    container.append(node("p","hint warning","本版上色工程或颜色报告缺失、已变化。请展开项目记录核对产物。"));return;
+  }
+  const base={project:state.project,run:state.session.active_run};
+  const actions=node("div","paint-actions");
+  const download=node("a","button primary","下载上色 3MF");
+  download.href="/api/artifact?"+params({...base,path:model.path,sha256:model.sha256});download.download="model.3mf";
+  const read=node("button","button","查看颜色报告");
+  read.onclick=()=>previewDocument({...base,path:report.path,sha256:report.sha256});
+  actions.append(download,read);
+  if(state.focus==="slice"&&state.session.next?.stage==="slice"){
+    const next=node("button","button","查看切片步骤");
+    next.onclick=()=>showStep("slice");actions.append(next);
+  }
+  const slice=progress.stages.find(s=>s.id==="slice");
+  const options=node("div","paint-result-options"),preview=node("div","paint-result-view");
+  container.append(add(node("div","paint-result-layout"),preview,options));
+  options.append(node("p","hint",slice?.status==="pending"?"本版已生成上色工程，切片尚未开始。可先旋转预览或下载检查。":
+    "这里显示本版本生成的上色工程。切片和刀路审计的状态见「切片验收」。"));
+  const facts=node("p","paint-facts","正在读取本版颜色报告…");
+  options.append(facts,actions);
+  const recorded=(stage,path)=>progress.stages.find(s=>s.id===stage)?.artifacts?.find(a=>a.path===path)?.sha256;
+  api("/api/artifact?"+params({...base,path:report.path,sha256:report.sha256})).then(data=>{
+    if(!facts.isConnected)return;
+    if(data.schema!=="fdm.recolor.report.v1"||data.project_sha256!==model.sha256||
+       data.source_sha256!==recorded("source","source/source.3mf")||data.plan_sha256!==recorded("color-plan","color-plan/color-plan.json")||
+       !Number.isInteger(data.face_count))throw new Error("报告与本版源工程、配色方案或上色文件不一致");
+    facts.textContent="模型共 "+data.face_count.toLocaleString()+" 个面"+
+      (data.method==="named-facet-overrides"&&Number.isInteger(data.changed_faces)&&Number.isInteger(data.protected_faces)&&data.protected_faces_changed===0?
+        " · 已改色 "+data.changed_faces.toLocaleString()+" 面 · 保持原色的保护区 "+data.protected_faces.toLocaleString()+" 面":"");
+  }).catch(e=>{if(facts.isConnected)facts.textContent="暂时无法核对改色统计："+e.message;});
+  renderPreviews(preview,row,stageConfig(row.id),progress);
+}
 function renderPreviews(container,row,cfg,progress){
   if(!state.session?.active_run)return;
   const entries=[];
@@ -924,7 +1131,7 @@ function renderPreviews(container,row,cfg,progress){
     const prefix=source?("上游 "+meta(source).name+" · "):"";
     const section=node("div","preview-section");
     if(ext==="3mf"&&artifact.path==="recolor/model.3mf"&&state.route==="recolor"){
-      const url="/api/paint-preview?"+params({project:state.project,run:state.session.active_run});
+      const url="/api/paint-preview?"+params({project:state.project,run:state.session.active_run,source:artifact.sha256});
       const fallback=()=>node("p","hint warning","无法预览整面涂装，请在拓竹软件中查看工程。");
       section.append(node("div","subheading","模型上色结果"),
         acquireViewer(url,{placeholder:"正在读取各面的耗材颜色…",fallback,
@@ -939,7 +1146,7 @@ function renderPreviews(container,row,cfg,progress){
       continue;
     }
     if(ext==="3mf"&&artifact.path==="source/source.3mf"&&!$("#studio").hidden){
-      section.append(node("p","hint","请在上方工作台核对源工程。未涂装或不支持的工程请在拓竹软件中核对。"));
+      section.append(node("p","hint","可在三维视窗中查看模型；实际摆放和耗材请在 Bambu Studio 中核对。"));
     }else if(ext==="3mf"){
       section.append(node("div","subheading",prefix+"3MF 工程缩略图 · "+artifact.path));
       const card=node("div","view-grid preview-single");
@@ -973,21 +1180,26 @@ function renderPreviews(container,row,cfg,progress){
     container.append(section);
   }
 }
-function renderImportForm(container,row,cfg){
+function renderImportForm(container,row,cfg,source=false){
   const stage=row.id;
   const outputs=(cfg.outputs||[]).map(o=>o.path).filter(Boolean);
   if(!outputs.length)return;
-  const box=node("div","action-card");
-  box.append(node("div","subheading","人工导入产物"));
-  box.append(node("div","hint",(row.status==="awaiting_review"
+  const colorPlan=stage==="color-plan"&&nativeRecolor();
+  const box=node("div",colorPlan&&guidedPaint()?"paint-form":"action-card");
+  if(!colorPlan||!guidedPaint())box.append(node("div","subheading",source?"选择要上色的 3MF 工程":colorPlan?"准备上色方案":"人工导入产物"));
+  if(!colorPlan||!guidedPaint())box.append(node("div","hint",source?"请从 Bambu Studio 保存未切片的工程：1 个网格、1 个打印实例、2–8 个耗材槽。":
+    colorPlan?"选择要改色的区域，或根据本版参考图指定耗材颜色。如果已有方案，可直接导入 color-plan.json。":(row.status==="awaiting_review"
     ?"此阶段已停在人工关卡，但还没有导入产物。"
     :"此阶段需要人工准备产物。")+"请选择："+outputs.join("、")+"。导入后仍停在待确认，需要人工审核。"));
   const input=document.createElement("input");input.type="file";input.multiple=outputs.length>1;
   const accept=outputs.map(p=>"."+String(p).split(".").pop().toLowerCase()).filter(x=>x.length>1).join(",");
   if(accept)input.accept=accept;
   const chosen=node("div","file-chosen","尚未选择文件");
-  input.onchange=()=>{input.classList.toggle("has-file",!!input.files.length);chosen.textContent=[...input.files].map(f=>f.name).join("、")||"尚未选择文件";};
-  const btn=node("button","button primary","导入并等待确认");
+  const feedback=node("div","hint warning");feedback.hidden=true;feedback.setAttribute("role","status");
+  const warn=message=>{feedback.hidden=false;feedback.textContent=message;};
+  input.setAttribute("aria-label",source?"选择 3MF 源工程":"选择要导入的文件");
+  input.onchange=()=>{feedback.hidden=true;input.classList.toggle("has-file",!!input.files.length);chosen.textContent=[...input.files].map(f=>f.name).join("、")||"尚未选择文件";};
+  const btn=node("button","button primary",source?"检查并导入":"导入并等待确认");
   btn.type="button";btn.disabled=!!runningJob();
   btn.onclick=async()=>{
     if(state.busy||runningJob())return;
@@ -996,26 +1208,35 @@ function renderImportForm(container,row,cfg){
        &&files[0].name.toLowerCase().endsWith("."+outputs[0].split(".").pop())){
       files=[new File(files,outputs[0])];
     }
-    if(!files.length){toast("请选择要导入的文件",true);return;}
+    if(!files.length){warn("请先选择文件。");input.focus();return;}
+    if(source&&!input.files[0].name.toLowerCase().endsWith(".3mf")){warn("请选择未切片的 .3mf 工程文件。");return;}
     const names=files.map(f=>f.name);
     const missing=outputs.filter(p=>!names.includes(p));
     if(missing.length){toast("缺少声明的产物："+missing.join("、"),true);return;}
     const extra=names.filter(p=>!outputs.includes(p));
     if(extra.length){toast("只能导入声明的产物："+outputs.join("、"),true);return;}
-    if(!window.confirm("确认把 "+names.join("、")+" 导入为阶段「"+meta(stage).name+"」的产物？导入不会自动批准。"))return;
+    if(!window.confirm(source?"将「"+input.files[0].name+"」导入当前版本？检查通过后可核对源工程。":
+      "确认把 "+names.join("、")+" 导入为阶段「"+meta(stage).name+"」的产物？导入不会自动批准。"))return;
     state.busy=true;btn.disabled=true;
+    feedback.hidden=true;
+    if(source)btn.textContent="正在检查工程…";
     try{
       const form=new FormData();
       form.append("project",state.project);form.append("run",state.session.active_run);form.append("stage",stage);
       files.forEach(f=>form.append("files",f,f.name));
       await api("/api/import",{method:"POST",body:form});
       toast("已导入，等待人工确认："+meta(stage).name);
-      await refreshSession();
-    }catch(e){toast("导入失败："+e.message,true);}
-    finally{state.busy=false;btn.disabled=false;}
+      await refreshSession().catch(()=>warn("文件已导入，请点击刷新查看。"));
+    }catch(e){
+      warn("未能导入："+e.message+(source&&e.status===400?" 请重新选择文件，可继续使用这个版本。":""));
+    }finally{state.busy=false;btn.disabled=false;if(source)btn.textContent="检查并导入";}
   };
   if(stage==="color-plan")renderColorEditor(box,input,btn);
-  box.append(input,chosen,btn);container.append(box);
+  if(colorPlan){
+    const files=add(node("details","paint-extra"),node("summary","","导入已有的方案文件"),input,chosen,btn);
+    box.append(files,feedback);
+  }else box.append(input,chosen,btn,feedback);
+  container.append(box);
 }
 function referenceGrid(items,run){
   const grid=node("div","view-grid");
@@ -1062,7 +1283,7 @@ function renderReferenceIntake(){
   const visible=!!mode||recolor;
   panel.hidden=!visible;
   advanced.hidden=!mode;
-  $("#referenceHeading").textContent=visible?"准备素材":"参考素材";
+  $("#referenceHeading").textContent=recolor?"第 1 步 · 导入模型":visible?"准备素材":"参考素材";
   if(!visible){delete panel.dataset.project;return false;}
 
   const choose=$("#referenceMode"),save=$("#saveReferenceMode"),status=$("#referenceModeStatus");
@@ -1095,7 +1316,7 @@ function renderReferenceIntake(){
     finally{state.busy=false;if(state.referenceSetup===mode)canSave();}
   };
   $("#intakeHint").textContent=recolor?
-    "导入未切片的单网格拓竹 3MF。局部改色可以直接使用已有涂装；按图上色请先上传透明参考图。":
+    "点击「导入 3MF 源工程」创建版本，随后在这里选择文件。支持未切片的拓竹工程：1 个网格、1 个打印实例、2–8 个耗材槽。局部改色可直接使用已有涂装；按图上色请先上传参考图。":
     manual?"已有 GLB 可以直接导入。只有图片时，可以先生成并比较轮廓草模。":
     "先上传当前流程要求的参考图，再确认开始建模。";
   const model=$("#intakeModel"),pictures=$("#intakePictures");
@@ -1104,7 +1325,7 @@ function renderReferenceIntake(){
     prompt:recolor?"创建首个版本以导入未切片的 3MF？":manual?"创建首个版本以导入 GLB？":
       "确认按当前流程创建版本并开始？将使用已准备的素材。"});
   pictures.textContent=recolor?"先上传参考图":manual?"从参考图生成":"上传所需参考图";
-  pictures.onclick=()=>openReferenceInputs(manual);
+  pictures.onclick=()=>openReferenceInputs(manual,!recolor);
   return true;
 }
 function renderReferences(){
@@ -1511,7 +1732,7 @@ async function createRun({start=true,expectedMode,prompt}={}){
       renderDetails(state.session.progress);
       watchJob(result.job.id,result.job);
     }
-    if(!start&&state.session?.active_run===result.run_id)$("#stageDetails").scrollIntoView({block:"start"});
+    if(!start&&!nativeRecolor()&&state.session?.active_run===result.run_id)$("#stageDetails").scrollIntoView({block:"start"});
   }catch(e){
     if(e.status===400)sessionStorage.removeItem(key);
     toast((e.status===400||e.status===409?"未能创建版本：":"创建结果未确认，可重试上次请求：")+e.message,true);
@@ -1524,7 +1745,7 @@ async function changeRun(event){
 }
 $("#refreshButton").onclick=async()=>{try{await refreshProjects();await refreshSession();toast("已刷新");}catch(e){toast(e.message,true);}};
 $("#forkRecolor").onclick=()=>forkRecolor();
-$("#newRunButton").onclick=()=>createRun();
+$("#newRunButton").onclick=()=>createRun({start:!nativeRecolor()});
 $("#runSelect").onchange=changeRun;
 $("#closeDialog").onclick=()=>$("#documentDialog").close();
 document.addEventListener("DOMContentLoaded",()=>{
@@ -1533,8 +1754,11 @@ document.addEventListener("DOMContentLoaded",()=>{
   setInterval(async()=>{
     if(state.busy||state.refreshing||!state.project||!state.token||document.hidden)return;
     const active=document.activeElement;
-    if(active&&active.closest&&active.closest("#stageDetails")&&["INPUT","TEXTAREA","SELECT"].includes(active.tagName))return;
-    if(document.querySelector('dialog[open], #stageDetails input[type="file"].has-file'))return;
+    if(document.querySelector('dialog[open]'))return;
+    // Source and color forms survive unchanged session polls; keep observing
+    // the run while the user is choosing a file or editing a color mapping.
+    if(!$("#stageDetails").dataset.formKey&&((active?.closest("#stageDetails")&&["INPUT","TEXTAREA","SELECT"].includes(active.tagName))||
+      document.querySelector('#stageDetails input[type="file"].has-file')))return;
     state.refreshing=true;
     try{await refreshSession();if(++state.refreshNumber%5===0)await refreshProjects();}
     catch(e){$("#lastUpdated").textContent="更新失败"; }
@@ -1551,7 +1775,15 @@ async function renderRegionReview(container,artifact){
     const plan=state.drafts[key]||await api("/api/artifact?"+params({project,run,path:artifact.path}));
     if(!section.isConnected)return;
     state.drafts[key]=plan;
-    if(plan.schema!=="fdm.recolor.regions.v1")return;
+    if(plan.schema==="fdm.recolor.views.v1"){
+      section.append(node("h3","","按图上色方案"),node("p","","参考图："+(plan.views||[]).map(v=>SIDES[v.direction]||v.direction).join("、")));
+      for(const [slot,color] of Object.entries(plan.palette||{}))section.append(node("p","paint-mapping","参考色 "+color+" → 耗材槽 "+slot));
+      section.append(node("p","muted",plan.unresolved_slot?"无法判断的面使用槽 "+plan.unresolved_slot+"。":"遇到无法判断的面会停止，请核对参考图覆盖范围。"));
+      return;
+    }
+    if(plan.schema!=="fdm.recolor.regions.v1"){
+      section.append(node("p","hint warning","无法预览这种配色方案，请核对本步方案文件。"));return;
+    }
     const url="/api/region-review?"+params({project,run,source:plan.source_sha256,plan:artifact.sha256});
     section.append(node("h3","","局部改色预览"));
     for(const r of plan.regions)section.append(node("p","",r.name+" · "+r.faces.length+" 面 → 槽 "+r.slot));

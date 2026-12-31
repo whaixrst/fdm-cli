@@ -32,3 +32,9 @@
 模型旁的「验收本版」限当前 generate 待审 GLB，核对视窗来源、阶段与摘要，复用阶段详情的人工确认表单，默认不续跑。两个表单都在渲染时捕获项目、版本与 context_id。`web/server.py::approve_stage` 透传给 `core/run_service.py::approve_stage`，工作空间锁内核对对话与活动版本，早于审核文本落盘。旧客户端未提供 context_id 时沿用原审批合同，仍需实际产物和依赖检查。浏览器回归只取消确认，不写入人工审核。
 
 齿轮页按需请求两版 design-evidence，复核来源文件后才对照。workflow.js 的 gearComparison 校验采样计数，带保持架时要求五个间隙值齐全。前端反例见 tests/workflow.test.cjs。机械运动结果是几何采样。
+
+## 模型旁的修改与主操作
+
+`spatial.js` 的 `dock` 和 `close` 复用并归还原参数表单，`editMode` 仅切换可见性。打开模型对比或审核时保留退出入口。项目切换、版本变化、选区提交和轮询后应检查草稿、焦点与视窗是否符合当前上下文。`workflow.js` 的 `bindTaskEmphasis` 从可见按钮中挑选主操作，`preferredAction` 的优先级见 `tests/workflow.test.cjs`。强调样式不改变授权或执行范围。浏览器另验切换项目后表单归位、窄屏工具栏和模型预览。
+
+模型工具栏的入口由 `workflow.js` 中的 `selectionTool` 按模型元数据、冻结生成阶段和设计记录判断。默认浏览。选区、测距和全屏下的操作由 `spatial.js` 的 `install` 和 `update` 管理。`viewer.js` 只对传入 interact 的视窗折叠工具。退出时先归还工具和提示节点，再销毁视窗。实际授权与可执行性仍由后端校验。

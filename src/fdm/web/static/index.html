@@ -163,7 +163,14 @@
               <div id="studioViewport"></div>
               <div id="studioInfo" role="status"></div>
             </div>
-            <div id="studioChat"></div>
+            <aside id="editDock" aria-label="修改模型">
+              <div class="edit-switch" role="group" aria-label="修改方式">
+                <button id="editMessage" type="button" aria-controls="studioChat" aria-pressed="true">描述与选区</button>
+                <button id="editParameters" type="button" aria-controls="parameterPanel" aria-pressed="false">模型参数</button>
+              </div>
+              <div id="studioChat"></div>
+              <div id="parameterPanel" hidden></div>
+            </aside>
           </section>
           <button id="recolorMore" class="button subtle" type="button" aria-controls="projectPanels" aria-expanded="false" hidden>查看制作流程与项目记录</button>
           <div id="projectPanels">
@@ -290,7 +297,8 @@
               <h2>项目对话</h2>
               <p id="dialogueStatus"></p>
               <div id="messages" aria-live="polite"></div>
-              <div id="studioProposal"></div>
+              <p id="editHint" hidden></p>
+              <div id="studioProposal" aria-live="polite"></div>
               <div id="studioAttachment"></div>
               <form id="messageForm">
                 <textarea id="messageText" required maxlength="8000" rows="3" aria-label="补充需求" placeholder="描述修改范围和需要保留的部分"></textarea>

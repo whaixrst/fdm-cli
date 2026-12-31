@@ -163,6 +163,7 @@ function renderHarness(enabled){
   confirm.onclick=()=>{if(boxPlan)request("execute",{plan:boxPlan,confirmed:true});};
   $("#boxExternal").onclick=()=>request("external");
   if(gear)trialProposal=async id=>{
+    studio.editMode(true);
     await request("plan",{params:{trial_id:id}});
     $("#boxStatus").scrollIntoView({block:"center"});
   };

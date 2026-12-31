@@ -253,3 +253,33 @@ test("gear comparisons report measured gaps and refuse incomplete evidence",()=>
   assert.throws(()=>context.gearComparison(record(.34),record(null)),/间隙/);
   assert.throws(()=>context.gearComparison({},record(.34)),/证据/);
 });
+
+test('one suggested action follows review, selection, proposal and parameter editing',()=>{
+  const choose=(flags,...ids)=>context.preferredAction(flags,new Set(ids));
+  assert.equal(choose({},'stage','review','message'),'review');
+  assert.equal(choose({editing:true},'stage','review','message'),'message');
+  assert.equal(choose({editing:true},'proposal','review','message'),'proposal');
+  assert.equal(choose({},'cadCreate','cadPreview','stage'),'cadCreate');
+  assert.equal(choose({},'boxConfirm','boxPlan','review'),'boxConfirm');
+  assert.equal(choose({},'boxExternal','message'),'boxExternal');
+  assert.equal(choose({},'intake','newRun','stage'),'intake');
+  assert.equal(choose({stage:true},'review','stage'),'stage');
+  assert.equal(choose({},'stage','newRun'),'newRun');
+  assert.equal(choose({},'intake','panel'),'panel');
+  assert.equal(choose({editing:true},'panel','message'),'message');
+  assert.equal(choose({},'panel','proposal','review'),'proposal');
+  assert.equal(choose({}),undefined);
+});
+
+test('model toolbar offers only applicable selection tools',()=>{
+  const tools=context.selectionTool;
+  const mesh={kind:'mesh'};
+  assert.equal(tools(mesh,'manual',true),null);
+  assert.equal(tools(mesh,'comfyui',false),null);
+  assert.equal(tools(mesh,'manual',false),'选择区域');
+  assert.equal(tools({kind:'cad'}),'选择内壁');
+  assert.equal(tools({...mesh,parts:['sun']},'manual',true),'零件改色');
+  assert.equal(tools({...mesh,mount:{}},'manual',false),'选择孔壁');
+  assert.equal(tools({kind:'paint'}),'选择改色区域');
+  assert.equal(tools({...mesh,colors:['#112233']}),'选择改色区域');
+});

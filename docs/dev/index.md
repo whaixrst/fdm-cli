@@ -97,6 +97,8 @@
 | [GLB 缓存与预览](domains/web.md) | `web/preview.py::glb_views` | `tests/test_web_preview.py::test_changed_source_does_not_populate_old_preview_cache` |
 | [日志、冲突与重试指标](module-map.md) | `core/metrics.py::summarize` | `tests/test_metrics.py::test_conflict_failure_and_retry` |
 
+[模型旁修改与主操作](domains/web.md) 查 `web/static/spatial.js` 的 `dock` 与 `web/static/workflow.js` 的 `preferredAction`，回归运行 `node --test tests/workflow.test.cjs`。
+
 ## 找不到任务时
 
 - 按概念查[术语](glossary.md)、[模块地图](module-map.md)和[决策背景](decisions/0001-run-consistency.md)。按命令、类或用例名局部搜索[生成表](generated/code.md)，例如 `rg -n 'fdm repair|submit_repaired_source' docs/dev/generated/code.md`。

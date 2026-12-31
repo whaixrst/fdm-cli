@@ -478,7 +478,10 @@ $("#messageForm").onsubmit=async event=>{
     input.dataset.context="";
     await refreshSession().catch(()=>toast("已记录，请刷新对话。"));
     if(selection&&state.dialogue?.pending_id===payload.request_id){
-      if(state.dialogue.messages.at(-1)?.selection?.parts)$("#gearPaint").scrollIntoView({block:"center"});
+      if(state.dialogue.messages.at(-1)?.selection?.parts){
+        studio.editMode(true);
+        $("#gearPaint").scrollIntoView({block:"center"});
+      }
       else await studio.preview();
     }
   }catch(e){
@@ -1749,6 +1752,7 @@ $("#newRunButton").onclick=()=>createRun({start:!nativeRecolor()});
 $("#runSelect").onchange=changeRun;
 $("#closeDialog").onclick=()=>$("#documentDialog").close();
 document.addEventListener("DOMContentLoaded",()=>{
+  bindTaskEmphasis();
   bindWorkflow();
   init();
   setInterval(async()=>{

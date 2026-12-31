@@ -67,6 +67,9 @@
       ["right", "右侧", [1, 0, 0]],
       ["home", "复位", [0.38, 0.28, 1]],
     ];
+    if (config.interact) {
+      viewDefs.splice(4, 0, ["top", "俯视", [0, 1, 0.0001]], ["bottom", "仰视", [0, -1, 0.0001]]);
+    }
     const viewButtonsByKey = {};
     for (const [key, label, direction] of viewDefs) {
       const button = make("button", "viewer-button", label);
@@ -83,6 +86,7 @@
     wireButton.onclick = () => {
       const enabled = !wireButton.classList.contains("active");
       wireButton.classList.toggle("active", enabled);
+      wireButton.setAttribute("aria-pressed", String(enabled));
       for (const material of materials) material.wireframe = enabled;
     };
     const fullscreenButton = make("button", "viewer-button", "全屏");
@@ -109,7 +113,42 @@
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
       }, "image/png");
     };
-    actionButtons.append(wireButton, fullscreenButton, screenshotButton);
+    // Only the design workspace owns editing controls. Leave report viewers alone.
+    const tools = make("div", "viewer-button-row");
+    if (config.interact) {
+      const disclosure = (label, panel) => {
+        const trigger = make("button", "viewer-button", label);
+        trigger.type = "button";
+        const expand = open => {
+          panel.hidden = !open;
+          trigger.setAttribute("aria-expanded", String(open));
+        };
+        expand(false);
+        trigger.onclick = () => {
+          const open = panel.hidden;
+          collapse();
+          expand(open);
+        };
+        return {trigger, close: () => expand(false)};
+      };
+      const views = disclosure("视角", viewButtons);
+      const extra = disclosure("更多", actionButtons);
+      function collapse() { views.close(); extra.close(); }
+      actionButtons.append(wireButton, screenshotButton);
+      toolbar.replaceChildren(tools, views.trigger, fullscreenButton, extra.trigger, viewButtons, actionButtons);
+      toolbar.classList.add("model-toolbar");
+      toolbar.addEventListener("click", event => {
+        if (event.target.closest("button") && !event.target.hasAttribute("aria-expanded")) collapse();
+      });
+      toolbar.addEventListener("keydown", event => {
+        if (event.key !== "Escape") return;
+        if (!viewButtons.hidden) views.trigger.focus();
+        if (!actionButtons.hidden) extra.trigger.focus();
+        collapse();
+      });
+    } else {
+      actionButtons.append(wireButton, fullscreenButton, screenshotButton);
+    }
 
     function setLoading(text, percent) {
       loadingText.textContent = text;
@@ -488,7 +527,7 @@
         if (disposed || abort.signal.aborted) return;
         setupSceneGraph();
         if (config.picker) installPicker(config.picker);
-        if (config.interact) config.interact({group:groups[0].group,canvas,stage,camera,renderer,controls,scene,THREE:lib.THREE});
+        if (config.interact) config.interact({tools,toolbar,group:groups[0].group,canvas,stage,camera,renderer,controls,scene,THREE:lib.THREE});
         running = true;
         renderFrame();
       } catch (error) {

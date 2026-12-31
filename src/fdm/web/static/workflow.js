@@ -410,3 +410,67 @@ function gearComparison(previous,current){
     " · 目标间隙 "+a.gap+" → "+b.gap+" mm · 干涉次数 / 采样数 "+a.collisions+"/"+a.samples+
     " → "+b.collisions+"/"+b.samples+" · 间隙不足 "+a.under+" → "+b.under+" 次。仅反映各版采样。";
 }
+
+// Visual emphasis only. Execution and approval stay with the original controls.
+function preferredAction({editing,stage},available){
+  const order=["proposal","local",stage&&"stage","cadCreate","cadPreview","boxConfirm","gear","boxPlan",
+    "boxExternal",editing&&"message","panel","intake","review","newRun","stage","message"];
+  return order.find(id=>id&&available.has(id));
+}
+
+function bindTaskEmphasis(){
+  const root=$("#dashboard");
+  const targets={
+    proposal:"#studioProposal .primary",
+    cadCreate:"#cadCreate",cadPreview:"#cadPreview",boxConfirm:"#boxConfirm",
+    gear:"#gearApply",boxPlan:"#boxPlan button[type=submit]",boxExternal:"#boxExternal",
+    intake:"#intakeModel",message:"#messageForm button",review:"#studioPlan .primary",
+    stage:"#stageInspector .primary",newRun:"#newRunButton"
+  };
+  const first=selector=>Array.from(root.querySelectorAll(selector)).find(el=>
+    !el.disabled&&el.getClientRects().length);
+  let queued=false,previous;
+  function sync(){
+    queued=false;
+    const active=document.activeElement;
+    const local=active?.closest("#delivery,#assemblyPanel,#candidatePanel,#messages");
+    const actions=new Map();
+    for(const [id,selector] of Object.entries(targets)){
+      const element=first(selector);
+      if(element)actions.set(id,element);
+    }
+    const localAction=local&&first("#"+local.id+" .primary");
+    if(localAction)actions.set("local",localAction);
+    const panel=first("#delivery .primary,#candidatePanel[open] .primary,#assemblyPanel[open] .primary");
+    if(panel)actions.set("panel",panel);
+    const editingModel=!!$("#messageText").value.trim()||!!$("#studioAttachment").childElementCount||active===$("#messageText");
+    if(state.session?.active_run)actions.delete("newRun");
+    const id=preferredAction({
+      editing:editingModel,
+      stage:!!active?.closest("#stageInspector")||!!state.selectedStage&&!active?.closest("#studio")
+    },actions);
+    const selected=actions.get(id);
+    if(previous===selected)return;
+    previous?.removeAttribute("data-main-action");
+    selected?.setAttribute("data-main-action","");
+    previous=selected;
+  }
+  function schedule(){
+    if(!queued){queued=true;requestAnimationFrame(sync);}
+  }
+  // Preview, evidence and plan forms also arrive outside renderDashboard.
+  new MutationObserver(schedule).observe(root,{subtree:true,childList:true,attributes:true,
+    attributeFilter:["hidden","disabled","open","class"]});
+  for(const event of ["focusin","focusout","input"])root.addEventListener(event,schedule);
+  schedule();
+}
+
+// Match the source types accepted by core/spatial.py and the gear planner.
+function selectionTool(meta,generator,agentDesign){
+  if(meta.kind==="cad")return "选择内壁";
+  if(meta.parts)return "零件改色";
+  if(meta.mount)return "选择孔壁";
+  if(meta.kind==="paint"||meta.colors)return "选择改色区域";
+  if(meta.kind==="mesh"&&generator==="manual"&&!agentDesign)return "选择区域";
+  return null;
+}

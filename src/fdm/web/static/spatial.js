@@ -12,10 +12,35 @@ const studio = (() => {
   const bytes=encoded=>Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
   const sorted=faces=>Array.from(faces).sort((a,b)=>a-b);
   const binding=()=>JSON.stringify(state.dialogue?.binding);
+  // Keep the original forms and their event handlers alive across tab changes.
+  function editMode(parameters){
+    const active=parameters&&!$("#editParameters").hidden&&!$("#editParameters").disabled;
+    $("#parameterPanel").hidden=!active;
+    $("#studioChat").hidden=active;
+    $("#editMessage").setAttribute("aria-pressed",String(!active));
+    $("#editParameters").setAttribute("aria-pressed",String(active));
+  }
+  function dock(){
+    const kind=state.dialogue.text_kind;
+    const cad=kind==="engineering",design=["planetary","organizer","mechanical"].includes(kind);
+    placeTaskControl("cadNotice",cad?$("#parameterPanel"):null);
+    placeTaskControl("harness",design?$("#parameterPanel"):null);
+    $("#editParameters").hidden=!(cad||design);
+    $("#editParameters").textContent=kind==="mechanical"?"装配计划":cad?"核对尺寸":kind==="organizer"?"尺寸与分格":"齿轮参数";
+    $("#editMessage").onclick=()=>editMode(false);
+    $("#editParameters").onclick=()=>{
+      editMode(true);
+      if(kind==="organizer"||kind==="planetary")$("#boxPlan details").open=true;
+    };
+    $("#studioChat").append($(".dialogue"));
+    editMode(false);
+  }
   function close(){
     const old=current;
     if(!old)return;
     current=null;
+    placeTaskControl("studioTools",null);
+    placeTaskControl("studioInfo",null);
     old?.original?.dispose();
     old?.controller?.dispose();
     if(old?.url)URL.revokeObjectURL(old.url);
@@ -23,6 +48,9 @@ const studio = (() => {
     delete $("#studioPlan").dataset.key;
     $("#studio").hidden=true;
     $("#studioDesign").hidden=true;
+    for(const id of ["cadNotice","harness"])placeTaskControl(id,null);
+    $("#editHint").hidden=true;
+    $("#studioChat").classList.remove("reviewing");
     $(".work-grid").append($(".dialogue"));
     $("#messageText").placeholder="描述修改范围和需要保留的部分";
     $("#messageForm button").textContent="记录需求";
@@ -51,9 +79,11 @@ const studio = (() => {
     const key=JSON.stringify([state.directoryKey,state.project,run,source.sha256]);
     if(current?.key!==key){
       close();
-      const s=current={key,run,project:state.project,faces:new Set(),protected:new Set(),undo:[],mode:"point",binding:binding()};
+      const s=current={key,run,project:state.project,faces:new Set(),protected:new Set(),undo:[],mode:"orbit",binding:binding()};
+      $("#editParameters").disabled=false;
+      $("#editMessage").textContent="描述与选区";
       $("#studio").hidden=false;
-      $("#studioChat").append($(".dialogue"));
+      dock();
       $("#studioInfo").textContent="正在准备可选模型…";
       load(s).catch(e=>{if(s===current)$("#studioInfo").textContent=e.message;});
     }else if(current.ready){
@@ -131,9 +161,18 @@ const studio = (() => {
     panel.append(node("strong","",[mountedSize(current),text].filter(Boolean).join(" ｜ ")));
     if(review&&next.stage==="generate"&&current.meta?.path==="generate/source.glb"){
       panel.append(button("验收本版",()=>openReview(current,rows.find(r=>r.id===next.stage)),"button primary"));
+    }else if(state.focus&&!guidedPaint()){
+      panel.append(button("查看当前步骤",()=>{
+        showStep(state.focus);
+        const inspector=$("#stageInspector");
+        inspector.tabIndex=-1;
+        inspector.focus({preventScroll:true});
+        inspector.scrollIntoView({block:"start"});
+      },"button primary"));
     }
     if(edit)panel.append(button("回到上版",()=>selectExistingRun(edit.parent)));
     panel.append(record);
+    if(!current.selectionLabel)return;
     const help=node("details");
     help.append(node("summary","","如何指导修改"));
     help.append(node("p","","先圈选需保留的部分，点击「设为保护区」，再选择要修改的区域。蓝色为保护区，橙色为修改区。"));
@@ -152,6 +191,7 @@ const studio = (() => {
     if(!artifact||artifact.sha256!==s.meta.source||artifact.valid===false||s.binding!==binding()||
       state.session.active_run!==s.run||state.focus!==row.id||row.status!=="awaiting_review")
       return toast("版本或模型已变化，请刷新后核对",true);
+    editMode(false);
     const box=clear($("#studioProposal"));
     s.proposal={review:true};s.token=state.dialogue.context_id;update(s);
     add(box,node("strong","","模型验收 · "+s.run.slice(-8)),node("p","hint","交互视图用于定位，材质与纹理请同时查看原文件。"));
@@ -175,7 +215,9 @@ const studio = (() => {
     if(s!==current)return;
     const raw=bytes(result.glb);
     delete result.glb;
-    s.meta=result;showPlan();
+    s.meta=result;
+    s.selectionLabel=selectionTool(result,stageConfig("generate")?.kind,state.session.agent_design);
+    showPlan();
     await ensureViewerLib();
     if(s!==current)return;
     s.url=URL.createObjectURL(new Blob([raw],{type:"model/gltf-binary"}));
@@ -206,16 +248,34 @@ const studio = (() => {
     mesh.add(guard);s.guard=guard;
     const bar=$("#studioTools");
     const cad=s.meta.kind==="cad";
-    const modes={orbit:"浏览",point:cad?"选特征":"点选",box:"框选",brush:"画笔",lasso:"套索",measure:"测距"};
+    placeTaskControl("studioTools",env.toolbar);
+    placeTaskControl("studioInfo",env.toolbar.parentElement);
+    const useMode=mode=>{
+      s.mode=mode;
+      s.first=null;
+      update(s);
+    };
+    s.pick=button(s.selectionLabel||"",()=>useMode(["orbit","measure"].includes(s.mode)?"point":"orbit"));
+    s.pick.setAttribute("aria-controls","studioTools");
+    if(s.selectionLabel)env.tools.append(s.pick);
+    s.measure=button("测距",()=>useMode(s.mode==="measure"?"orbit":"measure"));
+    env.tools.append(s.measure);
+    const shortcuts=cad||s.meta.part_ranges||s.meta.hole_faces;
+    const methods=shortcuts?node("div","selection-methods"):bar;
+    const modes={point:cad?"选特征":"点选",box:"框选",brush:"画笔",lasso:"套索"};
+    const descriptions={point:cad?"点击模型上的特征":"点击一个三角面",box:"拖出矩形，选择当前看得见的面",
+      brush:"按住拖动，刷选可见面",lasso:"沿轮廓圈选可见面"};
     for(const [key,name] of Object.entries(modes)){
-      const b=button(name,()=>{s.mode=key;s.first=null;update(s);});
-      b.dataset.mode=key;bar.append(b);
+      const b=button(name,()=>useMode(key));
+      b.dataset.mode=key;b.title=descriptions[key];methods.append(b);
     }
     if(!cad){
-      const minus=button("减选",()=>{s.minus=!s.minus;minus.classList.toggle("chosen",s.minus);});
-      bar.append(minus);
-      if(s.meta.kind!=="cad"){
-        const expand=button(s.meta.colors?"同色扩选":"连通零件",()=>{s.expand=!s.expand;expand.classList.toggle("chosen",s.expand);});
+      s.minusButton=button("减选",()=>{s.minus=!s.minus;s.minusButton.setAttribute("aria-pressed",String(s.minus));});
+      s.minusButton.title="开启后从已有选区中移除选中的面";
+      methods.append(s.minusButton);
+      if(!s.meta.parts&&!s.meta.mount){
+        const expand=button(s.meta.colors?"同色扩选":"连通零件",()=>{s.expand=!s.expand;expand.setAttribute("aria-pressed",String(s.expand));useMode("point");});
+        expand.title="开启后，点选会扩展到相连的"+(s.meta.colors?"同色面":"整个零件");
         bar.append(expand);
       }
     }
@@ -236,8 +296,17 @@ const studio = (() => {
       if(!s.faces.size||state.busy)return;
       remember(s);reset(s);s.protected=new Set([...s.protected,...s.faces]);s.faces=new Set();update(s);
     });
-    bar.append(s.lock,button("撤销",()=>{if(!state.busy&&s.undo.length){Object.assign(s,s.undo.pop());reset(s);update(s);}}),
-      button("清空",()=>select(s,[],true)));
+    s.undoButton=button("撤销选区",()=>{if(!state.busy&&s.undo.length){Object.assign(s,s.undo.pop());reset(s);update(s);}});
+    s.clearButton=button("清空选区",()=>select(s,[],true));
+    s.modify=button("修改这里",async()=>{
+      if(document.fullscreenElement)await document.exitFullscreen();
+      if(current!==s)return;
+      editMode(false);
+      $("#messageText").focus();
+    });
+    s.undoButton.title="还原上一次选区或保护区，不改变已保存的模型";
+    s.clearButton.title="清空橙色选区，保留蓝色保护区";
+    s.lock.title="保护选中的面，再选择要修改的范围";
     if(cad){
       for(const f of s.meta.features.filter(x=>x.parameter)){
         bar.append(button(f.label,()=>{select(s,range(f),true);focus(s);}));
@@ -258,6 +327,17 @@ const studio = (() => {
       for(const f of s.meta.part_ranges)bar.append(button(gearName(f.name),()=>select(s,range(f),true)));
       s.controller.setView([.25,1,.62]);
     }
+    if(shortcuts){
+      methods.hidden=true;
+      const more=button("更多选法",()=>{
+        methods.hidden=!methods.hidden;
+        more.setAttribute("aria-expanded",String(!methods.hidden));
+        if(methods.hidden)useMode("point");
+      });
+      more.setAttribute("aria-expanded","false");
+      bar.append(more,methods);
+    }
+    bar.append(s.undoButton);
     const edit=state.session.spatial_edit;
     if(edit?.verified){
       s.compareParent=button("对比上版",async()=>{
@@ -266,6 +346,7 @@ const studio = (() => {
           const parent=await api("/api/spatial-model?"+params({project:s.project,run:edit.parent}));
           if(current!==s||s.generation!==gen||s.proposal)return;
           if(parent.source!==edit.source)throw new Error("上版产物已经变化");
+          editMode(false);
           const area=clear($("#studioProposal"));
           s.candidate=bytes(parent.glb);s.proposal={};s.token=state.dialogue.context_id;
           if(edit.topology_changed||parent.count!==s.meta.count){
@@ -279,10 +360,8 @@ const studio = (() => {
             button("差异",()=>compare(s,"diff")),button("退出对比",()=>{reset(s);update(s);}));
         }catch(e){toast(e.message,true);}
       });
-      bar.append(s.compareParent);
+      env.tools.append(s.compareParent);
     }
-    $("#messageText").placeholder=s.meta.mount?"选孔壁，例如「孔距改为80毫米」":s.meta.colors?"圈选后选择色块或输入改色要求":s.meta.parts?"选择零件后，输入改色要求":{cad:"选中内壁后，输入「直径增加0.3毫米」",
-      mesh:"圈选后，输入「这里平滑一点」或「这里沿法线外移1%」",paint:"圈选后，输入「这里改成蓝色」"}[s.meta.kind];
     const ink=node("canvas","studio-ink");stage.append(ink);
     const pen=ink.getContext("2d",{willReadFrequently:true});
     let points=[],pointer=null;
@@ -395,18 +474,31 @@ const studio = (() => {
   }
   function select(s,faces,replace=false,restore=null){
     if(state.busy||current!==s)return;
+    editMode(false);
     reset(s);
     remember(s);
     if(restore)s.protected=new Set(restore);
     const next=new Set(replace?[]:s.faces);
     for(const i of faces)if(!replace&&s.minus)next.delete(i);else next.add(i);
-    s.faces=next;update(s);
+    s.faces=next;
+    update(s);
   }
   function update(s){
     s.generation=(s.generation||0)+1;
     if(s.compareParent)s.compareParent.disabled=!!s.proposal;
-    for(const b of $("#studioTools").querySelectorAll("[data-mode]"))b.classList.toggle("chosen",b.dataset.mode===s.mode);
-    s.lock.disabled=!s.faces.size||!!s.proposal;
+    const picking=!!s.selectionLabel&&!s.proposal&&s.mode!=="orbit"&&s.mode!=="measure";
+    $("#studioTools").hidden=!picking;
+    s.pick.setAttribute("aria-expanded",String(picking));
+    s.pick.title=picking?"收起选区工具，恢复拖动浏览":"展开工具，指定要修改的范围";
+    s.pick.hidden=s.measure.hidden=!!s.proposal;
+    s.measure.setAttribute("aria-pressed",String(s.mode==="measure"));
+    for(const b of $("#studioTools").querySelectorAll("[data-mode]"))b.setAttribute("aria-pressed",String(b.dataset.mode===s.mode));
+    s.undoButton.hidden=!s.undo.length;
+    if(s.minusButton){
+      if(!s.faces.size)s.minus=false;
+      s.minusButton.hidden=!s.faces.size;
+      s.minusButton.setAttribute("aria-pressed",String(!!s.minus));
+    }
     const guards=[];
     for(const i of s.protected)guards.push(3*i,3*i+1,3*i+2);
     s.guard.geometry.setAttribute("position",s.original.attributes.position);
@@ -417,19 +509,67 @@ const studio = (() => {
     s.overlay.geometry.setIndex(indices);
     s.overlay.visible=!!indices.length&&!s.proposal;
     const box=clear($("#studioAttachment")),info=clear($("#studioInfo"));
-    $("#messageForm button").textContent=s.faces.size?"发送选区与需求":"记录需求";
+    const hint=$("#editHint"),selected=s.faces.size>0;
+    // The active comparison and its exit/confirmation controls must stay together.
+    if(s.proposal)editMode(false);
+    $("#editParameters").disabled=!!s.proposal;
+    $("#studioChat").classList.toggle("reviewing",!!s.proposal);
+    hint.hidden=!!s.proposal;
+    hint.textContent=!s.selectionLabel?($("#editParameters").hidden?"记录需求后请通过原建模流程调整。":"修改设计请打开「"+$("#editParameters").textContent+"」，重新核对计划。"):
+      selected?(s.meta.parts?"发送后在「齿轮参数」中选择零件颜色。":"橙色为修改区，蓝色为保护区。发送后先预览，确认后才创建版本。"):
+      "直接输入可记录需求。要修改局部，请先点击「"+s.selectionLabel+"」。";
+    $("#editMessage").textContent=selected?"已选 "+s.faces.size+" 面":s.selectionLabel?"描述与选区":"项目对话";
+    $("#messageText").placeholder=!selected?"描述想修改的内容或需要保留的细节":s.meta.mount?"例如，孔距改为80毫米":
+      s.meta.kind==="cad"?"例如，直径增加0.3毫米":s.meta.parts?"描述零件配色要求":
+      s.meta.colors?"选择色块，或输入目标耗材槽":state.session.agent_design?"描述修改要求，重新规划后核对":"例如，这里平滑一点";
+    $("#messageForm button").textContent=selected?(s.meta.parts?"发送并选择颜色":"发送并预览修改"):"记录需求";
     if(s.protected.size)box.append(button("蓝色保护区 · "+s.protected.size+" 面 ×",()=>{
       if(state.busy)return;
       remember(s);reset(s);s.protected=new Set();update(s);
     },"studio-chip studio-guard"));
-    if(!s.faces.size){info.textContent=s.protected.size?"已锁定 "+s.protected.size+" 面，请选择要修改的区域":s.meta.kind==="cad"?"参数化交互预览 · 点击内壁修改孔径，拖动旋转":"点选或圈选模型 · 拖动旋转，滚轮缩放";return;}
+    if(s.mode==="measure"&&!s.proposal){
+      info.textContent="依次点击两个点，测量直线距离。再次点击测距退出。";
+    }else if(!s.faces.size&&!picking){
+      info.textContent="拖动旋转，滚轮缩放，双击复位";
+    }else if(!s.faces.size){
+      info.textContent=s.protected.size?"已锁定 "+s.protected.size+" 面，请选择要修改的区域":
+        s.meta.kind==="cad"?"选择 A 或 B 端内壁，修改内径":
+        s.meta.parts?"点击零件或选择名称，改色作用于整个零件":
+        "点选或圈选模型，再次点击「"+s.selectionLabel+"」返回浏览";
+    }
+    if(!s.faces.size)return;
     const f=s.meta.features&&feature(s,s.faces.values().next().value);
-    const label=s.meta.part_ranges?"已选 "+s.meta.part_ranges.filter(p=>Array.from(s.faces).some(i=>i>=p.start&&i<p.start+p.count)).map(p=>gearName(p.name)).join("、"):f?f.label+(f.parameter?" · Ø "+s.meta.parameters[f.parameter]+" mm":""):
+    const faces=s.meta.part_ranges?Array.from(s.faces):null;
+    const parts=s.meta.part_ranges?.filter(p=>faces.some(i=>i>=p.start&&i<p.start+p.count)).map(p=>gearName(p.name));
+    if(parts)$("#editMessage").textContent=parts.length===1?parts[0]:"已选 "+parts.length+" 个零件";
+    else if(f)$("#editMessage").textContent=f.label;
+    const label=parts?"已选 "+parts.join("、"):f?f.label+(f.parameter?" · Ø "+s.meta.parameters[f.parameter]+" mm":""):
       "已选 "+s.faces.size+" 面 · 未选 "+(s.meta.count-s.faces.size)+" 面";
-    info.append(node("span","",label),button("定位",()=>focus(s)));
+    if(s.mode!=="measure"){
+      info.append(node("span","",label),button("定位",()=>focus(s)));
+      if(!s.proposal)info.append(s.modify,s.lock,s.clearButton);
+    }
     box.append(button("◎ "+label+"  ×",()=>select(s,[],true),"studio-chip"));
+    if(s.proposal)return;
+    const fill=text=>{
+      const input=$("#messageText");
+      if(input.readOnly||state.busy)return;
+      if(input.value.trim()&&input.value!==text&&!window.confirm("替换尚未发送的内容？"))return;
+      input.dataset.context=state.dialogue.context_id;
+      input.value=text;
+      input.focus();
+      const value=text.match(/[0-9.]+/);
+      if(value)input.setSelectionRange(value.index,value.index+value[0].length);
+    };
+    const examples=s.meta.kind==="cad"&&f?.parameter?["直径增加0.3毫米","直径减小0.3毫米"]:
+      s.meta.kind==="mesh"&&!s.meta.colors&&!s.meta.parts&&!s.meta.mount&&!state.session.agent_design?
+        ["这里平滑一点","沿法线外移1%","沿法线内移1%"]:[];
+    for(const text of examples){
+      const example=button(text,()=>fill(text));
+      example.title="填入示例，可修改后发送";box.append(example);
+    }
     for(const [index,color] of (s.meta.colors||[]).entries()){
-      const b=button(color,()=>{$("#messageText").dataset.context=state.dialogue.context_id;$("#messageText").value="这里改为槽 "+(index+1);$("#messageText").focus();},"studio-swatch");
+      const b=button(color,()=>fill("这里改为槽 "+(index+1)),"studio-swatch");
       b.style.backgroundColor=color;b.title="槽 "+(index+1)+" · "+color;box.append(b);
     }
   }
@@ -447,11 +587,12 @@ const studio = (() => {
       const normal=new THREE.Vector3().fromBufferAttribute(p,i+1).sub(a).cross(v.fromBufferAttribute(p,i+2).sub(a));
       if(normal.lengthSq())dir.copy(normal.normalize());
     }
-    camera.position.copy(center).addScaledVector(dir,Math.max(controls.minDistance,box.getSize(v).length()*1.65));
+    camera.position.copy(center).addScaledVector(dir,Math.max(controls.minDistance,box.getSize(v).length()*(s.meta.kind==="cad"?1.95:1.65)));
     controls.target.copy(center);controls.update();
   }
   function attachment(){
     const s=current;
+    if(!s?.selectionLabel)return undefined;
     if(s?.protected.size&&!s.faces.size){toast("请先选择修改范围，或解除保护再单独发送文字",true);return false;}
     if(!s?.ready||!s.faces.size)return undefined;
     if(s.proposal){toast("请先取消修改预览或退出对比，再提交新消息",true);return false;}
@@ -478,7 +619,7 @@ const studio = (() => {
         const s=current,project=state.project;
         const selection=await api("/api/selection?"+params({project,id:row.selection_id}));
         if(s!==current||state.project!==project)return;
-        if(s?.ready&&selection.model===s.meta.id&&row.binding.run_id===s.run){
+        if(s?.ready&&s.selectionLabel&&selection.model===s.meta.id&&row.binding.run_id===s.run){
           select(s,selection.faces,true,selection.protected||[]);focus(s);
           $("#studio").scrollIntoView({block:"nearest"});
         }else await historical(row,selection);
@@ -597,6 +738,7 @@ const studio = (() => {
     if(!s?.ready)return;
     reset(s);update(s);
     const generation=s.generation;
+    editMode(false);
     const area=clear($("#studioProposal"));
     const latest=state.dialogue.messages.at(-1);
     const row=latest?.role==="agent"?state.dialogue.messages.find(m=>m.id===latest.reply_to):latest;
@@ -646,9 +788,9 @@ const studio = (() => {
     }catch(e){
       if(current===s&&s.generation===generation&&state.dialogue?.context_id===token){
         logAttempt(s,"预览已停止 · "+e.message);
-        reset(s);area.append(node("p","hint","预览已停止 · "+e.message),button("调整要求",()=>revise(s,row)));
+        reset(s);update(s);area.append(node("p","hint","预览已停止 · "+e.message),button("调整要求",()=>revise(s,row)));
       }
     }
   }
-  return {refresh,close,attachment,attachLink,preview};
+  return {refresh,close,attachment,attachLink,preview,editMode};
 })();

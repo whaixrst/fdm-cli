@@ -458,3 +458,90 @@ main{max-width:1680px;margin:0 auto;padding:33px 36px 60px}
 #delivery .support-access{margin:10px 0;padding:10px 12px;background:#f2f6fa;border-radius:6px;font-size:13px}
 #delivery .support-access p{margin:5px 0 0}
 #delivery .support-access.delivery-risk{background:#fff7e9}
+
+/* Model workspace. Keep secondary operations reachable without competing
+   with the current task. Selection state is independent of action priority. */
+#dashboard .button.primary:not([data-main-action]){
+  background:white;color:#315670;border-color:#cfdee8
+}
+#dashboard .button.primary:not([data-main-action]):hover{background:#edf4f9}
+#dashboard .button[data-main-action]{background:#106b68;color:white;border-color:#106b68}
+#dashboard .button[data-main-action]:hover{background:#095754}
+#dashboard .button:focus-visible,.edit-switch button:focus-visible{outline:3px solid #4895c9;outline-offset:2px}
+#dashboard:has(#studio:not([hidden])) .project-heading h1{font-size:23px;margin:0 0 3px}
+#studio:not([hidden]){gap:14px;margin:12px 0 24px}
+#editDock{min-width:0;align-self:start;background:white;border:1px solid #dbe5ef;border-radius:15px;overflow:hidden}
+.edit-switch{display:flex;padding:6px;background:#edf3f7;gap:6px}
+.edit-switch button{flex:1;padding:9px 4px;border:none;background:none;border-radius:9px;color:#486075;font-weight:600;font-size:13px}
+.edit-switch [aria-pressed=true]{background:white;color:#11615e;box-shadow:0 1px 4px #213e5617}
+#editDock [hidden]{display:none}
+#editDock .details-card{margin:0;border:0;box-shadow:none;border-radius:0}
+#studioChat .dialogue{padding:14px;max-height:calc(54vh + 140px)}
+#studioChat h2{font-size:15px}
+#studioChat #messages{min-height:0;flex:0 0 auto;max-height:150px}
+#studioChat #messages:empty{display:none}
+#editHint{font-size:12px;margin:8px 0;color:#45637a}
+#studioChat #messageForm button{width:100%;padding:10px}
+#studioChat:has(#studioProposal:not(:empty)) #messages{max-height:76px}
+#studioChat:has(#studioProposal:not(:empty)) #editHint{display:none}
+#parameterPanel{max-height:calc(54vh + 140px);overflow:auto;overflow-wrap:anywhere}
+#parameterPanel .box-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#parameterPanel .box-fields input,#parameterPanel select{width:100%;min-width:0}
+#parameterPanel .section-heading{display:block}
+#parameterPanel h2{font-size:16px}
+#parameterPanel .action-row{flex-wrap:wrap}
+#editDock .button{white-space:normal;max-width:100%}
+#studioTools{background:#fafcfd;border-bottom:1px solid #e3eaf0}
+#studioInfo{background:#fafcfd}
+@media(min-width:961px){
+  .app-shell:has(#studio:not([hidden])){grid-template-columns:208px minmax(0,1fr)}
+  .main-column:has(#studio:not([hidden])) main{padding:16px 20px}
+  .main-column:has(#studio:not([hidden])) .topbar{min-height:48px;padding:8px 20px}
+  #studio:not([hidden]){grid-template-columns:minmax(0,1fr) clamp(290px,24vw,390px)}
+  #studioViewport .viewer-stage{height:clamp(360px,54vh,760px)}
+}
+@media(max-width:960px){
+  #studioViewport .viewer-stage{height:clamp(255px,42vh,480px)}
+  #studioChat .dialogue,#parameterPanel{max-height:none}
+}
+#dashboard #draftList [aria-pressed=true]{background:#e0f4f2;color:#165e60;border-color:#84bfb9}
+#studioViewport .viewer-button.active{background:#e3edf6;color:#204d6a;border-color:#9ab6cc}
+#studio:has(#editParameters[hidden]) .edit-switch{display:none}
+#dashboard:has(#studio:not([hidden])) #domainGuide{display:none}
+@media(max-width:780px){
+  .app-shell:has(#studio:not([hidden])) .brand{display:none}
+  .main-column:has(#studio:not([hidden])) main{padding:12px}
+  .main-column:has(#studio:not([hidden])) .topbar{padding:8px 12px;min-height:0}
+  .main-column:has(#studio:not([hidden])) .breadcrumb :is(.crumb-separator,#projectBreadcrumb){display:none}
+  #dashboard:has(#studio:not([hidden])) .project-heading{gap:8px}
+  #dashboard:has(#studio:not([hidden])) .project-actions{gap:6px;align-items:center}
+  #dashboard:has(#studio:not([hidden])) .project-actions .button{font-size:12px;padding:7px}
+  #dashboard:has(#studio:not([hidden])) .field-run{width:100%;flex-direction:row;align-items:center}
+  #dashboard:has(#studio:not([hidden])) #runSelect{min-width:0;flex:1;padding:6px}
+  #studioPlan{padding:8px 10px;align-items:center}
+  #studioPlan strong{flex-basis:60%}
+}
+/* End comparison via its own controls before starting a second edit. */
+#studioChat.reviewing :is(#dialogueStatus,#messageForm,#studioAttachment,#askLocal),
+#studioChat.reviewing .dialogue>details{display:none}
+#studioChat.reviewing #messages{margin-top:10px;max-height:115px}
+#studioChat .studio-views .chosen{background:#d8ecec;color:#205e62;border-color:#70aaa8}
+
+/* One row of model controls. Extra tools expand inside the fullscreen shell. */
+#studioViewport .model-toolbar{justify-content:flex-start;flex-wrap:wrap;overflow:visible;gap:6px;padding:9px}
+#studioViewport .model-toolbar [hidden],#studioTools[hidden],#studioTools:empty{display:none}
+.model-toolbar>.viewer-button-row:first-child{margin-right:auto;min-width:0}
+#studioViewport .model-toolbar>.viewer-button-row:not(:first-child),#studioTools{
+  flex:1 0 100%;flex-wrap:wrap;min-width:0;padding:8px 0 0;border:0;border-top:1px solid #dce6ec
+}
+#studioViewport .model-toolbar :is(.button,.viewer-button){font-size:12px;padding:7px 9px;border-radius:8px}
+#studioViewport .model-toolbar [aria-expanded]::after{content:"";display:inline-block;margin:0 0 2px 5px;border:4px solid transparent;border-bottom:none;border-top-color:currentColor}
+#studioViewport .model-toolbar [aria-expanded=true]::after{transform:rotate(180deg)}
+#studioViewport .model-toolbar :is([aria-expanded=true],[aria-pressed=true]){color:#115e59;background:#ddf2ef;border-color:#86bcb5}
+@media(max-width:600px){
+  #studioViewport .model-toolbar{gap:4px;padding:7px 5px}
+  #studioViewport .model-toolbar :is(.button,.viewer-button){padding:8px 5px}
+}
+#studioInfo{justify-content:flex-start}
+#studioInfo span{margin-right:auto}
+.selection-methods{display:flex;gap:5px;flex-wrap:wrap}
